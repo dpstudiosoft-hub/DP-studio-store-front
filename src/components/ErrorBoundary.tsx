@@ -41,18 +41,18 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-6">
-          <div className="max-w-lg w-full atelier-panel p-8 space-y-4 border border-[var(--border-accent)]">
-            <div className="flex items-center gap-3 text-[var(--accent-primary)]">
+        <div className="min-h-screen bg-[#F7F7F4] text-[#25282C] flex items-center justify-center p-6">
+          <div className="max-w-lg w-full atelier-panel p-8 space-y-4 border border-[#C6A15B]/45">
+            <div className="flex items-center gap-3 text-[#967433]">
               <AlertTriangle className="w-6 h-6 shrink-0" />
               <h1 className="font-display text-2xl font-semibold">
-                Fuglu Collection Atelier Notice
+                DP Studio Atelier Notice
               </h1>
             </div>
-            <p className="text-sm text-[var(--text-muted)] leading-relaxed">
+            <p className="text-sm text-[#5A5D63] leading-relaxed">
               We encountered an unexpected data or connection issue while loading this view.
             </p>
-            <div className="p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] break-words">
+            <div className="p-3 rounded-lg bg-[#EEEDE8] border border-[#25282C]/12 text-xs font-mono-num text-[#25282C] break-words">
               {this.state.message}
             </div>
             <button

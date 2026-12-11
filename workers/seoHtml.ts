@@ -286,7 +286,7 @@ export function injectSeoIntoHtml(params: {
   html = html.replace(/<meta\s+property="og:image"[^>]*>\s*/gi, '');
   html = html.replace(/<meta\s+name="twitter:image"[^>]*>\s*/gi, '');
   html = html.replace(/<meta\s+name="google-site-verification"[^>]*>\s*/gi, '');
-  html = html.replace(/<script[^>]*id="fuglu-jsonld"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
+  html = html.replace(/<script[^>]*id="dp-jsonld"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
 
   const injectedHeadParts = [
     `<link rel="canonical" href="${escapeHtmlAttr(seo.canonicalUrl)}" />`,
@@ -296,7 +296,7 @@ export function injectSeoIntoHtml(params: {
     params.snap.tracking.googleSiteVerification
       ? `<meta name="google-site-verification" content="${escapeHtmlAttr(params.snap.tracking.googleSiteVerification)}" />`
       : '',
-    `<script id="fuglu-jsonld" type="application/ld+json">${safeJsonLdSerialize(graphs)}</script>`,
+    `<script id="dp-jsonld" type="application/ld+json">${safeJsonLdSerialize(graphs)}</script>`,
   ]
     .filter(Boolean)
     .join('\n    ');
