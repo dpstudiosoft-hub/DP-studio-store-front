@@ -79,10 +79,10 @@ export function AdminPaymentsSection({
 
   return (
     <form onSubmit={onSaveCms} className="space-y-6">
-      <div className="atelier-panel border-[#C6A15B]/45 p-5 sm:p-6 flex items-start gap-3.5">
-        <ShieldAlert className="w-5 h-5 text-[#967433] shrink-0 mt-0.5" />
-        <div className="text-xs text-[#5A5D63] leading-relaxed space-y-1.5">
-          <div className="font-semibold text-sm text-[#25282C]">
+      <div className="atelier-panel border-dp-accent/45 p-5 sm:p-6 flex items-start gap-3.5">
+        <ShieldAlert className="w-5 h-5 text-dp-accent-deep shrink-0 mt-0.5" />
+        <div className="text-xs text-dp-ink-soft leading-relaxed space-y-1.5">
+          <div className="font-semibold text-sm text-dp-ink">
             {lang === 'bn'
               ? 'পেমেন্ট গেটওয়ে ও ম্যানুয়াল ভেরিফিকেশন নীতি'
               : 'Payment Gateway & Manual Verification Transparency'}
@@ -95,10 +95,10 @@ export function AdminPaymentsSection({
         </div>
       </div>
 
-      <div className="atelier-panel p-5 sm:p-6 space-y-3 border-[#25282C]/15">
+      <div className="atelier-panel p-5 sm:p-6 space-y-3 border-dp-ink/15">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[#25282C]">
-            <ShieldCheck className="w-4 h-4 text-[#967433]" />
+          <div className="flex items-center gap-2 text-sm font-semibold text-dp-ink">
+            <ShieldCheck className="w-4 h-4 text-dp-accent-deep" />
             <span>SSLCommerz Server Runtime Status</span>
           </div>
           <span
@@ -115,7 +115,7 @@ export function AdminPaymentsSection({
               : 'Awaiting Server Env Vars: SSLCZ_STORE_ID, SSLCZ_STORE_PASSWD'}
           </span>
         </div>
-        <div className="text-xs text-[#5A5D63] font-mono-num space-y-1">
+        <div className="text-xs text-dp-ink-soft font-mono-num space-y-1">
           <div>
             Callbacks: /api/payments/sslcommerz/success · /api/payments/sslcommerz/fail ·
             /api/payments/sslcommerz/cancel · /api/payments/sslcommerz/ipn
@@ -130,28 +130,28 @@ export function AdminPaymentsSection({
             <div
               key={key}
               className={`atelier-panel p-5 sm:p-6 space-y-4 transition-colors ${
-                m.enabled ? 'border-[#C6A15B]/55' : ''
+                m.enabled ? 'border-dp-accent/55' : ''
               }`}
             >
-              <div className="flex items-center justify-between gap-3 border-b border-[#25282C]/10 pb-3.5">
+              <div className="flex items-center justify-between gap-3 border-b border-dp-ink/10 pb-3.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {key === 'card' ? (
-                    <CreditCard className="w-4 h-4 text-[#967433] shrink-0" />
+                    <CreditCard className="w-4 h-4 text-dp-accent-deep shrink-0" />
                   ) : (
-                    <Wallet className="w-4 h-4 text-[#967433] shrink-0" />
+                    <Wallet className="w-4 h-4 text-dp-accent-deep shrink-0" />
                   )}
-                  <h3 className="font-display text-lg font-semibold text-[#25282C] truncate">
+                  <h3 className="font-display text-lg font-semibold text-dp-ink truncate">
                     {label}
                   </h3>
                 </div>
-                <label className="flex items-center gap-2 text-xs text-[#25282C] cursor-pointer shrink-0 select-none">
+                <label className="flex items-center gap-2 text-xs text-dp-ink cursor-pointer shrink-0 select-none">
                   <input
                     type="checkbox"
                     checked={m.enabled}
                     onChange={(e) => updateMethod(key, { enabled: e.target.checked })}
-                    className="accent-[#25282C]"
+                    className="accent-dp-accent"
                   />
-                  <span className={m.enabled ? 'text-[#967433] font-semibold' : 'text-[#5A5D63]'}>
+                  <span className={m.enabled ? 'text-dp-accent-deep font-semibold' : 'text-dp-ink-soft'}>
                     {m.enabled ? 'Enabled' : 'Disabled'}
                   </span>
                 </label>
@@ -159,7 +159,7 @@ export function AdminPaymentsSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] text-[#5A5D63] mb-1.5">
+                  <label className="block text-[11px] text-dp-ink-soft mb-1.5">
                     Display Name (BN)
                   </label>
                   <input
@@ -169,7 +169,7 @@ export function AdminPaymentsSection({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[#5A5D63] mb-1.5">
+                  <label className="block text-[11px] text-dp-ink-soft mb-1.5">
                     Display Name (EN)
                   </label>
                   <input
@@ -182,7 +182,7 @@ export function AdminPaymentsSection({
 
               {hasAccountNumber && (
                 <div>
-                  <label className="block text-[11px] text-[#5A5D63] mb-1.5">
+                  <label className="block text-[11px] text-dp-ink-soft mb-1.5">
                     {key === 'card'
                       ? 'Merchant Store / Gateway Identifier'
                       : `${key.toUpperCase()} Merchant / Personal Number`}
@@ -202,7 +202,7 @@ export function AdminPaymentsSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] text-[#5A5D63] mb-1.5">
+                  <label className="block text-[11px] text-dp-ink-soft mb-1.5">
                     Checkout Instructions (BN)
                   </label>
                   <textarea
@@ -213,7 +213,7 @@ export function AdminPaymentsSection({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[#5A5D63] mb-1.5">
+                  <label className="block text-[11px] text-dp-ink-soft mb-1.5">
                     Checkout Instructions (EN)
                   </label>
                   <textarea
@@ -227,7 +227,7 @@ export function AdminPaymentsSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                 <div>
-                  <label className="block text-[11px] text-[#5A5D63] mb-1.5">
+                  <label className="block text-[11px] text-dp-ink-soft mb-1.5">
                     Integration Mode
                   </label>
                   <select
@@ -246,7 +246,7 @@ export function AdminPaymentsSection({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[#5A5D63] mb-1.5">Environment</label>
+                  <label className="block text-[11px] text-dp-ink-soft mb-1.5">Environment</label>
                   <select
                     value={m.environmentMode}
                     onChange={(e) =>
@@ -259,8 +259,8 @@ export function AdminPaymentsSection({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[#5A5D63] mb-1.5">API Status</label>
-                  <div className="px-3 py-2 rounded-lg bg-[#EEEDE8] border border-[#25282C]/12 text-[11px] font-mono-num text-[#967433] truncate">
+                  <label className="block text-[11px] text-dp-ink-soft mb-1.5">API Status</label>
+                  <div className="px-3 py-2 rounded-lg bg-dp-paper-muted border border-dp-ink/12 text-[11px] font-mono-num text-dp-accent-deep truncate">
                     {m.apiConnectionStatus}
                   </div>
                 </div>

@@ -64,7 +64,7 @@ export function LogoSlot({
       {hasCustomUpload && logoImageUrl && !imgFailed ? (
         <span
           className={`${markDims} rounded-lg overflow-hidden shrink-0 inline-flex items-center justify-center border ${
-            isInk ? 'border-[#F7F7F4]/20 bg-[#F7F7F4]' : 'border-[#25282C]/12 bg-white'
+            isInk ? 'border-dp-on-dark/20 bg-dp-on-dark' : 'border-dp-ink/12 bg-dp-paper-elevated'
           }`}
         >
           <img
@@ -114,7 +114,7 @@ export function LogoSlot({
             <polygon points="35,28 58,34 45,45" fill="#E64B35" opacity="0.88" />
             <polygon points="13,52 29,68 18,69" fill="#269A64" opacity="0.9" />
             <polygon points="48,48 60,52 50,71" fill="#F5B82E" opacity="0.86" />
-            <circle cx="36" cy="51" r="10.5" fill={isInk ? '#25282C' : '#F7F7F4'} />
+            <circle cx="36" cy="51" r="10.5" fill={isInk ? 'var(--dp-ink)' : 'var(--dp-paper)'} />
 
             {/* Stylized 'p' with descender & inner cutout */}
             <path
@@ -124,7 +124,7 @@ export function LogoSlot({
             <polygon points="62,45 78,24 91,34" fill="#0E88B8" opacity="0.88" />
             <polygon points="84,21 106,36 93,43" fill="#F5B82E" opacity="0.88" />
             <polygon points="71,62 96,56 87,69" fill="#E64B35" opacity="0.9" />
-            <circle cx="84" cy="45" r="10.5" fill={isInk ? '#25282C' : '#F7F7F4'} />
+            <circle cx="84" cy="45" r="10.5" fill={isInk ? 'var(--dp-ink)' : 'var(--dp-paper)'} />
             <circle cx="84" cy="45" r="5.5" fill="#269A64" />
 
             {/* Bottom-right floating pixel squares */}
@@ -138,7 +138,7 @@ export function LogoSlot({
       <span className="flex flex-col leading-none text-left min-w-0">
         <span
           className={`font-display font-semibold tracking-[0.06em] whitespace-nowrap ${titleClass} ${
-            isInk ? 'text-[#F7F7F4]' : 'text-[#25282C]'
+            isInk ? 'text-dp-on-dark' : 'text-dp-ink'
           }`}
         >
           {brandName}
@@ -146,7 +146,7 @@ export function LogoSlot({
         {showSubline && subline && (
           <span
             className={`font-sans-ui text-[10px] tracking-[0.18em] uppercase mt-0.5 whitespace-nowrap ${
-              isInk ? 'text-[#C6A15B]' : 'text-[#967433]'
+              isInk ? 'text-dp-accent-dark' : 'text-dp-accent-deep'
             }`}
           >
             {subline}

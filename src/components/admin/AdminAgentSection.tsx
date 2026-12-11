@@ -207,13 +207,13 @@ export function AdminAgentSection({
       {/* SECTION 01 + 02: CLOUDFLARE WORKERS GEMINI RUNTIME & AGENT B */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <div className="xl:col-span-6 atelier-panel p-6 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#25282C]/10 pb-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dp-ink/10 pb-4">
             <div className="space-y-1">
-              <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold flex items-center gap-1.5">
+              <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
                 <Cpu className="w-3.5 h-3.5" />
                 <span>01 · Edge Worker Runtime (Gemini API)</span>
               </div>
-              <h2 className="font-display text-xl font-semibold text-[#25282C]">
+              <h2 className="font-display text-xl font-semibold text-dp-ink">
                 {lang === 'bn'
                   ? 'ক্লাউডফ্লেয়ার ওয়ার্কার ও জেমিনি কানেকশন'
                   : 'Cloudflare Workers + Gemini AI Runtime'}
@@ -229,11 +229,11 @@ export function AdminAgentSection({
             </button>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#EEEDE8] border border-[#25282C]/10 space-y-2 text-xs text-[#5A5D63] leading-relaxed">
+          <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-ink/10 space-y-2 text-xs text-dp-ink-soft leading-relaxed">
             <div>
-              Model: <span className="font-mono-num text-[#967433] font-semibold">{runtimeModel}</span> (Serverless Edge via{' '}
-              <span className="font-mono-num text-[#25282C]">/api/agent-a</span> &{' '}
-              <span className="font-mono-num text-[#25282C]">/api/agent-b</span>)
+              Model: <span className="font-mono-num text-dp-accent-deep font-semibold">{runtimeModel}</span> (Serverless Edge via{' '}
+              <span className="font-mono-num text-dp-ink">/api/agent-a</span> &{' '}
+              <span className="font-mono-num text-dp-ink">/api/agent-b</span>)
             </div>
             <p>
               {lang === 'bn'
@@ -243,7 +243,7 @@ export function AdminAgentSection({
           </div>
 
           {workerStatusText && (
-            <div className="p-3.5 rounded-lg bg-[#EEEDE8] border border-[#C6A15B]/50 text-xs text-[#25282C]">
+            <div className="p-3.5 rounded-lg bg-dp-paper-muted border border-dp-accent/50 text-xs text-dp-ink">
               {workerStatusText}
             </div>
           )}
@@ -251,7 +251,7 @@ export function AdminAgentSection({
           {/* Agent A Command Console */}
           <div className="pt-2 space-y-3">
             <div className="flex items-center justify-between">
-              <div className="text-[11px] uppercase tracking-wider text-[#967433] font-semibold flex items-center gap-1.5">
+              <div className="text-[11px] uppercase tracking-wider text-dp-accent-deep font-semibold flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>Agent A · Natural-Language Supabase CMS Console</span>
               </div>
@@ -303,7 +303,7 @@ export function AdminAgentSection({
               </div>
             )}
             {agentCommandOutput && (
-              <pre className="p-3.5 rounded-lg bg-[#EEEDE8] border border-[#25282C]/12 text-xs text-[#25282C] whitespace-pre-wrap font-sans-ui max-h-48 overflow-y-auto">
+              <pre className="p-3.5 rounded-lg bg-dp-paper-muted border border-dp-ink/12 text-xs text-dp-ink whitespace-pre-wrap font-sans-ui max-h-48 overflow-y-auto">
                 {agentCommandOutput}
               </pre>
             )}
@@ -313,29 +313,29 @@ export function AdminAgentSection({
         {/* AGENT B & GOVERNANCE */}
         <form
           onSubmit={onSaveAgentConfig}
-          className="xl:col-span-6 atelier-panel border-[#C6A15B]/40 p-6 space-y-5"
+          className="xl:col-span-6 atelier-panel border-dp-accent/40 p-6 space-y-5"
         >
-          <div className="space-y-1 border-b border-[#25282C]/10 pb-4">
-            <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold flex items-center gap-1.5">
+          <div className="space-y-1 border-b border-dp-ink/10 pb-4">
+            <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
               <MessageSquareHeart className="w-3.5 h-3.5" />
               <span>02 · Agent B & Agent A Permissions</span>
             </div>
-            <h2 className="font-display text-xl font-semibold text-[#25282C]">
+            <h2 className="font-display text-xl font-semibold text-dp-ink">
               {lang === 'bn' ? 'কাস্টমার সার্ভিস AI ও গভর্ন্যান্স' : 'Storefront Concierge & Permissions'}
             </h2>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#EEEDE8] border border-[#C6A15B]/35 space-y-3">
-            <div className="flex items-center justify-between border-b border-[#25282C]/10 pb-2.5">
+          <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/35 space-y-3">
+            <div className="flex items-center justify-between border-b border-dp-ink/10 pb-2.5">
               <div>
-                <div className="text-xs font-semibold text-[#967433]">
+                <div className="text-xs font-semibold text-dp-accent-deep">
                   Agent B · 24/7 Storefront Concierge
                 </div>
-                <div className="text-[11px] text-[#5A5D63]">
+                <div className="text-[11px] text-dp-ink-soft">
                   Grounded in live Supabase products, stock & order verification · Escalates to support_tickets
                 </div>
               </div>
-              <label className="flex items-center gap-2 text-xs text-[#25282C] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-dp-ink cursor-pointer">
                 <input
                   type="checkbox"
                   checked={agentConfig.agentB.enabled}
@@ -345,13 +345,13 @@ export function AdminAgentSection({
                       agentB: { ...agentConfig.agentB, enabled: e.target.checked },
                     })
                   }
-                  className="accent-[#25282C]"
+                  className="accent-dp-accent"
                 />
                 <span>Active</span>
               </label>
             </div>
-            <label className="flex items-center justify-between p-2.5 rounded-lg bg-[#FFFFFF] border border-[#25282C]/12 text-xs cursor-pointer">
-              <span className="text-[#25282C] font-medium">
+            <label className="flex items-center justify-between p-2.5 rounded-lg bg-dp-paper-elevated border border-dp-ink/12 text-xs cursor-pointer">
+              <span className="text-dp-ink font-medium">
                 {lang === 'bn'
                   ? 'হাই-রিস্ক কমান্ডের আগে অনুমোদন বাধ্যতামূলক'
                   : 'Require Admin Approval for High-Risk Actions (e.g. Delete Product)'}
@@ -368,7 +368,7 @@ export function AdminAgentSection({
                     },
                   })
                 }
-                className="accent-[#25282C]"
+                className="accent-dp-accent"
               />
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -379,15 +379,15 @@ export function AdminAgentSection({
                     key={perm.key}
                     className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
                       checked
-                        ? 'bg-[#FFFFFF] border-[#C6A15B] text-[#25282C]'
-                        : 'bg-[#FFFFFF]/60 border-[#25282C]/12 text-[#5A5D63]'
+                        ? 'bg-dp-paper-elevated border-dp-accent text-dp-ink'
+                        : 'bg-dp-paper-elevated/60 border-dp-ink/12 text-dp-ink-soft'
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
                       onChange={(e) => togglePermission(perm.key, e.target.checked)}
-                      className="accent-[#25282C]"
+                      className="accent-dp-accent"
                     />
                     <span className="leading-snug">{lang === 'bn' ? perm.labelBn : perm.labelEn}</span>
                   </label>
@@ -406,11 +406,11 @@ export function AdminAgentSection({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <form onSubmit={onGenerateSeoPack} className="xl:col-span-6 atelier-panel p-6 space-y-4">
           <div className="space-y-1">
-            <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold flex items-center gap-1.5">
+            <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />
               <span>03 · Agent A SEO & Bilingual Product Pack</span>
             </div>
-            <h3 className="font-display text-xl font-semibold text-[#25282C]">
+            <h3 className="font-display text-xl font-semibold text-dp-ink">
               Generate Product Copy, SEO Title, Meta Description & Tags
             </h3>
           </div>
@@ -445,21 +445,21 @@ export function AdminAgentSection({
           </button>
 
           {generatedSeoPack && (
-            <div className="p-4 rounded-xl bg-[#EEEDE8] border border-[#C6A15B]/45 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#25282C]/10">
-                <span className="font-semibold text-[#25282C]">{generatedSeoPack.titleEn}</span>
+            <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/45 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-dp-ink/10">
+                <span className="font-semibold text-dp-ink">{generatedSeoPack.titleEn}</span>
                 <button
                   type="button"
                   onClick={() => onApplySeoPackToProductForm(generatedSeoPack)}
-                  className="px-3 py-1 rounded bg-[#25282C] text-[#C6A15B] font-semibold text-[11px]"
+                  className="px-3 py-1 rounded bg-dp-ink text-dp-accent-dark font-semibold text-[11px]"
                 >
                   Send to Product Form
                 </button>
               </div>
-              <div className="text-[#25282C]">BN: {generatedSeoPack.titleBn}</div>
-              <div className="text-[#5A5D63]">SEO Title: {generatedSeoPack.seoTitle}</div>
-              <div className="text-[#5A5D63]">SEO Desc: {generatedSeoPack.seoDescription}</div>
-              <div className="text-[#967433] font-mono-num">
+              <div className="text-dp-ink">BN: {generatedSeoPack.titleBn}</div>
+              <div className="text-dp-ink-soft">SEO Title: {generatedSeoPack.seoTitle}</div>
+              <div className="text-dp-ink-soft">SEO Desc: {generatedSeoPack.seoDescription}</div>
+              <div className="text-dp-accent-deep font-mono-num">
                 Tags: {generatedSeoPack.tags.join(', ')}
               </div>
             </div>
@@ -467,9 +467,9 @@ export function AdminAgentSection({
         </form>
 
         <div className="xl:col-span-6 atelier-panel p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#25282C]/10 pb-3">
-            <h3 className="font-display text-lg font-semibold text-[#25282C] flex items-center gap-2">
-              <Film className="w-4 h-4 text-[#967433]" />
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-3">
+            <h3 className="font-display text-lg font-semibold text-dp-ink flex items-center gap-2">
+              <Film className="w-4 h-4 text-dp-accent-deep" />
               <span>Promotional Video Reel Generator</span>
             </h3>
             {products[0] && (
@@ -489,18 +489,18 @@ export function AdminAgentSection({
               <video
                 src={videoUrl}
                 controls
-                className="w-full rounded-lg border border-[#25282C]/15"
+                className="w-full rounded-lg border border-dp-ink/15"
               />
               <a
                 href={videoUrl}
                 download="dp-studio-promo-reel.webm"
-                className="inline-block text-xs text-[#967433] hover:text-[#25282C] underline"
+                className="inline-block text-xs text-dp-accent-deep hover:text-dp-ink underline"
               >
                 Download Promo Reel (.webm)
               </a>
             </div>
           ) : (
-            <p className="text-xs text-[#5A5D63] leading-relaxed">
+            <p className="text-xs text-dp-ink-soft leading-relaxed">
               Generate a client-side Ken Burns motion reel (.webm) from your featured product imagery
               for Facebook and Instagram campaigns.
             </p>
@@ -510,16 +510,16 @@ export function AdminAgentSection({
 
       {/* SECTION 04: AI PRODUCT DRAFTER FROM IMAGE */}
       {onAnalyzeProductImage && (
-        <form onSubmit={handleRunImageDraft} className="atelier-panel border-[#C6A15B]/40 p-6 space-y-4">
-          <div className="border-b border-[#25282C]/10 pb-3">
-            <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold flex items-center gap-1.5">
+        <form onSubmit={handleRunImageDraft} className="atelier-panel border-dp-accent/40 p-6 space-y-4">
+          <div className="border-b border-dp-ink/10 pb-3">
+            <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
               <ImagePlus className="w-3.5 h-3.5" />
               <span>04 · AI Vision Product Drafter</span>
             </div>
-            <h3 className="font-display text-xl font-semibold text-[#25282C]">
+            <h3 className="font-display text-xl font-semibold text-dp-ink">
               Draft Bilingual Product Listing from Image (`analyze_product_image`)
             </h3>
-            <p className="text-xs text-[#5A5D63] mt-1">
+            <p className="text-xs text-dp-ink-soft mt-1">
               Extracts bilingual titles, descriptions, color, fabric/material, style, and SEO tags
               into a draft saved with <span className="font-mono-num">is_active = false</span>.
             </p>
@@ -533,7 +533,7 @@ export function AdminAgentSection({
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
             <div className="md:col-span-5">
-              <label className="block text-xs text-[#5A5D63] mb-1.5">
+              <label className="block text-xs text-dp-ink-soft mb-1.5">
                 Public Image URL (HTTPS)
               </label>
               <input
@@ -550,9 +550,9 @@ export function AdminAgentSection({
               />
             </div>
             <div className="md:col-span-3">
-              <label className="block text-xs text-[#5A5D63] mb-1.5">Or Upload Image (PNG/JPG/WebP)</label>
+              <label className="block text-xs text-dp-ink-soft mb-1.5">Or Upload Image (PNG/JPG/WebP)</label>
               <label className="atelier-btn-secondary w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs cursor-pointer">
-                <ImagePlus className="w-3.5 h-3.5 text-[#967433]" />
+                <ImagePlus className="w-3.5 h-3.5 text-dp-accent-deep" />
                 <span className="truncate">{draftImageFileName || 'Choose File (<5MB)'}</span>
                 <input
                   type="file"
@@ -563,7 +563,7 @@ export function AdminAgentSection({
               </label>
             </div>
             <div className="md:col-span-2">
-              <label className="block text-xs text-[#5A5D63] mb-1.5">Price Hint (BDT)</label>
+              <label className="block text-xs text-dp-ink-soft mb-1.5">Price Hint (BDT)</label>
               <input
                 type="number"
                 min={1}
@@ -575,7 +575,7 @@ export function AdminAgentSection({
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-xs text-[#5A5D63] mb-1.5">Category Hint</label>
+              <label className="block text-xs text-dp-ink-soft mb-1.5">Category Hint</label>
               <select
                 aria-label="Draft product category hint"
                 value={draftCategoryHint}
@@ -599,30 +599,30 @@ export function AdminAgentSection({
           </button>
 
           {analyzedDraft && (
-            <div className="p-4 rounded-xl bg-[#EEEDE8] border border-[#C6A15B]/45 space-y-2.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#25282C]/10">
+            <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/45 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-dp-ink/10">
                 <div>
-                  <div className="font-semibold text-[#25282C]">{analyzedDraft.titleEn}</div>
-                  <div className="text-[#5A5D63]">{analyzedDraft.titleBn}</div>
+                  <div className="font-semibold text-dp-ink">{analyzedDraft.titleEn}</div>
+                  <div className="text-dp-ink-soft">{analyzedDraft.titleBn}</div>
                 </div>
                 {onApplyAnalyzedDraftToProductForm && (
                   <button
                     type="button"
                     onClick={() => onApplyAnalyzedDraftToProductForm(analyzedDraft)}
-                    className="px-3 py-1.5 rounded bg-[#25282C] text-[#C6A15B] font-semibold text-[11px]"
+                    className="px-3 py-1.5 rounded bg-dp-ink text-dp-accent-dark font-semibold text-[11px]"
                   >
                     Open in Product Form
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-num text-[11px] text-[#5A5D63]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-num text-[11px] text-dp-ink-soft">
                 <div>Color: {analyzedDraft.color}</div>
                 <div>Material: {analyzedDraft.material}</div>
                 <div>Style: {analyzedDraft.style}</div>
                 <div>Suggested: BDT {analyzedDraft.suggestedPriceBDT}</div>
               </div>
-              <p className="text-[#25282C]">{analyzedDraft.longDescriptionEn}</p>
-              <div className="text-[#967433] font-mono-num">
+              <p className="text-dp-ink">{analyzedDraft.longDescriptionEn}</p>
+              <div className="text-dp-accent-deep font-mono-num">
                 Tags: {(analyzedDraft.seoTags || []).join(', ')}
               </div>
             </div>

@@ -127,11 +127,29 @@ type ActiveRoute =
   | 'not_found';
 
 type SortOption = 'featured' | 'newest' | 'price_asc' | 'price_desc';
+type SitePalette = 'jade-mist' | 'cerulean-amber' | 'classic-gold';
 
 const CART_STORAGE_KEY = 'dp_bag_v1';
 const WISHLIST_STORAGE_KEY = 'dp_wishlist_v1';
 const VISITOR_ID_KEY = 'dp_visitor_v1';
 const SESSION_ID_KEY = 'dp_session_v1';
+const PALETTE_STORAGE_KEY = 'dp_studio_palette_v1';
+
+const PALETTE_OPTIONS: {
+  id: SitePalette;
+  labelEn: string;
+  labelBn: string;
+  swatchClass: string;
+}[] = [
+  { id: 'jade-mist', labelEn: 'Jade & Mist', labelBn: 'জেড ও মিস্ট', swatchClass: 'bg-[#1F7A60]' },
+  {
+    id: 'cerulean-amber',
+    labelEn: 'Cerulean & Amber',
+    labelBn: 'সেরুলিয়ান ও অ্যাম্বার',
+    swatchClass: 'bg-[#C78E28]',
+  },
+  { id: 'classic-gold', labelEn: 'Classic Gold', labelBn: 'ক্লাসিক গোল্ড', swatchClass: 'bg-[#C6A15B]' },
+];
 
 const ROUTE_PATHS: Record<Exclude<ActiveRoute, 'not_found'>, string> = {
   home: '/',
@@ -291,6 +309,17 @@ function splitHeroHeadline(title: string): { firstWord: string; rest: string } {
 
 export default function App() {
   const [lang, setLang] = useState<Language>('en');
+  const [palette, setPalette] = useState<SitePalette>(() => {
+    try {
+      const saved = localStorage.getItem(PALETTE_STORAGE_KEY);
+      if (saved === 'jade-mist' || saved === 'cerulean-amber' || saved === 'classic-gold') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'jade-mist';
+  });
   const [route, setRoute] = useState<ActiveRoute>(() => parsePathname(window.location.pathname).route);
   const [currentPath, setCurrentPath] = useState<string>(() => window.location.pathname || '/');
   const [pendingProductSlug, setPendingProductSlug] = useState<string | undefined>(
@@ -368,6 +397,15 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  useEffect(() => {
+    document.documentElement.dataset.palette = palette;
+    try {
+      localStorage.setItem(PALETTE_STORAGE_KEY, palette);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [palette]);
 
   useEffect(() => {
     function handlePopState() {
@@ -1147,10 +1185,10 @@ export default function App() {
   const shownShopProducts = filteredProducts.slice(0, visibleShopCount);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F7F7F4] text-[#25282C]">
+    <div className="min-h-screen flex flex-col bg-dp-paper text-dp-ink">
       {/* Live Draft CMS Preview Banner */}
       {previewCmsDraft && (
-        <div className="no-print bg-[#C6A15B] text-[#25282C] px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-center gap-3 z-50">
+        <div className="no-print bg-dp-accent text-dp-accent-ink px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-center gap-3 z-50">
           <Eye className="w-4 h-4" />
           <span>
             {lang === 'bn'
@@ -1160,7 +1198,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigateTo('admin')}
-            className="px-3 py-1 rounded-full bg-[#25282C] text-[#F7F7F4] text-[11px]"
+            className="px-3 py-1 rounded-full bg-dp-ink text-dp-on-dark text-[11px]"
           >
             {lang === 'bn' ? 'অ্যাডমিনে ফিরুন' : 'Return to Admin'}
           </button>
@@ -1193,18 +1231,18 @@ export default function App() {
       <main className="flex-1">
         {route === 'home' && (
           <>
-            {/* Section 3: Full-Bleed Dark Editorial Hero (~30% Ink Charcoal Anchor) */}
-            <section className="relative bg-[#25282C] text-[#F7F7F4] overflow-hidden -mt-[76px] pt-[92px] pb-16 sm:pb-24">
+            {/* Section 3: Full-Bleed Dark Editorial Hero (~30% Ink Anchor) */}
+            <section className="relative bg-dp-ink text-dp-on-dark overflow-hidden -mt-[76px] pt-[92px] pb-16 sm:pb-24">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
                 {/* Left Editorial Narrative */}
                 <div className="lg:col-span-6 space-y-6 pt-4 lg:pt-8">
-                  <div className="flex items-center gap-3 text-[11px] font-sans-ui uppercase tracking-[0.22em] text-[#C6A15B]">
+                  <div className="flex items-center gap-3 text-[11px] font-sans-ui uppercase tracking-[0.22em] text-dp-accent-dark">
                     <span>
                       {lang === 'bn'
                         ? 'নিজস্ব গার্মেন্টস কারখানা · বাংলাদেশ'
                         : 'Manufacturer Direct · Own Factory in Bangladesh'}
                     </span>
-                    <span className="h-px w-8 bg-[#C6A15B]/60" aria-hidden="true" />
+                    <span className="h-px w-8 bg-dp-accent-dark/60" aria-hidden="true" />
                   </div>
 
                   <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.6rem] font-semibold leading-[1.1] tracking-[-0.015em]">
@@ -1212,7 +1250,7 @@ export default function App() {
                     {heroSplit.rest}
                   </h1>
 
-                  <p className="text-sm sm:text-base text-[#F7F7F4]/78 leading-relaxed max-w-xl">
+                  <p className="text-sm sm:text-base text-dp-on-dark/78 leading-relaxed max-w-xl">
                     {lang === 'bn' ? activeCms.heroSubtitleBn : activeCms.heroSubtitleEn}
                   </p>
 
@@ -1237,28 +1275,28 @@ export default function App() {
                   </div>
 
                   {/* Clean Trust Metrics Strip */}
-                  <div className="pt-6 border-t border-[#F7F7F4]/12 grid grid-cols-3 gap-4 max-w-lg text-xs">
+                  <div className="pt-6 border-t border-dp-on-dark/12 grid grid-cols-3 gap-4 max-w-lg text-xs">
                     <div>
-                      <div className="font-display text-lg font-semibold text-[#C6A15B]">
+                      <div className="font-display text-lg font-semibold text-dp-accent-dark">
                         {lang === 'bn' ? '৩-পিস আনস্টিচড' : 'Unstitched 3-Pc'}
                       </div>
-                      <div className="text-[#F7F7F4]/65">
+                      <div className="text-dp-on-dark/65">
                         {lang === 'bn' ? 'পাকিস্তানি অনুপ্রেরণা' : 'Pakistani Designs'}
                       </div>
                     </div>
                     <div>
-                      <div className="font-display text-lg font-semibold text-[#F7F7F4]">
+                      <div className="font-display text-lg font-semibold text-dp-on-dark">
                         {lang === 'bn' ? 'ফ্যাক্টরি-ডিরেক্ট' : 'Retail Direct'}
                       </div>
-                      <div className="text-[#F7F7F4]/65">
+                      <div className="text-dp-on-dark/65">
                         {lang === 'bn' ? 'স্বচ্ছ ফিক্সড প্রাইস' : 'Fixed Mill Pricing'}
                       </div>
                     </div>
                     <div>
-                      <div className="font-display text-lg font-semibold text-[#F7F7F4]">
+                      <div className="font-display text-lg font-semibold text-dp-on-dark">
                         {lang === 'bn' ? '২৪–৪৮ ঘণ্টায়' : '24–48h Dhaka'}
                       </div>
-                      <div className="text-[#F7F7F4]/65">
+                      <div className="text-dp-on-dark/65">
                         {lang === 'bn' ? 'সারা দেশে ডেলিভারি' : 'COD Nationwide'}
                       </div>
                     </div>
@@ -1267,7 +1305,7 @@ export default function App() {
 
                 {/* Right Editorial Hero Portrait Frame with Slow Ken Burns + Rotating Atelier Stamp */}
                 <div className="lg:col-span-6 relative">
-                  <div className="relative rounded-xl overflow-hidden border border-[#F7F7F4]/15 aspect-[4/5] max-h-[600px] w-full bg-[#1F2226]">
+                  <div className="relative rounded-xl overflow-hidden border border-dp-on-dark/15 aspect-[4/5] max-h-[600px] w-full bg-dp-ink-input">
                     <img
                       src={activeCms.heroImageUrl || '/src/assets/images/dp_hero_editorial_1796980745036.jpg'}
                       alt={
@@ -1279,10 +1317,10 @@ export default function App() {
                     />
                     <div className="dp-card-bottom-scrim absolute inset-x-0 bottom-0 p-5 sm:p-6 flex items-end justify-between gap-4">
                       <div>
-                        <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#C6A15B]">
+                        <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark">
                           {lang === 'bn' ? 'নতুন ফ্যাক্টরি ব্যাচ' : 'Atelier Loom Release'}
                         </p>
-                        <p className="font-display text-lg sm:text-xl text-[#F7F7F4] mt-0.5">
+                        <p className="font-display text-lg sm:text-xl text-dp-on-dark mt-0.5">
                           {lang === 'bn'
                             ? 'জর্জেট, সুইস লন ও কম্বড কটন'
                             : 'Georgette, Swiss Lawn & Cotton'}
@@ -1291,7 +1329,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => navigateTo('collections')}
-                        className="text-xs font-sans-ui uppercase tracking-wider text-[#F7F7F4] hover:text-[#C6A15B] whitespace-nowrap inline-flex items-center gap-1"
+                        className="text-xs font-sans-ui uppercase tracking-wider text-dp-on-dark hover:text-dp-accent-dark whitespace-nowrap inline-flex items-center gap-1"
                       >
                         <span>{lang === 'bn' ? 'কালেকশন' : 'Collections'}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -1301,7 +1339,7 @@ export default function App() {
 
                   {/* Rotating Circular Atelier Badge Stamp (pure CSS) */}
                   <div
-                    className="hidden sm:flex absolute -bottom-5 -left-5 w-24 h-24 rounded-full bg-[#F7F7F4] text-[#25282C] border border-[#25282C]/15 items-center justify-center shadow-lg"
+                    className="hidden sm:flex absolute -bottom-5 -left-5 w-24 h-24 rounded-full bg-dp-paper text-dp-ink border border-dp-ink/15 items-center justify-center shadow-lg"
                     aria-hidden="true"
                   >
                     <svg viewBox="0 0 100 100" className="w-20 h-20 dp-badge-spin">
@@ -1312,7 +1350,7 @@ export default function App() {
                         />
                       </defs>
                       <text
-                        fill="#25282C"
+                        fill="currentColor"
                         fontSize="8.5"
                         fontWeight="600"
                         letterSpacing="2.2px"
@@ -1322,7 +1360,7 @@ export default function App() {
                         </textPath>
                       </text>
                     </svg>
-                    <span className="absolute font-display text-xs font-semibold text-[#967433]">
+                    <span className="absolute font-display text-xs font-semibold text-dp-accent-deep">
                       DP
                     </span>
                   </div>
@@ -1335,12 +1373,12 @@ export default function App() {
 
             {/* Section 5: New Arrivals (4-Column 4:5 Portrait Grid on Paper Surface) */}
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-8">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#25282C]/10 pb-5">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-dp-ink/10 pb-5">
                 <div className="space-y-1.5">
-                  <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#967433] font-semibold">
+                  <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-deep font-semibold">
                     {lang === 'bn' ? 'সর্বশেষ সংযোজন' : 'Fresh From Loom Floor'}
                   </p>
-                  <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-[#25282C]">
+                  <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-dp-ink">
                     {lang === 'bn' ? 'নতুন আগমন (New Arrivals)' : 'New Three-Piece Arrivals'}
                   </h2>
                 </div>
@@ -1351,7 +1389,7 @@ export default function App() {
                     setSortBy('newest');
                     navigateTo('shop');
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider font-semibold text-[#25282C] hover:text-[#967433] transition-colors self-start sm:self-auto"
+                  className="inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider font-semibold text-dp-ink hover:text-dp-accent-deep transition-colors self-start sm:self-auto"
                 >
                   <span>{lang === 'bn' ? 'সকল নতুন থ্রি-পিস' : 'View All New Arrivals'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -1375,19 +1413,19 @@ export default function App() {
             </section>
 
             {/* Section 6: Featured Collections (3 Staggered Image-First Cards) */}
-            <section className="bg-[#EEEDE8]/65 border-y border-[#25282C]/8 py-14 sm:py-20">
+            <section className="bg-dp-paper-muted/65 border-y border-dp-ink/8 py-14 sm:py-20">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                   <div className="space-y-1.5 max-w-2xl">
-                    <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#967433] font-semibold">
+                    <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-deep font-semibold">
                       {lang === 'bn' ? 'সিগনেচার হাউস' : 'Three-Piece Houses'}
                     </p>
-                    <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-[#25282C]">
+                    <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-dp-ink">
                       {lang === 'bn'
                         ? activeCms.featuredCategoriesTitleBn || 'সিগনেচার থ্রি-পিস কালেকশন'
                         : activeCms.featuredCategoriesTitleEn || 'Signature Three-Piece Houses'}
                     </h2>
-                    <p className="text-sm text-[#5A5D63]">
+                    <p className="text-sm text-dp-ink-soft">
                       {lang === 'bn'
                         ? activeCms.featuredCategoriesSubtitleBn
                         : activeCms.featuredCategoriesSubtitleEn}
@@ -1408,7 +1446,7 @@ export default function App() {
                       key={cat.id}
                       type="button"
                       onClick={() => openCategoryInShop(cat.id)}
-                      className={`group text-left relative rounded-xl overflow-hidden bg-[#25282C] aspect-[4/5] dp-showcase-card ${
+                      className={`group text-left relative rounded-xl overflow-hidden bg-dp-ink aspect-[4/5] dp-showcase-card ${
                         idx === 1 ? 'md:translate-y-6' : idx === 2 ? 'md:translate-y-3' : ''
                       }`}
                     >
@@ -1418,17 +1456,17 @@ export default function App() {
                         loading="lazy"
                         className="w-full h-full object-cover"
                       />
-                      <div className="dp-card-bottom-scrim absolute inset-0 flex flex-col justify-end p-6 text-[#F7F7F4]">
-                        <span className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#C6A15B] mb-1">
+                      <div className="dp-card-bottom-scrim absolute inset-0 flex flex-col justify-end p-6 text-dp-on-dark">
+                        <span className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark mb-1">
                           {lang === 'bn' ? 'আনস্টিচড ৩-পিস' : 'Unstitched 3-Piece'}
                         </span>
                         <h3 className="font-display text-2xl font-semibold leading-snug">
                           {lang === 'bn' ? cat.nameBn : cat.nameEn}
                         </h3>
-                        <p className="text-xs text-[#F7F7F4]/80 mt-1.5 line-clamp-2">
+                        <p className="text-xs text-dp-on-dark/80 mt-1.5 line-clamp-2">
                           {lang === 'bn' ? cat.descriptionBn : cat.descriptionEn}
                         </p>
-                        <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider text-[#C6A15B]">
+                        <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider text-dp-accent-dark">
                           <span>{lang === 'bn' ? 'দেখুন' : 'Shop House'}</span>
                           <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
                         </span>
@@ -1441,12 +1479,12 @@ export default function App() {
 
             {/* Section 7: Shop by Fabric */}
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-8">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#25282C]/10 pb-5">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-dp-ink/10 pb-5">
                 <div className="space-y-1.5">
-                  <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#967433] font-semibold">
+                  <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-deep font-semibold">
                     {lang === 'bn' ? 'ফ্যাব্রিক অনুযায়ী খুঁজুন' : 'Shop By Fabric'}
                   </p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#25282C]">
+                  <h2 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
                     {lang === 'bn' ? 'জর্জেট, লন, কটন ও সিল্ক' : 'Georgette, Lawn, Cotton & Silk'}
                   </h2>
                 </div>
@@ -1458,9 +1496,9 @@ export default function App() {
                     key={fab.key}
                     type="button"
                     onClick={() => openShopWithFabric(fab.key)}
-                    className="group atelier-panel overflow-hidden text-left hover:border-[#C6A15B] transition-colors flex flex-col"
+                    className="group atelier-panel overflow-hidden text-left hover:border-dp-accent transition-colors flex flex-col"
                   >
-                    <div className="aspect-[16/10] w-full overflow-hidden bg-[#EEEDE8]">
+                    <div className="aspect-[16/10] w-full overflow-hidden bg-dp-paper-muted">
                       <img
                         src={fab.image}
                         alt={lang === 'bn' ? fab.labelBn : fab.labelEn}
@@ -1470,16 +1508,16 @@ export default function App() {
                     </div>
                     <div className="p-5 flex-1 flex flex-col justify-between gap-3">
                       <div className="space-y-1">
-                        <h3 className="font-display text-lg font-semibold text-[#25282C] group-hover:text-[#967433] transition-colors">
+                        <h3 className="font-display text-lg font-semibold text-dp-ink group-hover:text-dp-accent-deep transition-colors">
                           {lang === 'bn' ? fab.labelBn : fab.labelEn}
                         </h3>
-                        <p className="text-xs text-[#5A5D63] leading-relaxed">
+                        <p className="text-xs text-dp-ink-soft leading-relaxed">
                           {lang === 'bn' ? fab.descBn : fab.descEn}
                         </p>
                       </div>
-                      <span className="inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider font-semibold text-[#25282C]">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider font-semibold text-dp-ink">
                         <span>{lang === 'bn' ? 'কাপড় দেখুন' : 'Filter Fabric'}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-[#967433]" />
+                        <ArrowRight className="w-3.5 h-3.5 text-dp-accent-deep" />
                       </span>
                     </div>
                   </button>
@@ -1490,10 +1528,10 @@ export default function App() {
             {/* Section 8: Shop by Work Type */}
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 space-y-6">
               <div className="space-y-1">
-                <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#967433] font-semibold">
+                <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-deep font-semibold">
                   {lang === 'bn' ? 'নকশা ও কারুকাজ' : 'Shop By Craft & Work'}
                 </p>
-                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#25282C]">
+                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
                   {lang === 'bn' ? 'এমব্রয়ডারি, প্রিন্ট, চিকনকারি ও জারি' : 'Browse Decorative Work Techniques'}
                 </h2>
               </div>
@@ -1504,20 +1542,20 @@ export default function App() {
                     key={work.key}
                     type="button"
                     onClick={() => openShopWithWorkType(work.key)}
-                    className="group atelier-panel p-5 text-left hover:border-[#C6A15B] transition-colors flex flex-col justify-between gap-4"
+                    className="group atelier-panel p-5 text-left hover:border-dp-accent transition-colors flex flex-col justify-between gap-4"
                   >
                     <div className="space-y-2">
-                      <div className="w-8 h-8 rounded-full bg-[#EEEDE8] flex items-center justify-center text-[#967433]">
+                      <div className="w-8 h-8 rounded-full bg-dp-paper-muted flex items-center justify-center text-dp-accent-deep">
                         <Sparkles className="w-4 h-4" />
                       </div>
-                      <h3 className="font-display text-lg font-semibold text-[#25282C] group-hover:text-[#967433] transition-colors">
+                      <h3 className="font-display text-lg font-semibold text-dp-ink group-hover:text-dp-accent-deep transition-colors">
                         {lang === 'bn' ? work.labelBn : work.labelEn}
                       </h3>
-                      <p className="text-xs text-[#5A5D63] leading-relaxed">
+                      <p className="text-xs text-dp-ink-soft leading-relaxed">
                         {lang === 'bn' ? work.captionBn : work.captionEn}
                       </p>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#25282C] group-hover:text-[#967433]">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-dp-ink group-hover:text-dp-accent-deep">
                       <span>{lang === 'bn' ? 'সবগুলো দেখুন' : 'Shop Work Type'}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </span>
@@ -1526,20 +1564,20 @@ export default function App() {
               </div>
             </section>
 
-            {/* Section 9: Curated Retail Picks (30% Ink Charcoal Contrast Section) */}
-            <section className="bg-[#25282C] text-[#F7F7F4] py-16 sm:py-20">
+            {/* Section 9: Curated Retail Picks (30% Ink Contrast Section) */}
+            <section className="bg-dp-ink text-dp-on-dark py-16 sm:py-20">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#F7F7F4]/12 pb-5">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-dp-on-dark/12 pb-5">
                   <div className="space-y-1.5">
-                    <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#C6A15B] font-semibold">
+                    <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark font-semibold">
                       {lang === 'bn' ? 'রিটেইল ফ্ল্যাগশিপ সংগ্রহ' : 'Factory-Direct Retail'}
                     </p>
-                    <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-[#F7F7F4]">
+                    <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-dp-on-dark">
                       {lang === 'bn'
                         ? activeCms.featuredProductsTitleBn || 'নির্বাচিত রিটেল সংগ্রহ'
                         : activeCms.featuredProductsTitleEn || 'Curated Retail Picks'}
                     </h2>
-                    <p className="text-sm text-[#F7F7F4]/72">
+                    <p className="text-sm text-dp-on-dark/72">
                       {lang === 'bn'
                         ? activeCms.featuredProductsSubtitleBn
                         : activeCms.featuredProductsSubtitleEn}
@@ -1576,7 +1614,7 @@ export default function App() {
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20">
               <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
                 <div className="lg:col-span-6">
-                  <div className="rounded-xl overflow-hidden border border-[#25282C]/12 aspect-[16/11] bg-[#EEEDE8]">
+                  <div className="rounded-xl overflow-hidden border border-dp-ink/12 aspect-[16/11] bg-dp-paper-muted">
                     <MediaImage
                       src="/src/assets/images/dp_garment_factory_1796980746181.jpg"
                       alt="DP Studio garment production and quality floor in Bangladesh"
@@ -1586,41 +1624,41 @@ export default function App() {
                   </div>
                 </div>
                 <div className="lg:col-span-6 space-y-5">
-                  <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#967433] font-semibold">
+                  <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-deep font-semibold">
                     {lang === 'bn' ? activeCms.storyEyebrowBn : activeCms.storyEyebrowEn}
                   </p>
-                  <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-[#25282C]">
+                  <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold text-dp-ink">
                     {lang === 'bn' ? activeCms.storyTitleBn : activeCms.storyTitleEn}
                   </h2>
-                  <p className="text-sm sm:text-base text-[#5A5D63] leading-relaxed">
+                  <p className="text-sm sm:text-base text-dp-ink-soft leading-relaxed">
                     {lang === 'bn' ? activeCms.storyBodyBn : activeCms.storyBodyEn}
                   </p>
 
                   <div className="grid sm:grid-cols-3 gap-4 pt-2">
                     <div className="atelier-panel p-4 space-y-1">
-                      <Factory className="w-4 h-4 text-[#967433]" />
-                      <div className="text-xs font-semibold text-[#25282C]">
+                      <Factory className="w-4 h-4 text-dp-accent-deep" />
+                      <div className="text-xs font-semibold text-dp-ink">
                         {lang === 'bn' ? 'নিজস্ব কারখানা' : 'In-House Mill'}
                       </div>
-                      <p className="text-[11px] text-[#5A5D63]">
+                      <p className="text-[11px] text-dp-ink-soft">
                         {lang === 'bn' ? 'বুনন থেকে ফিনিশিং' : 'Embroidery & finishing'}
                       </p>
                     </div>
                     <div className="atelier-panel p-4 space-y-1">
-                      <Layers className="w-4 h-4 text-[#967433]" />
-                      <div className="text-xs font-semibold text-[#25282C]">
+                      <Layers className="w-4 h-4 text-dp-accent-deep" />
+                      <div className="text-xs font-semibold text-dp-ink">
                         {lang === 'bn' ? 'পূর্ণ ৩-পিস মাপ' : 'Full Yardage'}
                       </div>
-                      <p className="text-[11px] text-[#5A5D63]">
+                      <p className="text-[11px] text-dp-ink-soft">
                         {lang === 'bn' ? '২.৫+ গজ কামিজ ও ওড়না' : '2.5+ yd unstitched sets'}
                       </p>
                     </div>
                     <div className="atelier-panel p-4 space-y-1">
-                      <CheckCircle2 className="w-4 h-4 text-[#967433]" />
-                      <div className="text-xs font-semibold text-[#25282C]">
+                      <CheckCircle2 className="w-4 h-4 text-dp-accent-deep" />
+                      <div className="text-xs font-semibold text-dp-ink">
                         {lang === 'bn' ? 'মান যাচাইকৃত' : 'Lot Inspected'}
                       </div>
-                      <p className="text-[11px] text-[#5A5D63]">
+                      <p className="text-[11px] text-dp-ink-soft">
                         {lang === 'bn' ? 'ডেলিভারির আগে চেক' : 'Pre-dispatch garment QC'}
                       </p>
                     </div>
@@ -1641,17 +1679,17 @@ export default function App() {
 
             {/* Section 11: Wholesale Business Opportunity Band (Direct Contact Only) */}
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
-              <div className="bg-[#25282C] text-[#F7F7F4] rounded-xl p-7 sm:p-10 lg:p-12 grid lg:grid-cols-12 gap-8 items-center">
+              <div className="bg-dp-ink text-dp-on-dark rounded-xl p-7 sm:p-10 lg:p-12 grid lg:grid-cols-12 gap-8 items-center">
                 <div className="lg:col-span-8 space-y-3">
-                  <p className="text-[11px] font-sans-ui uppercase tracking-[0.22em] text-[#C6A15B]">
+                  <p className="text-[11px] font-sans-ui uppercase tracking-[0.22em] text-dp-accent-dark">
                     {lang === 'bn' ? 'শো-রুম ও পাইকারি ডিলার' : 'Boutique & Showroom Buyers'}
                   </p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#F7F7F4]">
+                  <h2 className="font-display text-2xl sm:text-3xl font-semibold text-dp-on-dark">
                     {lang === 'bn'
                       ? 'আপনার বুটিক বা শো-রুমের জন্য সরাসরি ফ্যাক্টরি সাপ্লাই চান?'
                       : 'Sourcing Bulk Unstitched Three Piece for Your Boutique?'}
                   </h2>
-                  <p className="text-sm text-[#F7F7F4]/76 max-w-2xl leading-relaxed">
+                  <p className="text-sm text-dp-on-dark/76 max-w-2xl leading-relaxed">
                     {lang === 'bn'
                       ? 'এই ওয়েবসাইটের অনলাইন চেকআউট শুধুমাত্র খুচরা ক্রেতাদের জন্য। পাইকারি মূল্য, ক্যাটালগ লট ও ডিলারশিপের জন্য সরাসরি আমাদের কারখানা বিক্রয় ডেস্কের সাথে যোগাযোগ করুন।'
                       : 'Online checkout is reserved strictly for individual retail shoppers. Connect directly with our Bangladesh garment factory sales team for seasonal wholesale lots and boutique quotations.'}
@@ -1673,7 +1711,7 @@ export default function App() {
                       rel="noopener noreferrer"
                       className="atelier-btn-secondary-dark px-5 py-3 text-sm inline-flex items-center gap-2"
                     >
-                      <MessageCircle className="w-4 h-4 text-[#C6A15B]" />
+                      <MessageCircle className="w-4 h-4 text-dp-accent-dark" />
                       <span>WhatsApp</span>
                     </a>
                   )}
@@ -1685,33 +1723,33 @@ export default function App() {
             <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
               <div className="grid md:grid-cols-3 gap-6">
                 <div className="atelier-panel p-6 space-y-2.5">
-                  <Award className="w-5 h-5 text-[#967433]" />
-                  <h3 className="font-display text-lg font-semibold text-[#25282C]">
+                  <Award className="w-5 h-5 text-dp-accent-deep" />
+                  <h3 className="font-display text-lg font-semibold text-dp-ink">
                     {lang === 'bn' ? 'সরাসরি কারখানার মূল্য' : 'Direct Factory Retail Value'}
                   </h3>
-                  <p className="text-xs text-[#5A5D63] leading-relaxed">
+                  <p className="text-xs text-dp-ink-soft leading-relaxed">
                     {lang === 'bn'
                       ? 'মধ্যস্বত্বভোগী ছাড়াই আমাদের নিজস্ব উৎপাদিত পাকিস্তানি আনস্টিচড থ্রি-পিস সঠিক খুচরা মূল্যে।'
                       : 'Zero middleman markups — every retail three-piece set ships from our own weaving & embroidery floor.'}
                   </p>
                 </div>
                 <div className="atelier-panel p-6 space-y-2.5">
-                  <ShieldCheck className="w-5 h-5 text-[#967433]" />
-                  <h3 className="font-display text-lg font-semibold text-[#25282C]">
+                  <ShieldCheck className="w-5 h-5 text-dp-accent-deep" />
+                  <h3 className="font-display text-lg font-semibold text-dp-ink">
                     {lang === 'bn' ? 'রঙ ও কাপড়ের নিশ্চয়তা' : 'Colorfast & Yardage Checked'}
                   </h3>
-                  <p className="text-xs text-[#5A5D63] leading-relaxed">
+                  <p className="text-xs text-dp-ink-soft leading-relaxed">
                     {lang === 'bn'
                       ? 'প্যাকিংয়ের আগে প্রতিটি থ্রি-পিসের এমব্রয়ডারি, ওড়নার মাপ ও রঙ যাচাই করা হয়।'
                       : 'Inspected thread density, generous kameez/salwar yardage, and true shade matching prior to dispatch.'}
                   </p>
                 </div>
                 <div className="atelier-panel p-6 space-y-2.5">
-                  <Truck className="w-5 h-5 text-[#967433]" />
-                  <h3 className="font-display text-lg font-semibold text-[#25282C]">
+                  <Truck className="w-5 h-5 text-dp-accent-deep" />
+                  <h3 className="font-display text-lg font-semibold text-dp-ink">
                     {lang === 'bn' ? 'ক্যাশ অন ডেলিভারি ও ৩ দিনে এক্সচেঞ্জ' : 'Retail COD & 3-Day Exchanges'}
                   </h3>
-                  <p className="text-xs text-[#5A5D63] leading-relaxed">
+                  <p className="text-xs text-dp-ink-soft leading-relaxed">
                     {lang === 'bn'
                       ? `ঢাকায় ${formatBDT(activeCms.dhakaDeliveryFee, lang)} এবং ঢাকার বাইরে ${formatBDT(activeCms.outsideDhakaDeliveryFee, lang)} (৳ ${activeCms.freeShippingThreshold.toLocaleString()}+ অর্ডারে ফ্রি)।`
                       : `Inside Dhaka ${formatBDT(activeCms.dhakaDeliveryFee, lang)} · Outside ${formatBDT(activeCms.outsideDhakaDeliveryFee, lang)} · Free over ${formatBDT(activeCms.freeShippingThreshold, lang)}.`}
@@ -1721,18 +1759,18 @@ export default function App() {
             </section>
 
             {/* Section 13: Newsletter / Direct Contact CTA Strip */}
-            <section className="bg-[#EEEDE8] border-t border-[#25282C]/10 py-14">
+            <section className="bg-dp-paper-muted border-t border-dp-ink/10 py-14">
               <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center space-y-5">
-                <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-[#967433] font-semibold">
+                <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-deep font-semibold">
                   {lang === 'bn' ? 'নতুন ড্রপ ও সরাসরি সহায়তা' : 'Seasonal Drop Updates & Direct Desk'}
                 </p>
-                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#25282C]">
+                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
                   {lang === 'bn'
                     ? 'নতুন আনস্টিচড কালেকশনের খবর পান সবার আগে'
                     : 'Get First Word on Factory Retail Releases'}
                 </h2>
                 {newsletterSubscribed ? (
-                  <p className="text-sm text-[#25282C] font-medium py-2">
+                  <p className="text-sm text-dp-ink font-medium py-2">
                     {lang === 'bn'
                       ? 'ধন্যবাদ! আপনার যোগাযোগ নম্বর বা ইমেইল তালিকাভুক্ত করা হয়েছে।'
                       : 'Thank you — you are on the DP Studio seasonal release list.'}
@@ -1764,11 +1802,11 @@ export default function App() {
                     </button>
                   </form>
                 )}
-                <div className="flex flex-wrap items-center justify-center gap-4 pt-1 text-xs text-[#5A5D63]">
+                <div className="flex flex-wrap items-center justify-center gap-4 pt-1 text-xs text-dp-ink-soft">
                   <button
                     type="button"
                     onClick={() => navigateTo('track')}
-                    className="hover:text-[#25282C] underline"
+                    className="hover:text-dp-ink underline"
                   >
                     {t(lang, 'navTrack')}
                   </button>
@@ -1776,7 +1814,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => navigateTo('contact')}
-                    className="hover:text-[#25282C] underline"
+                    className="hover:text-dp-ink underline"
                   >
                     {t(lang, 'contactTitle')}
                   </button>
@@ -1789,14 +1827,14 @@ export default function App() {
         {/* COLLECTIONS DIRECTORY ROUTE */}
         {route === 'collections' && (
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-12">
-            <div className="space-y-2 border-b border-[#25282C]/12 pb-6">
-              <p className="text-[11px] uppercase tracking-[0.2em] text-[#967433] font-sans-ui font-semibold">
+            <div className="space-y-2 border-b border-dp-ink/12 pb-6">
+              <p className="text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
                 DP STUDIO · {lang === 'bn' ? 'থ্রি-পিস কালেকশন' : 'Unstitched Three Piece'}
               </p>
-              <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#25282C]">
+              <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'সকল ফ্যাব্রিক ও কারুকাজ কালেকশন' : 'Collections Directory'}
               </h1>
-              <p className="text-sm text-[#5A5D63] max-w-2xl">
+              <p className="text-sm text-dp-ink-soft max-w-2xl">
                 {lang === 'bn'
                   ? 'নিজস্ব কারখানায় উৎপাদিত জর্জেট, সুইস লন এবং কম্বড কটন থ্রি-পিস কালেকশন ব্রাউজ করুন।'
                   : 'Browse Pakistani-inspired Unstitched Three Piece collections directly from our garment factory across Georgette, Lawn, and Cotton.'}
@@ -1813,7 +1851,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => openCategoryInShop(cat.id)}
-                      className="relative aspect-[16/10] w-full overflow-hidden bg-[#EEEDE8] text-left group"
+                      className="relative aspect-[16/10] w-full overflow-hidden bg-dp-paper-muted text-left group"
                     >
                       <img
                         src={cat.imageUrl}
@@ -1823,10 +1861,10 @@ export default function App() {
                     </button>
                     <div className="p-6 flex-1 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
-                        <h2 className="font-display text-2xl font-semibold text-[#25282C]">
+                        <h2 className="font-display text-2xl font-semibold text-dp-ink">
                           {lang === 'bn' ? cat.nameBn : cat.nameEn}
                         </h2>
-                        <p className="text-xs text-[#5A5D63] leading-relaxed">
+                        <p className="text-xs text-dp-ink-soft leading-relaxed">
                           {lang === 'bn' ? cat.descriptionBn : cat.descriptionEn}
                         </p>
                         {subs.length > 0 && (
@@ -1836,7 +1874,7 @@ export default function App() {
                                 key={sub.id}
                                 type="button"
                                 onClick={() => openCategoryInShop(cat.id, sub.id)}
-                                className="px-2.5 py-1 rounded-full border border-[#25282C]/15 text-[11px] text-[#25282C] hover:border-[#C6A15B] hover:bg-[#EEEDE8] transition-colors"
+                                className="px-2.5 py-1 rounded-full border border-dp-ink/15 text-[11px] text-dp-ink hover:border-dp-accent hover:bg-dp-paper-muted transition-colors"
                               >
                                 {lang === 'bn' ? sub.nameBn : sub.nameEn}
                               </button>
@@ -1859,7 +1897,7 @@ export default function App() {
             </div>
 
             <div className="space-y-4">
-              <h2 className="font-display text-2xl font-semibold text-[#25282C]">
+              <h2 className="font-display text-2xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'ফ্যাব্রিক অনুযায়ী ফিল্টার করুন' : 'Quick Filter by Fabric'}
               </h2>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -1868,12 +1906,12 @@ export default function App() {
                     key={fab.key}
                     type="button"
                     onClick={() => openShopWithFabric(fab.key)}
-                    className="atelier-panel p-4 text-left hover:border-[#C6A15B] transition-colors"
+                    className="atelier-panel p-4 text-left hover:border-dp-accent transition-colors"
                   >
-                    <div className="font-display text-base font-semibold text-[#25282C]">
+                    <div className="font-display text-base font-semibold text-dp-ink">
                       {lang === 'bn' ? fab.labelBn : fab.labelEn}
                     </div>
-                    <p className="text-xs text-[#5A5D63] mt-1">
+                    <p className="text-xs text-dp-ink-soft mt-1">
                       {lang === 'bn' ? fab.descBn : fab.descEn}
                     </p>
                   </button>
@@ -1886,20 +1924,20 @@ export default function App() {
         {/* SHOP CATALOG WITH SMART FABRIC / WORK TYPE / CATEGORY FILTERS */}
         {route === 'shop' && (
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-6">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-[#25282C]/12 pb-6">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-dp-ink/12 pb-6">
               <div className="space-y-1.5">
-                <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold">
+                <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
                   DP STUDIO · {lang === 'bn' ? 'রিটেল থ্রি-পিস ক্যাটালগ' : 'Retail Three-Piece Catalog'}
                 </div>
                 <div className="flex items-baseline gap-3">
-                  <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#25282C]">
+                  <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
                     {activeCategoryForSeo
                       ? lang === 'bn'
                         ? activeCategoryForSeo.nameBn
                         : activeCategoryForSeo.nameEn
                       : t(lang, 'navShop')}
                   </h1>
-                  <span className="font-mono-num text-xs text-[#5A5D63]">
+                  <span className="font-mono-num text-xs text-dp-ink-soft">
                     ({filteredProducts.length})
                   </span>
                 </div>
@@ -1907,7 +1945,7 @@ export default function App() {
 
               <div className="flex flex-wrap gap-2.5 w-full md:w-auto">
                 <div className="relative flex-1 sm:w-64">
-                  <Search className="w-4 h-4 text-[#5A5D63] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-4 h-4 text-dp-ink-soft absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     ref={searchInputRef}
                     value={searchQuery}
@@ -1918,7 +1956,7 @@ export default function App() {
                   />
                 </div>
                 <div className="relative">
-                  <ArrowUpDown className="w-3.5 h-3.5 text-[#967433] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <ArrowUpDown className="w-3.5 h-3.5 text-dp-accent-deep absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <select
                     aria-label="Sort products"
                     value={sortBy}
@@ -1936,7 +1974,7 @@ export default function App() {
                   onClick={() => setFiltersDrawerOpen((v) => !v)}
                   className="atelier-btn-secondary px-4 py-2.5 text-xs inline-flex items-center gap-2 lg:hidden"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#967433]" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-dp-accent-deep" />
                   <span>{lang === 'bn' ? 'ফিল্টার' : 'Filters'}</span>
                 </button>
               </div>
@@ -1957,8 +1995,8 @@ export default function App() {
                   }}
                   className={`px-4 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     selectedCategoryId === 'all'
-                      ? 'bg-[#25282C] text-[#F7F7F4]'
-                      : 'bg-white border border-[#25282C]/12 text-[#5A5D63] hover:text-[#25282C]'
+                      ? 'bg-dp-ink text-dp-on-dark'
+                      : 'bg-dp-paper-elevated border border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink'
                   }`}
                 >
                   {t(lang, 'allCategories')}
@@ -1970,8 +2008,8 @@ export default function App() {
                     onClick={() => openCategoryInShop(c.id)}
                     className={`px-4 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       selectedCategoryId === c.id
-                        ? 'bg-[#25282C] text-[#F7F7F4]'
-                        : 'bg-white border border-[#25282C]/12 text-[#5A5D63] hover:text-[#25282C]'
+                        ? 'bg-dp-ink text-dp-on-dark'
+                        : 'bg-dp-paper-elevated border border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink'
                     }`}
                   >
                     {lang === 'bn' ? c.nameBn : c.nameEn}
@@ -1986,8 +2024,8 @@ export default function App() {
                     onClick={() => setSelectedSubcategoryId('all')}
                     className={`px-3.5 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${
                       selectedSubcategoryId === 'all'
-                        ? 'bg-[#C6A15B] border-[#C6A15B] text-[#25282C]'
-                        : 'bg-white border-[#25282C]/12 text-[#5A5D63] hover:text-[#25282C]'
+                        ? 'bg-dp-accent border-dp-accent text-dp-accent-ink'
+                        : 'bg-dp-paper-elevated border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink'
                     }`}
                   >
                     {t(lang, 'allSubcategories')}
@@ -1999,8 +2037,8 @@ export default function App() {
                       onClick={() => setSelectedSubcategoryId(sub.id)}
                       className={`px-3.5 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 border transition-colors ${
                         selectedSubcategoryId === sub.id
-                          ? 'bg-[#C6A15B] border-[#C6A15B] text-[#25282C] font-semibold'
-                          : 'bg-white border-[#25282C]/12 text-[#5A5D63] hover:text-[#25282C]'
+                          ? 'bg-dp-accent border-dp-accent text-dp-accent-ink font-semibold'
+                          : 'bg-dp-paper-elevated border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink'
                       }`}
                     >
                       {lang === 'bn' ? sub.nameBn : sub.nameEn}
@@ -2017,15 +2055,15 @@ export default function App() {
                   filtersDrawerOpen ? 'block' : 'hidden'
                 } lg:block lg:sticky lg:top-24 atelier-panel p-5 space-y-5`}
               >
-                <div className="flex items-center justify-between border-b border-[#25282C]/10 pb-3">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-[#25282C]">
+                <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-dp-ink">
                     {lang === 'bn' ? 'স্মার্ট ফিল্টার' : 'Filter Three Piece'}
                   </span>
                   {hasActiveShopFilters && (
                     <button
                       type="button"
                       onClick={resetShopFilters}
-                      className="text-[11px] text-[#967433] font-semibold hover:underline"
+                      className="text-[11px] text-dp-accent-deep font-semibold hover:underline"
                     >
                       {lang === 'bn' ? 'সব রিসেট' : 'Reset'}
                     </button>
@@ -2034,7 +2072,7 @@ export default function App() {
 
                 {/* Fabric Filter */}
                 <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5D63]">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-dp-ink-soft">
                     {lang === 'bn' ? 'ফ্যাব্রিক (Fabric)' : 'Fabric'}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -2047,8 +2085,8 @@ export default function App() {
                           onClick={() => setSelectedFabric(active ? 'all' : fab)}
                           className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
                             active
-                              ? 'bg-[#25282C] border-[#25282C] text-[#F7F7F4]'
-                              : 'bg-[#F7F7F4] border-[#25282C]/15 text-[#25282C] hover:border-[#C6A15B]'
+                              ? 'bg-dp-ink border-dp-ink text-dp-on-dark'
+                              : 'bg-dp-paper border-dp-ink/15 text-dp-ink hover:border-dp-accent'
                           }`}
                         >
                           {fab}
@@ -2060,7 +2098,7 @@ export default function App() {
 
                 {/* Work Type Filter */}
                 <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5D63]">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-dp-ink-soft">
                     {lang === 'bn' ? 'কাজের ধরন (Work Type)' : 'Work Type'}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -2073,8 +2111,8 @@ export default function App() {
                           onClick={() => setSelectedWorkType(active ? 'all' : wt)}
                           className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
                             active
-                              ? 'bg-[#C6A15B] border-[#C6A15B] text-[#25282C] font-semibold'
-                              : 'bg-[#F7F7F4] border-[#25282C]/15 text-[#25282C] hover:border-[#C6A15B]'
+                              ? 'bg-dp-accent border-dp-accent text-dp-accent-ink font-semibold'
+                              : 'bg-dp-paper border-dp-ink/15 text-dp-ink hover:border-dp-accent'
                           }`}
                         >
                           {wt}
@@ -2086,7 +2124,7 @@ export default function App() {
 
                 {/* Price Range */}
                 <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5D63]">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-dp-ink-soft">
                     {lang === 'bn' ? 'মূল্য পরিসীমা (BDT)' : 'Price Range (BDT)'}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -2112,7 +2150,7 @@ export default function App() {
                 {/* Colorway Filter */}
                 {availableColors.length > 0 && (
                   <div className="space-y-2">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5A5D63]">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-dp-ink-soft">
                       {lang === 'bn' ? 'রং (Colorway)' : 'Colorway'}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -2125,8 +2163,8 @@ export default function App() {
                             onClick={() => setSelectedColor(active ? 'all' : col)}
                             className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
                               active
-                                ? 'bg-[#25282C] border-[#25282C] text-[#F7F7F4]'
-                                : 'bg-[#F7F7F4] border-[#25282C]/15 text-[#25282C] hover:border-[#C6A15B]'
+                                ? 'bg-dp-ink border-dp-ink text-dp-on-dark'
+                                : 'bg-dp-paper border-dp-ink/15 text-dp-ink hover:border-dp-accent'
                             }`}
                           >
                             {col}
@@ -2138,12 +2176,12 @@ export default function App() {
                 )}
 
                 {/* In Stock Toggle */}
-                <label className="flex items-center gap-2.5 pt-2 border-t border-[#25282C]/10 text-xs text-[#25282C] cursor-pointer">
+                <label className="flex items-center gap-2.5 pt-2 border-t border-dp-ink/10 text-xs text-dp-ink cursor-pointer">
                   <input
                     type="checkbox"
                     checked={inStockOnly}
                     onChange={(e) => setInStockOnly(e.target.checked)}
-                    className="accent-[#C6A15B]"
+                    className="accent-dp-accent"
                   />
                   <span>{lang === 'bn' ? 'শুধুমাত্র স্টকে থাকা থ্রি-পিস' : 'In Stock Only'}</span>
                 </label>
@@ -2164,7 +2202,7 @@ export default function App() {
               <div className="space-y-8">
                 {filteredProducts.length === 0 ? (
                   <div className="py-16 px-6 text-center atelier-panel space-y-4">
-                    <p className="text-sm text-[#5A5D63]">
+                    <p className="text-sm text-dp-ink-soft">
                       {lang === 'bn'
                         ? 'এই ফ্যাব্রিক বা ফিল্টারে কোনো থ্রি-পিস পাওয়া যায়নি।'
                         : 'No unstitched three-piece sets match your current filters.'}
@@ -2217,12 +2255,12 @@ export default function App() {
         {/* WISHLIST ROUTE */}
         {route === 'wishlist' && (
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#25282C]/12 pb-5">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-dp-ink/12 pb-5">
               <div className="space-y-1">
-                <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold">
+                <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
                   DP STUDIO · {t(lang, 'navWishlist')}
                 </div>
-                <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#25282C]">
+                <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
                   {t(lang, 'wishlistTitle')} ({wishlistProducts.length})
                 </h1>
               </div>
@@ -2237,7 +2275,7 @@ export default function App() {
 
             {wishlistProducts.length === 0 ? (
               <div className="atelier-panel py-16 px-6 text-center space-y-4">
-                <p className="text-sm text-[#5A5D63]">{t(lang, 'wishlistEmpty')}</p>
+                <p className="text-sm text-dp-ink-soft">{t(lang, 'wishlistEmpty')}</p>
                 <button
                   type="button"
                   onClick={() => navigateTo('shop')}
@@ -2267,7 +2305,7 @@ export default function App() {
 
         <Suspense
           fallback={
-            <div className="max-w-4xl mx-auto px-6 py-20 text-center text-sm text-[#5A5D63]">
+            <div className="max-w-4xl mx-auto px-6 py-20 text-center text-sm text-dp-ink-soft">
               {lang === 'bn' ? 'লোড হচ্ছে...' : 'Loading view...'}
             </div>
           }
@@ -2340,13 +2378,13 @@ export default function App() {
 
           {route === 'not_found' && (
             <section className="max-w-3xl mx-auto px-6 py-24 text-center space-y-6">
-              <div className="text-[11px] uppercase tracking-[0.22em] text-[#967433] font-sans-ui font-semibold">
+              <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
                 DP STUDIO · 404
               </div>
-              <h1 className="font-display text-3xl sm:text-5xl font-semibold text-[#25282C]">
+              <h1 className="font-display text-3xl sm:text-5xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'পৃষ্ঠাটি খুঁজে পাওয়া যায়নি' : 'Page Not Found'}
               </h1>
-              <p className="text-sm text-[#5A5D63] max-w-md mx-auto leading-relaxed">
+              <p className="text-sm text-dp-ink-soft max-w-md mx-auto leading-relaxed">
                 {lang === 'bn'
                   ? 'আপনি যে লিংকটি খুঁজছেন তা সরানো হয়েছে বা সঠিক নয়। অনুগ্রহ করে হোমপেইজ অথবা থ্রি-পিস ক্যাটালগে ফিরুন।'
                   : 'The page or three-piece ensemble requested could not be found. Return home or browse our unstitched retail catalog.'}
@@ -2372,7 +2410,7 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Section 14: Dark Ink Charcoal Footer + Privacy Preference Toggle */}
+      {/* Section 14: Dark Ink Footer + Privacy Preference + Revertible Palette Switcher */}
       <Footer
         lang={lang}
         cms={activeCms}
@@ -2380,7 +2418,7 @@ export default function App() {
         isAdmin={isAdminUser}
       />
 
-      <div className="no-print bg-[#1E2124] text-[#F7F7F4]/60 text-[11px] px-4 py-2.5 border-t border-[#F7F7F4]/8">
+      <div className="no-print bg-dp-ink-deep text-dp-on-dark/65 text-[11px] px-4 py-2.5 border-t border-dp-on-dark/10">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
@@ -2393,16 +2431,49 @@ export default function App() {
                 initClientTrackingScripts(trackingConfig);
               }
             }}
-            className="hover:text-[#C6A15B] transition-colors"
+            className="hover:text-dp-accent-dark transition-colors"
           >
             {lang === 'bn'
               ? `কুকি পছন্দ: ${trackingConsent === 'granted' ? 'স্ট্যান্ডার্ড' : 'শুধুমাত্র আবশ্যক'}`
               : `Privacy Preference: ${trackingConsent === 'granted' ? 'Standard Analytics' : 'Essential Only'}`}
           </button>
+
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label={lang === 'bn' ? 'রঙের থিম নির্বাচন' : 'Color palette selector'}
+          >
+            <span className="text-dp-on-dark/50">
+              {lang === 'bn' ? 'থিম রঙ:' : 'Palette:'}
+            </span>
+            {PALETTE_OPTIONS.map((opt) => {
+              const active = palette === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPalette(opt.id)}
+                  aria-pressed={active}
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors ${
+                    active
+                      ? 'border-dp-accent-dark text-dp-accent-dark bg-dp-on-dark/10 font-semibold'
+                      : 'border-dp-on-dark/15 text-dp-on-dark/70 hover:text-dp-on-dark hover:border-dp-on-dark/35'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 border border-dp-on-dark/25 ${opt.swatchClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{lang === 'bn' ? opt.labelBn : opt.labelEn}</span>
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={() => setLang((prev) => (prev === 'bn' ? 'en' : 'bn'))}
-            className="text-[#C6A15B] hover:underline"
+            className="text-dp-accent-dark hover:underline"
           >
             {lang === 'bn' ? 'Switch to English' : 'বাংলায় দেখুন'}
           </button>

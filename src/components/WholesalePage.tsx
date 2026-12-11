@@ -129,12 +129,12 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
   ];
 
   return (
-    <div className="bg-[#F7F7F4] text-[#25282C]">
-      {/* Dark Ink Charcoal Header Section */}
-      <section className="bg-[#25282C] text-[#F7F7F4] py-14 sm:py-20">
+    <div className="bg-dp-paper text-dp-ink">
+      {/* Dark Ink Header Section */}
+      <section className="bg-dp-ink text-dp-on-dark py-14 sm:py-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-6 space-y-5">
-            <p className="text-xs font-sans-ui uppercase tracking-[0.22em] text-[#C6A15B]">
+            <p className="text-xs font-sans-ui uppercase tracking-[0.22em] text-dp-accent-dark">
               {lang === 'bn' ? 'নিজস্ব কারখানা · হোলসেল ডেক্স' : 'Own Garment Factory · Wholesale Direct'}
             </p>
             <h1 className="text-3xl sm:text-4xl lg:text-5xl font-display font-semibold tracking-tight leading-tight">
@@ -142,7 +142,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
                 ? 'শো-রুম ও পাইকারি ক্রেতাদের জন্য সরাসরি কারখানা থেকে সাপ্লাই'
                 : 'Factory-Direct Supply for Showrooms & Boutiques'}
             </h1>
-            <p className="text-sm sm:text-base text-[#F7F7F4]/78 leading-relaxed max-w-xl">
+            <p className="text-sm sm:text-base text-dp-on-dark/78 leading-relaxed max-w-xl">
               {lang === 'bn'
                 ? 'DP Studio (New Digital Point)-এর মূল শক্তি আমাদের নিজস্ব গার্মেন্টস ও এমব্রয়ডারি কারখানা। এই ওয়েবসাইটটি খুচরা বিক্রির জন্য হলেও পাইকারি ক্রেতারা সরাসরি আমাদের ফ্যাক্টরি ডেস্কের সাথে যোগাযোগ করতে পারেন।'
                 : 'While wholesale distribution powers our Bangladesh garment facility, this website serves retail shoppers only. Boutique owners, regional dealers, and showroom buyers can connect directly with our factory desk below.'}
@@ -170,7 +170,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
           </div>
 
           <div className="lg:col-span-6">
-            <div className="rounded-xl overflow-hidden border border-[#F7F7F4]/15 aspect-[16/10] bg-[#1F2226]">
+            <div className="rounded-xl overflow-hidden border border-dp-on-dark/15 aspect-[16/10] bg-dp-ink-input">
               <MediaImage
                 src="/src/assets/images/dp_garment_factory_1796980746181.jpg"
                 alt="DP Studio garment manufacturing and embroidery floor in Bangladesh"
@@ -187,7 +187,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
         <div className="grid md:grid-cols-3 gap-6">
           {capabilities.map((cap, i) => (
             <div key={cap.titleEn} className="atelier-panel p-6 space-y-3">
-              <div className="w-9 h-9 rounded-full bg-[#25282C] text-[#C6A15B] flex items-center justify-center">
+              <div className="w-9 h-9 rounded-full bg-dp-ink text-dp-accent-dark flex items-center justify-center">
                 {i === 0 ? (
                   <Sparkles className="w-4 h-4" />
                 ) : i === 1 ? (
@@ -196,10 +196,10 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
                   <Factory className="w-4 h-4" />
                 )}
               </div>
-              <h2 className="font-display text-lg font-semibold text-[#25282C]">
+              <h2 className="font-display text-lg font-semibold text-dp-ink">
                 {lang === 'bn' ? cap.titleBn : cap.titleEn}
               </h2>
-              <p className="text-sm text-[#5A5D63] leading-relaxed">
+              <p className="text-sm text-dp-ink-soft leading-relaxed">
                 {lang === 'bn' ? cap.detailBn : cap.detailEn}
               </p>
             </div>
@@ -210,28 +210,28 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
           {/* Left Guidance */}
           <div className="lg:col-span-5 space-y-6">
             <div className="atelier-panel p-6 sm:p-8 space-y-4">
-              <div className="inline-flex items-center gap-2 text-xs font-sans-ui uppercase tracking-[0.18em] text-[#967433]">
+              <div className="inline-flex items-center gap-2 text-xs font-sans-ui uppercase tracking-[0.18em] text-dp-accent-deep">
                 <ShieldCheck className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'রিটেল বনাম হোলসেল' : 'Retail vs Wholesale Policy'}</span>
               </div>
-              <h2 className="font-display text-2xl font-semibold text-[#25282C]">
+              <h2 className="font-display text-2xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'সরাসরি বিজনেস ইনকোয়ারি' : 'Direct Business Contact Only'}
               </h2>
-              <p className="text-sm text-[#5A5D63] leading-relaxed">
+              <p className="text-sm text-dp-ink-soft leading-relaxed">
                 {lang === 'bn'
                   ? 'অনলাইন শপিং কার্ট ও চেকআউট শুধুমাত্র একক খুচরা অর্ডারের জন্য। পাইকারি রেট, কারখানার ন্যূনতম অর্ডার পরিমাণ (MOQ) এবং নতুন ডিজাইনের স্যাম্পল সেট সম্পর্কে জানতে পাশে ফর্মটি পূরণ করুন।'
                   : 'We do not operate a self-serve wholesale portal or bulk cart pricing online. Wholesale buyers receive tailored lot quotes, seasonal lookbooks, and factory sample previews directly from our production manager.'}
               </p>
 
-              <div className="pt-4 border-t border-[#25282C]/10 space-y-3 text-sm">
+              <div className="pt-4 border-t border-dp-ink/10 space-y-3 text-sm">
                 {cms.pages?.contactPhone && (
-                  <div className="flex items-center gap-3 text-[#25282C]">
-                    <Phone className="w-4 h-4 text-[#967433]" />
+                  <div className="flex items-center gap-3 text-dp-ink">
+                    <Phone className="w-4 h-4 text-dp-accent-deep" />
                     <span className="font-mono-num">{cms.pages.contactPhone}</span>
                   </div>
                 )}
                 {cms.pages?.contactAddressEn && (
-                  <p className="text-xs text-[#5A5D63]">
+                  <p className="text-xs text-dp-ink-soft">
                     {lang === 'bn' ? cms.pages.contactAddressBn : cms.pages.contactAddressEn}
                   </p>
                 )}
@@ -241,26 +241,26 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
 
           {/* Right Form */}
           <div className="lg:col-span-7 atelier-panel p-6 sm:p-8">
-            <h2 className="font-display text-2xl font-semibold text-[#25282C]">
+            <h2 className="font-display text-2xl font-semibold text-dp-ink">
               {lang === 'bn' ? 'হোলসেল ইনকোয়ারি ফর্ম' : 'Submit Wholesale Inquiry'}
             </h2>
-            <p className="text-sm text-[#5A5D63] mt-1 mb-6">
+            <p className="text-sm text-dp-ink-soft mt-1 mb-6">
               {lang === 'bn'
                 ? 'আমাদের প্রোডাকশন টিম ২৪ কর্মঘণ্টার মধ্যে আপনার সাথে যোগাযোগ করবে।'
                 : 'Our factory sales coordinator will follow up within 1 business day.'}
             </p>
 
             {submittedTicketId ? (
-              <div className="p-6 rounded-lg bg-[#EEEDE8] border border-[#C6A15B]/40 space-y-3">
-                <div className="flex items-center gap-2 text-[#25282C] font-semibold">
-                  <CheckCircle2 className="w-5 h-5 text-[#967433]" />
+              <div className="p-6 rounded-lg bg-dp-paper-muted border border-dp-accent/40 space-y-3">
+                <div className="flex items-center gap-2 text-dp-ink font-semibold">
+                  <CheckCircle2 className="w-5 h-5 text-dp-accent-deep" />
                   <span>
                     {lang === 'bn' ? 'আপনার হোলসেল অনুসন্ধান গৃহীত হয়েছে' : 'Wholesale Inquiry Received'}
                   </span>
                 </div>
-                <p className="text-sm text-[#5A5D63]">
+                <p className="text-sm text-dp-ink-soft">
                   {lang === 'bn' ? 'রেফারেন্স নম্বর:' : 'Reference ID:'}{' '}
-                  <span className="font-mono-num font-semibold text-[#25282C]">{submittedTicketId}</span>
+                  <span className="font-mono-num font-semibold text-dp-ink">{submittedTicketId}</span>
                 </p>
                 <button
                   type="button"
@@ -274,7 +274,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-[#5A5D63] mb-1.5">
+                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-dp-ink-soft mb-1.5">
                       {lang === 'bn' ? 'শো-রুম / ক্রেতার নাম *' : 'Boutique / Buyer Name *'}
                     </label>
                     <input
@@ -287,7 +287,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-[#5A5D63] mb-1.5">
+                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-dp-ink-soft mb-1.5">
                       {lang === 'bn' ? 'ফোন / হোয়াটসঅ্যাপ *' : 'Phone / WhatsApp *'}
                     </label>
                     <input
@@ -303,7 +303,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
 
                 <div className="grid sm:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-[#5A5D63] mb-1.5">
+                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-dp-ink-soft mb-1.5">
                       {lang === 'bn' ? 'শহর / জেলা' : 'City / District'}
                     </label>
                     <input
@@ -315,7 +315,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-[#5A5D63] mb-1.5">
+                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-dp-ink-soft mb-1.5">
                       {lang === 'bn' ? 'পছন্দের ফ্যাব্রিক' : 'Primary Fabric'}
                     </label>
                     <select
@@ -330,7 +330,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-[#5A5D63] mb-1.5">
+                    <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-dp-ink-soft mb-1.5">
                       {lang === 'bn' ? 'সম্ভাব্য পরিমাণ' : 'Estimated Quantity'}
                     </label>
                     <select
@@ -347,7 +347,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
                 </div>
 
                 <div>
-                  <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-[#5A5D63] mb-1.5">
+                  <label className="block text-xs font-sans-ui font-semibold uppercase tracking-wider text-dp-ink-soft mb-1.5">
                     {lang === 'bn' ? 'বিস্তারিত বার্তা' : 'Requirements / Notes'}
                   </label>
                   <textarea

@@ -1,22 +1,67 @@
 @import "tailwindcss";
 
-:root {
+@theme inline {
+  --color-dp-paper: var(--dp-paper);
+  --color-dp-paper-elevated: var(--dp-paper-elevated);
+  --color-dp-paper-muted: var(--dp-paper-muted);
+  --color-dp-ink: var(--dp-ink);
+  --color-dp-ink-soft: var(--dp-ink-soft);
+  --color-dp-ink-muted: var(--dp-ink-muted);
+  --color-dp-ink-panel: var(--dp-ink-panel);
+  --color-dp-ink-input: var(--dp-ink-input);
+  --color-dp-ink-deep: var(--dp-ink-deep);
+  --color-dp-on-dark: var(--dp-on-dark);
+  --color-dp-accent: var(--dp-accent);
+  --color-dp-accent-hover: var(--dp-accent-hover);
+  --color-dp-accent-ink: var(--dp-accent-ink);
+  --color-dp-accent-deep: var(--dp-accent-deep);
+  --color-dp-accent-dark: var(--dp-accent-on-dark);
+}
+
+/*
+ * Default Theme: "jade-mist" (Logo-Inspired Soft Mist Silk + Deep Petrol Teal + Botanical Jade)
+ * Derived from DP Studio's cerulean blue & emerald green logo colors, softened for eye-soothing readability.
+ */
+:root,
+[data-palette="jade-mist"] {
   /* Core 60 / 30 / 10 DP Studio Brand Tokens */
-  --dp-paper: #F7F7F4;
-  --dp-paper-elevated: #FFFFFF;
-  --dp-paper-muted: #EEEDE8;
-  --dp-ink: #25282C;
-  --dp-ink-soft: #5A5D63;
-  --dp-ink-muted: #767A81;
-  --dp-gold: #C6A15B;
-  --dp-gold-hover: #D4B270;
-  --dp-gold-deep: #967433;
-  --dp-on-dark: #F7F7F4;
-  --dp-on-dark-muted: rgba(247, 247, 244, 0.72);
-  --dp-border-light: rgba(37, 40, 44, 0.12);
-  --dp-border-subtle: rgba(37, 40, 44, 0.08);
-  --dp-border-dark: rgba(247, 247, 244, 0.14);
-  --dp-border-gold: rgba(198, 161, 91, 0.45);
+  --dp-paper: #F2F6F5;
+  --dp-paper-elevated: #FAFDFC;
+  --dp-paper-muted: #E3ECE9;
+  --dp-ink: #152A31;
+  --dp-ink-soft: #486168;
+  --dp-ink-muted: #617980;
+  --dp-ink-panel: #1E3740;
+  --dp-ink-input: #0F2026;
+  --dp-ink-deep: #0E1D23;
+  --dp-on-dark: #F2F6F5;
+
+  --dp-accent: #1F7A60;
+  --dp-accent-hover: #18624D;
+  --dp-accent-ink: #FAFDFC;
+  --dp-accent-deep: #175C48;
+  --dp-accent-on-dark: #68C6A7;
+
+  /* Hero first-word liquid shimmer gradient */
+  --dp-shimmer-1: #145E4A;
+  --dp-shimmer-2: #1B7A96;
+  --dp-shimmer-3: #1F7A60;
+  --dp-shimmer-4: #46AA8A;
+
+  /* Card image bottom contrast scrim */
+  --dp-scrim-rgb: 14, 29, 35;
+
+  /* RGB channels for translucent shadows & focus rings */
+  --dp-paper-rgb: 242, 246, 245;
+  --dp-ink-rgb: 21, 42, 49;
+  --dp-on-dark-rgb: 242, 246, 245;
+  --dp-accent-rgb: 31, 122, 96;
+
+  --dp-on-dark-muted: rgba(242, 246, 245, 0.72);
+  --dp-border-light: rgba(21, 42, 49, 0.12);
+  --dp-border-subtle: rgba(21, 42, 49, 0.08);
+  --dp-border-dark: rgba(242, 246, 245, 0.14);
+  --dp-border-gold: rgba(31, 122, 96, 0.45);
 
   /* Typography */
   --dp-font-display: 'Playfair Display', 'Noto Serif Bengali', Georgia, serif;
@@ -32,7 +77,10 @@
   /* Motion */
   --dp-ease: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* Legacy alias bindings for Admin sub-sections */
+  /* Legacy alias bindings */
+  --dp-gold: var(--dp-accent);
+  --dp-gold-hover: var(--dp-accent-hover);
+  --dp-gold-deep: var(--dp-accent-deep);
   --bg-canvas: var(--dp-paper);
   --bg-surface: var(--dp-paper-elevated);
   --bg-surface-elevated: var(--dp-paper-muted);
@@ -40,11 +88,93 @@
   --text-primary: var(--dp-ink);
   --text-secondary: var(--dp-ink-soft);
   --text-muted: var(--dp-ink-muted);
-  --accent-primary: var(--dp-gold);
-  --accent-hover: var(--dp-gold-hover);
-  --accent-ink: var(--dp-ink);
+  --accent-primary: var(--dp-accent);
+  --accent-hover: var(--dp-accent-hover);
+  --accent-ink: var(--dp-accent-ink);
   --radius-card: var(--dp-radius-ui);
   --radius-control: var(--dp-radius-ui);
+}
+
+/*
+ * Alternate Logo-Inspired Theme: "cerulean-amber" (Slate Pearl + Deep Cerulean Slate + Soft Honey Amber)
+ * Derived from DP Studio's cerulean blue & saffron amber logo colors.
+ */
+[data-palette="cerulean-amber"] {
+  --dp-paper: #F4F6F8;
+  --dp-paper-elevated: #FFFFFF;
+  --dp-paper-muted: #E6EBEF;
+  --dp-ink: #172736;
+  --dp-ink-soft: #4B5D6E;
+  --dp-ink-muted: #657787;
+  --dp-ink-panel: #203447;
+  --dp-ink-input: #111E2B;
+  --dp-ink-deep: #101B27;
+  --dp-on-dark: #F4F6F8;
+
+  --dp-accent: #C78E28;
+  --dp-accent-hover: #D49E3C;
+  --dp-accent-ink: #172736;
+  --dp-accent-deep: #8A5E12;
+  --dp-accent-on-dark: #E2B356;
+
+  --dp-shimmer-1: #966714;
+  --dp-shimmer-2: #E2B356;
+  --dp-shimmer-3: #C78E28;
+  --dp-shimmer-4: #1C759C;
+
+  --dp-scrim-rgb: 16, 27, 39;
+
+  --dp-paper-rgb: 244, 246, 248;
+  --dp-ink-rgb: 23, 39, 54;
+  --dp-on-dark-rgb: 244, 246, 248;
+  --dp-accent-rgb: 199, 142, 40;
+
+  --dp-on-dark-muted: rgba(244, 246, 248, 0.72);
+  --dp-border-light: rgba(23, 39, 54, 0.12);
+  --dp-border-subtle: rgba(23, 39, 54, 0.08);
+  --dp-border-dark: rgba(244, 246, 248, 0.14);
+  --dp-border-gold: rgba(199, 142, 40, 0.45);
+}
+
+/*
+ * Revert Theme: "classic-gold" (Original Paper #F7F7F4 + Ink Charcoal #25282C + Warm Gold #C6A15B)
+ * Preserved intact so you can revert to the original combination anytime.
+ */
+[data-palette="classic-gold"] {
+  --dp-paper: #F7F7F4;
+  --dp-paper-elevated: #FFFFFF;
+  --dp-paper-muted: #EEEDE8;
+  --dp-ink: #25282C;
+  --dp-ink-soft: #5A5D63;
+  --dp-ink-muted: #767A81;
+  --dp-ink-panel: #2D3136;
+  --dp-ink-input: #1F2226;
+  --dp-ink-deep: #1E2124;
+  --dp-on-dark: #F7F7F4;
+
+  --dp-accent: #C6A15B;
+  --dp-accent-hover: #D4B270;
+  --dp-accent-ink: #25282C;
+  --dp-accent-deep: #967433;
+  --dp-accent-on-dark: #C6A15B;
+
+  --dp-shimmer-1: #B68F47;
+  --dp-shimmer-2: #E2C58A;
+  --dp-shimmer-3: #C6A15B;
+  --dp-shimmer-4: #F0D9A8;
+
+  --dp-scrim-rgb: 24, 26, 29;
+
+  --dp-paper-rgb: 247, 247, 244;
+  --dp-ink-rgb: 37, 40, 44;
+  --dp-on-dark-rgb: 247, 247, 244;
+  --dp-accent-rgb: 198, 161, 91;
+
+  --dp-on-dark-muted: rgba(247, 247, 244, 0.72);
+  --dp-border-light: rgba(37, 40, 44, 0.12);
+  --dp-border-subtle: rgba(37, 40, 44, 0.08);
+  --dp-border-dark: rgba(247, 247, 244, 0.14);
+  --dp-border-gold: rgba(198, 161, 91, 0.45);
 }
 
 @layer base {
@@ -73,8 +203,10 @@
   html[lang="bn"] h3,
   html[lang="bn"] .font-display,
   html[lang="bn"] .font-serif-brand {
-    font-family: 'Noto Serif Bengali', 'Playfair Display', 'Hind Siliguri', serif;
-    line-height: 1.28;
+    font-family: 'Hind Siliguri', 'Noto Serif Bengali', sans-serif;
+    line-height: 1.45;
+    word-break: normal;
+    overflow-wrap: break-word;
   }
 
   .font-sans-ui {
@@ -87,7 +219,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--dp-gold);
+    outline: 2px solid var(--dp-accent);
     outline-offset: 2px;
   }
 }
@@ -101,22 +233,22 @@
   }
 
   .atelier-panel-dark {
-    background-color: #2D3136;
+    background-color: var(--dp-ink-panel);
     border: 1px solid var(--dp-border-dark);
     border-radius: var(--dp-radius-ui);
   }
 
   /* Glassmorphism used ONLY on the floating navigation pill */
   .dp-header-pill {
-    background-color: rgba(247, 247, 244, 0.84);
+    background-color: rgba(var(--dp-paper-rgb), 0.86);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
-    border: 1px solid rgba(37, 40, 44, 0.11);
+    border: 1px solid rgba(var(--dp-ink-rgb), 0.11);
     border-radius: var(--dp-radius-pill);
-    box-shadow: 0 12px 32px -18px rgba(37, 40, 44, 0.24);
+    box-shadow: 0 12px 32px -18px rgba(var(--dp-ink-rgb), 0.24);
   }
 
-  /* Modals & Drawers (clean Paper / Ink Charcoal, no gradient washes) */
+  /* Modals & Drawers (clean Paper / Ink, no gradient washes) */
   .atelier-glass-modal {
     background-color: var(--dp-paper);
     color: var(--dp-ink);
@@ -144,13 +276,13 @@
 
   .atelier-input:focus {
     outline: none;
-    border-color: var(--dp-gold);
-    box-shadow: 0 0 0 3px rgba(198, 161, 91, 0.18);
+    border-color: var(--dp-accent);
+    box-shadow: 0 0 0 3px rgba(var(--dp-accent-rgb), 0.18);
   }
 
   .atelier-input-dark {
     width: 100%;
-    background-color: #1F2226;
+    background-color: var(--dp-ink-input);
     border: 1px solid var(--dp-border-dark);
     border-radius: var(--dp-radius-ui);
     color: var(--dp-on-dark);
@@ -159,26 +291,26 @@
   }
 
   .atelier-input-dark::placeholder {
-    color: rgba(247, 247, 244, 0.48);
+    color: rgba(var(--dp-on-dark-rgb), 0.48);
   }
 
   .atelier-input-dark:focus {
     outline: none;
-    border-color: var(--dp-gold);
-    box-shadow: 0 0 0 3px rgba(198, 161, 91, 0.22);
+    border-color: var(--dp-accent-on-dark);
+    box-shadow: 0 0 0 3px rgba(var(--dp-accent-rgb), 0.22);
   }
 
   /* Pill CTA Buttons */
   .atelier-btn-primary {
-    background-color: var(--dp-gold);
-    color: var(--dp-ink);
+    background-color: var(--dp-accent);
+    color: var(--dp-accent-ink);
     border-radius: var(--dp-radius-pill);
     font-weight: 600;
     transition: background-color 180ms var(--dp-ease), transform 140ms var(--dp-ease);
   }
 
   .atelier-btn-primary:hover:not(:disabled) {
-    background-color: var(--dp-gold-hover);
+    background-color: var(--dp-accent-hover);
   }
 
   .atelier-btn-primary:active:not(:disabled) {
@@ -187,7 +319,7 @@
 
   .atelier-btn-secondary {
     background-color: transparent;
-    border: 1px solid rgba(37, 40, 44, 0.24);
+    border: 1px solid rgba(var(--dp-ink-rgb), 0.24);
     color: var(--dp-ink);
     border-radius: var(--dp-radius-pill);
     font-weight: 500;
@@ -196,8 +328,8 @@
   }
 
   .atelier-btn-secondary:hover:not(:disabled) {
-    border-color: var(--dp-gold);
-    background-color: rgba(198, 161, 91, 0.09);
+    border-color: var(--dp-accent);
+    background-color: rgba(var(--dp-accent-rgb), 0.09);
   }
 
   .atelier-btn-secondary:active:not(:disabled) {
@@ -206,7 +338,7 @@
 
   .atelier-btn-secondary-dark {
     background-color: transparent;
-    border: 1px solid rgba(247, 247, 244, 0.28);
+    border: 1px solid rgba(var(--dp-on-dark-rgb), 0.28);
     color: var(--dp-on-dark);
     border-radius: var(--dp-radius-pill);
     font-weight: 500;
@@ -215,9 +347,9 @@
   }
 
   .atelier-btn-secondary-dark:hover:not(:disabled) {
-    border-color: var(--dp-gold);
-    color: var(--dp-gold);
-    background-color: rgba(198, 161, 91, 0.08);
+    border-color: var(--dp-accent-on-dark);
+    color: var(--dp-accent-on-dark);
+    background-color: rgba(var(--dp-accent-rgb), 0.12);
   }
 }
 
@@ -226,7 +358,7 @@
 }
 
 .atelier-card-shadow {
-  box-shadow: 0 14px 34px -24px rgba(37, 40, 44, 0.22);
+  box-shadow: 0 14px 34px -24px rgba(var(--dp-ink-rgb), 0.22);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -240,7 +372,7 @@
 
 /* ---------- Signature CSS-Only Animations ---------- */
 
-/* Exception 1: Metallic Gold Shimmer on Hero FIRST WORD only */
+/* Exception 1: Accent Shimmer on Hero FIRST WORD only */
 @keyframes dpGoldShimmer {
   0% {
     background-position: 0% 50%;
@@ -256,11 +388,11 @@
 .dp-hero-first-word {
   background-image: linear-gradient(
     110deg,
-    #B68F47 0%,
-    #E2C58A 35%,
-    #C6A15B 65%,
-    #F0D9A8 85%,
-    #B68F47 100%
+    var(--dp-shimmer-1) 0%,
+    var(--dp-shimmer-2) 35%,
+    var(--dp-shimmer-3) 65%,
+    var(--dp-shimmer-4) 85%,
+    var(--dp-shimmer-1) 100%
   );
   background-size: 220% auto;
   -webkit-background-clip: text;
@@ -331,7 +463,7 @@
 
 .dp-showcase-card:hover {
   transform: perspective(1000px) rotateX(1.6deg) rotateY(-1.8deg) translateY(-4px);
-  box-shadow: 0 24px 44px -22px rgba(37, 40, 44, 0.36);
+  box-shadow: 0 24px 44px -22px rgba(var(--dp-ink-rgb), 0.36);
 }
 
 .dp-showcase-card img {
@@ -346,9 +478,9 @@
 .dp-card-bottom-scrim {
   background: linear-gradient(
     to top,
-    rgba(24, 26, 29, 0.86) 0%,
-    rgba(24, 26, 29, 0.44) 46%,
-    rgba(24, 26, 29, 0.04) 100%
+    rgba(var(--dp-scrim-rgb), 0.86) 0%,
+    rgba(var(--dp-scrim-rgb), 0.44) 46%,
+    rgba(var(--dp-scrim-rgb), 0.04) 100%
   );
 }
 

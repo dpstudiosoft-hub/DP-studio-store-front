@@ -49,10 +49,10 @@ export function PromoLandingView({
   if (promoPages.length === 0) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-24 text-center space-y-3">
-        <div className="text-[11px] uppercase tracking-[0.22em] text-[#967433] font-sans-ui font-semibold">
+        <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
           {lang === 'bn' ? 'প্রমোশনাল কালেকশন' : 'Curated Campaigns'}
         </div>
-        <p className="text-sm text-[#5A5D63]">
+        <p className="text-sm text-dp-ink-soft">
           {lang === 'bn'
             ? 'বর্তমানে কোনো সক্রিয় প্রমোশনাল ক্যাম্পেইন নেই।'
             : 'No active promotional landing pages published right now.'}
@@ -63,11 +63,11 @@ export function PromoLandingView({
 
   return (
     <div className="max-w-6xl mx-auto px-6 py-14 space-y-12">
-      <SectionReveal className="space-y-3 border-b border-[#25282C]/12 pb-6">
-        <div className="text-[11px] uppercase tracking-[0.22em] text-[#967433] font-sans-ui font-semibold">
+      <SectionReveal className="space-y-3 border-b border-dp-ink/12 pb-6">
+        <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
           {lang === 'bn' ? 'বিশেষ রিটেইল অফার' : 'Seasonal Spotlight'}
         </div>
-        <h1 className="font-display text-3xl md:text-5xl font-semibold text-[#25282C] leading-tight">
+        <h1 className="font-display text-3xl md:text-5xl font-semibold text-dp-ink leading-tight">
           {t(lang, 'navPromo')}
         </h1>
       </SectionReveal>
@@ -97,30 +97,30 @@ export function PromoLandingView({
                 </div>
                 <div className="lg:col-span-6 p-7 sm:p-10 lg:p-12 flex flex-col justify-between gap-8">
                   <div className="space-y-5">
-                    <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.2em] text-[#967433] font-sans-ui font-semibold">
+                    <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
                       <span>{lang === 'bn' ? promo.eyebrowBn : promo.eyebrowEn}</span>
-                      <span className="h-px w-8 bg-[#C6A15B]" aria-hidden="true" />
+                      <span className="h-px w-8 bg-dp-accent" aria-hidden="true" />
                     </div>
 
-                    <h2 className="font-display text-3xl md:text-4xl font-semibold text-[#25282C] leading-[1.15]">
+                    <h2 className="font-display text-3xl md:text-4xl font-semibold text-dp-ink leading-[1.15]">
                       {lang === 'bn' ? promo.titleBn : promo.titleEn}
                     </h2>
 
-                    <p className="text-sm text-[#5A5D63] leading-relaxed">
+                    <p className="text-sm text-dp-ink-soft leading-relaxed">
                       {lang === 'bn' ? promo.subtitleBn : promo.subtitleEn}
                     </p>
 
                     <div className="flex flex-wrap items-baseline gap-3 pt-1">
-                      <span className="font-mono-num text-2xl sm:text-3xl font-semibold text-[#25282C]">
+                      <span className="font-mono-num text-2xl sm:text-3xl font-semibold text-dp-ink">
                         {formatBDT(promo.offerPriceBDT, lang)}
                       </span>
                       {linkedProduct && linkedProduct.priceBDT > promo.offerPriceBDT && (
                         <>
-                          <span className="font-mono-num text-sm text-[#5A5D63] line-through">
+                          <span className="font-mono-num text-sm text-dp-ink-soft line-through">
                             {formatBDT(linkedProduct.priceBDT, lang)}
                           </span>
                           {discountPercent > 0 && (
-                            <span className="font-mono-num text-xs font-semibold text-[#967433]">
+                            <span className="font-mono-num text-xs font-semibold text-dp-accent-deep">
                               -{discountPercent}%
                             </span>
                           )}
@@ -129,10 +129,10 @@ export function PromoLandingView({
                     </div>
 
                     {benefits.length > 0 && (
-                      <ul className="space-y-3 pt-2 border-t border-[#25282C]/10">
+                      <ul className="space-y-3 pt-2 border-t border-dp-ink/10">
                         {benefits.map((b, i) => (
-                          <li key={i} className="flex items-start gap-3 text-sm text-[#25282C]">
-                            <Check className="w-4 h-4 text-[#967433] shrink-0 mt-0.5" />
+                          <li key={i} className="flex items-start gap-3 text-sm text-dp-ink">
+                            <Check className="w-4 h-4 text-dp-accent-deep shrink-0 mt-0.5" />
                             <span>{b}</span>
                           </li>
                         ))}
@@ -141,8 +141,8 @@ export function PromoLandingView({
                   </div>
 
                   {linkedProduct && (
-                    <div className="pt-5 border-t border-[#25282C]/10 flex flex-wrap items-center justify-between gap-4">
-                      <div className="text-xs text-[#5A5D63] max-w-xs">
+                    <div className="pt-5 border-t border-dp-ink/10 flex flex-wrap items-center justify-between gap-4">
+                      <div className="text-xs text-dp-ink-soft max-w-xs">
                         {lang === 'bn' ? promo.promoVideoCaptionBn : promo.promoVideoCaptionEn}
                       </div>
                       <button
@@ -311,43 +311,43 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
       {section === 'about' && (
         <SectionReveal>
           <section className="space-y-8">
-            <div className="space-y-3 border-b border-[#25282C]/12 pb-6">
-              <div className="text-[11px] uppercase tracking-[0.22em] text-[#967433] font-sans-ui font-semibold">
+            <div className="space-y-3 border-b border-dp-ink/12 pb-6">
+              <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
                 {lang === 'bn' ? 'আমাদের ফ্যাক্টরি ও ব্র্যান্ড' : 'The House of DP Studio'}
               </div>
-              <h1 className="font-display text-3xl md:text-5xl font-semibold text-[#25282C]">
+              <h1 className="font-display text-3xl md:text-5xl font-semibold text-dp-ink">
                 {cms.brandNameEn}
               </h1>
             </div>
 
             <div className="atelier-panel p-7 sm:p-9 space-y-6">
-              <p className="text-base text-[#25282C]/90 leading-relaxed whitespace-pre-line">
+              <p className="text-base text-dp-ink/90 leading-relaxed whitespace-pre-line">
                 {lang === 'bn' ? cms.pages.aboutBn : cms.pages.aboutEn}
               </p>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-6 border-t border-[#25282C]/10">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-6 border-t border-dp-ink/10">
                 <div className="space-y-1.5">
-                  <div className="text-[11px] uppercase tracking-wider text-[#5A5D63]">
+                  <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
                     {lang === 'bn' ? 'ফ্যাক্টরি ও স্টুডিও' : 'Factory & Studio'}
                   </div>
-                  <div className="text-sm text-[#25282C] leading-relaxed">
+                  <div className="text-sm text-dp-ink leading-relaxed">
                     {lang === 'bn' ? cms.pages.contactAddressBn : cms.pages.contactAddressEn}
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <div className="text-[11px] uppercase tracking-wider text-[#5A5D63]">
+                  <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
                     {lang === 'bn' ? 'হটলাইন' : 'Hotline'}
                   </div>
-                  <div className="font-mono-num text-sm text-[#967433] font-semibold">
+                  <div className="font-mono-num text-sm text-dp-accent-deep font-semibold">
                     {cms.pages.contactPhone ||
                       (lang === 'bn' ? 'CMS-এ নির্ধারিত হবে' : 'Configured via Admin CMS')}
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <div className="text-[11px] uppercase tracking-wider text-[#5A5D63]">
+                  <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
                     {lang === 'bn' ? 'ইমেইল' : 'Email'}
                   </div>
-                  <div className="text-sm text-[#25282C]">
+                  <div className="text-sm text-dp-ink">
                     {cms.pages.contactEmail ||
                       (lang === 'bn' ? 'CMS-এ নির্ধারিত হবে' : 'Configured via Admin CMS')}
                   </div>
@@ -361,16 +361,16 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
       {section === 'faq' && (
         <SectionReveal>
           <section className="space-y-8">
-            <div className="space-y-3 border-b border-[#25282C]/12 pb-6">
-              <div className="text-[11px] uppercase tracking-[0.22em] text-[#967433] font-sans-ui font-semibold">
+            <div className="space-y-3 border-b border-dp-ink/12 pb-6">
+              <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
                 {lang === 'bn' ? 'ক্রেতাদের সাধারণ জিজ্ঞাসা' : 'Client Care'}
               </div>
-              <h1 className="font-display text-3xl md:text-4xl font-semibold text-[#25282C]">
+              <h1 className="font-display text-3xl md:text-4xl font-semibold text-dp-ink">
                 {t(lang, 'faqTitle')}
               </h1>
             </div>
 
-            <div className="atelier-panel px-6 divide-y divide-[#25282C]/10">
+            <div className="atelier-panel px-6 divide-y divide-dp-ink/10">
               {cms.pages.faqItems.map((item) => {
                 const isOpen = openFaq === item.id;
                 return (
@@ -379,18 +379,18 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                       type="button"
                       aria-expanded={isOpen}
                       onClick={() => setOpenFaq(isOpen ? null : item.id)}
-                      className="w-full flex items-center justify-between text-left gap-4 text-base font-medium text-[#25282C] hover:text-[#967433] transition-colors"
+                      className="w-full flex items-center justify-between text-left gap-4 text-base font-medium text-dp-ink hover:text-dp-accent-deep transition-colors"
                     >
                       <span>{lang === 'bn' ? item.questionBn : item.questionEn}</span>
                       <ChevronDown
-                        className={`w-4 h-4 text-[#967433] transition-transform duration-200 shrink-0 ${
+                        className={`w-4 h-4 text-dp-accent-deep transition-transform duration-200 shrink-0 ${
                           isOpen ? 'rotate-180' : ''
                         }`}
                       />
                     </button>
                     {isOpen && (
                       <div className="pt-3 pr-6">
-                        <p className="text-sm text-[#5A5D63] leading-relaxed">
+                        <p className="text-sm text-dp-ink-soft leading-relaxed">
                           {lang === 'bn' ? item.answerBn : item.answerEn}
                         </p>
                       </div>
@@ -406,42 +406,42 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
       {section === 'contact' && (
         <SectionReveal>
           <section className="space-y-8">
-            <div className="space-y-3 border-b border-[#25282C]/12 pb-6">
-              <div className="text-[11px] uppercase tracking-[0.22em] text-[#967433] font-sans-ui font-semibold">
+            <div className="space-y-3 border-b border-dp-ink/12 pb-6">
+              <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
                 {lang === 'bn' ? 'যোগাযোগ ও সহায়তা' : 'DP Studio Desk'}
               </div>
-              <h1 className="font-display text-3xl md:text-4xl font-semibold text-[#25282C]">
+              <h1 className="font-display text-3xl md:text-4xl font-semibold text-dp-ink">
                 {t(lang, 'contactTitle')}
               </h1>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
               <div className="md:col-span-5 space-y-6">
-                <p className="text-sm text-[#5A5D63] leading-relaxed">
+                <p className="text-sm text-dp-ink-soft leading-relaxed">
                   {lang === 'bn'
                     ? 'রিটেইল অর্ডার সহায়তা, ফ্যাব্রিক ও কারুকাজ সংক্রান্ত তথ্য বা ডেলিভারি আপডেটের জন্য সরাসরি আমাদের বার্তা পাঠান।'
                     : 'Reach our support desk for retail order help, fabric details, or delivery guidance.'}
                 </p>
                 <div className="space-y-4 text-sm pt-2">
                   {cms.pages.contactPhone && (
-                    <div className="flex items-center gap-3 text-[#25282C]">
-                      <div className="w-9 h-9 rounded-lg bg-[#EEEDE8] border border-[#25282C]/12 flex items-center justify-center shrink-0">
-                        <Phone className="w-4 h-4 text-[#967433]" />
+                    <div className="flex items-center gap-3 text-dp-ink">
+                      <div className="w-9 h-9 rounded-lg bg-dp-paper-muted border border-dp-ink/12 flex items-center justify-center shrink-0">
+                        <Phone className="w-4 h-4 text-dp-accent-deep" />
                       </div>
                       <span className="font-mono-num">{cms.pages.contactPhone}</span>
                     </div>
                   )}
                   {cms.pages.contactEmail && (
-                    <div className="flex items-center gap-3 text-[#25282C]">
-                      <div className="w-9 h-9 rounded-lg bg-[#EEEDE8] border border-[#25282C]/12 flex items-center justify-center shrink-0">
-                        <Mail className="w-4 h-4 text-[#967433]" />
+                    <div className="flex items-center gap-3 text-dp-ink">
+                      <div className="w-9 h-9 rounded-lg bg-dp-paper-muted border border-dp-ink/12 flex items-center justify-center shrink-0">
+                        <Mail className="w-4 h-4 text-dp-accent-deep" />
                       </div>
                       <span>{cms.pages.contactEmail}</span>
                     </div>
                   )}
-                  <div className="flex items-start gap-3 text-[#25282C]">
-                    <div className="w-9 h-9 rounded-lg bg-[#EEEDE8] border border-[#25282C]/12 flex items-center justify-center shrink-0">
-                      <MapPin className="w-4 h-4 text-[#967433]" />
+                  <div className="flex items-start gap-3 text-dp-ink">
+                    <div className="w-9 h-9 rounded-lg bg-dp-paper-muted border border-dp-ink/12 flex items-center justify-center shrink-0">
+                      <MapPin className="w-4 h-4 text-dp-accent-deep" />
                     </div>
                     <span className="pt-1.5 text-sm leading-relaxed">
                       {lang === 'bn' ? cms.pages.contactAddressBn : cms.pages.contactAddressEn}
@@ -455,7 +455,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                 className="md:col-span-7 atelier-panel p-6 sm:p-7 space-y-4 atelier-card-shadow"
               >
                 {contactTicketId && (
-                  <div className="p-3.5 rounded-lg bg-[#C6A15B]/15 border border-[#C6A15B]/50 text-xs text-[#25282C]">
+                  <div className="p-3.5 rounded-lg bg-dp-accent/15 border border-dp-accent/50 text-xs text-dp-ink">
                     {lang === 'bn'
                       ? `আপনার সাপোর্ট টিকিট (${contactTicketId}) সংরক্ষিত হয়েছে। শীঘ্রই আমাদের টিম যোগাযোগ করবে।`
                       : `Support ticket ${contactTicketId} received. Our team will respond shortly.`}
@@ -467,7 +467,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs text-[#5A5D63] mb-1.5" htmlFor="cnt-name">
+                  <label className="block text-xs text-dp-ink-soft mb-1.5" htmlFor="cnt-name">
                     {t(lang, 'fullName')}
                   </label>
                   <input
@@ -479,7 +479,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#5A5D63] mb-1.5" htmlFor="cnt-contact">
+                  <label className="block text-xs text-dp-ink-soft mb-1.5" htmlFor="cnt-contact">
                     {lang === 'bn' ? 'ফোন বা ইমেইল' : 'Phone or Email'}
                   </label>
                   <input
@@ -491,7 +491,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#5A5D63] mb-1.5" htmlFor="cnt-msg">
+                  <label className="block text-xs text-dp-ink-soft mb-1.5" htmlFor="cnt-msg">
                     {lang === 'bn' ? 'বার্তা' : 'Message'}
                   </label>
                   <textarea
@@ -526,14 +526,14 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
       {section === 'track' && (
         <SectionReveal>
           <section className="space-y-8">
-            <div className="space-y-3 border-b border-[#25282C]/12 pb-6">
-              <div className="text-[11px] uppercase tracking-[0.22em] text-[#967433] font-sans-ui font-semibold">
+            <div className="space-y-3 border-b border-dp-ink/12 pb-6">
+              <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
                 {lang === 'bn' ? 'অর্ডার স্ট্যাটাস' : 'Order Status'}
               </div>
-              <h1 className="font-display text-3xl md:text-4xl font-semibold text-[#25282C]">
+              <h1 className="font-display text-3xl md:text-4xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'অর্ডার ট্র্যাকিং' : 'Track Your Order'}
               </h1>
-              <p className="text-sm text-[#5A5D63]">
+              <p className="text-sm text-dp-ink-soft">
                 {lang === 'bn'
                   ? 'নিরাপত্তার জন্য আপনার অর্ডার নম্বর এবং চেকআউটে দেওয়া ফোন নম্বর লিখুন।'
                   : 'Enter your order reference number (e.g. DP-2026-10421 or FC-2026-10421) and checkout phone number to verify and view live progress.'}
@@ -597,15 +597,15 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
 
             {foundOrder && (
               <div className="atelier-panel p-6 sm:p-7 space-y-6 text-sm atelier-card-shadow">
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#25282C]/10">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-dp-ink/10">
                   <div className="flex items-center gap-3">
-                    <PackageCheck className="w-5 h-5 text-[#967433]" />
-                    <span className="font-mono-num text-lg font-semibold text-[#25282C]">
+                    <PackageCheck className="w-5 h-5 text-dp-accent-deep" />
+                    <span className="font-mono-num text-lg font-semibold text-dp-ink">
                       {foundOrder.orderNumber}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="text-xs font-mono-num uppercase tracking-wider text-[#25282C] border border-[#25282C]/15 px-3 py-1.5 rounded-md bg-[#EEEDE8]">
+                    <div className="text-xs font-mono-num uppercase tracking-wider text-dp-ink border border-dp-ink/15 px-3 py-1.5 rounded-md bg-dp-paper-muted">
                       {foundOrder.status} · {foundOrder.paymentMethod}
                     </div>
                     <button
@@ -627,7 +627,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                       }}
                       className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
-                      <Download className="w-3.5 h-3.5 text-[#967433]" />
+                      <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
                       <span>
                         {pdfDownloading
                           ? '...'
@@ -641,45 +641,45 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
 
                 <OrderStatusTimeline status={foundOrder.status} lang={lang} surface="ivory" />
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-[#5A5D63] pt-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-dp-ink-soft pt-2">
                   <div>
                     {lang === 'bn' ? 'শহর' : 'City'}:{' '}
-                    <span className="text-[#25282C] font-medium">{foundOrder.city}</span>
+                    <span className="text-dp-ink font-medium">{foundOrder.city}</span>
                   </div>
                   <div>
                     {lang === 'bn' ? 'আইটেম সংখ্যা' : 'Items'}:{' '}
-                    <span className="font-mono-num text-[#25282C] font-medium">
+                    <span className="font-mono-num text-dp-ink font-medium">
                       {foundOrder.itemCount}
                     </span>
                   </div>
                   <div>
                     {lang === 'bn' ? 'পেমেন্ট অবস্থা' : 'Payment'}:{' '}
-                    <span className="text-[#25282C] font-medium">
+                    <span className="text-dp-ink font-medium">
                       {foundOrder.paymentVerificationStatus}
                     </span>
                   </div>
                 </div>
 
                 {foundOrder.items && foundOrder.items.length > 0 && (
-                  <div className="pt-3 border-t border-[#25282C]/10 space-y-2 text-xs">
-                    <div className="text-[11px] uppercase tracking-wider text-[#5A5D63] font-semibold">
+                  <div className="pt-3 border-t border-dp-ink/10 space-y-2 text-xs">
+                    <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft font-semibold">
                       {lang === 'bn' ? 'অর্ডারকৃত পণ্যসমূহ' : 'Ordered Items'}
                     </div>
                     <div className="space-y-1.5">
                       {foundOrder.items.map((it, idx) => (
                         <div
                           key={idx}
-                          className="flex flex-wrap items-center justify-between gap-2 text-[#25282C]"
+                          className="flex flex-wrap items-center justify-between gap-2 text-dp-ink"
                         >
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-medium">
                               {lang === 'bn' ? it.titleBn || it.titleEn : it.titleEn || it.titleBn}
                             </span>
-                            <span className="text-[#5A5D63]">({it.variantLabel})</span>
+                            <span className="text-dp-ink-soft">({it.variantLabel})</span>
                             {it.color && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EEEDE8] border border-[#25282C]/10 text-[#25282C]">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-dp-paper-muted border border-dp-ink/10 text-dp-ink">
                                 <span
-                                  className="w-2.5 h-2.5 rounded-full border border-[#25282C]/20 inline-block"
+                                  className="w-2.5 h-2.5 rounded-full border border-dp-ink/20 inline-block"
                                   style={{
                                     backgroundColor: it.colorHex || resolveColorHex(it.color),
                                   }}
@@ -688,33 +688,33 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                               </span>
                             )}
                           </div>
-                          <span className="font-mono-num text-[#5A5D63]">× {it.quantity}</span>
+                          <span className="font-mono-num text-dp-ink-soft">× {it.quantity}</span>
                         </div>
                       ))}
                     </div>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#25282C]/10 text-xs text-[#5A5D63]">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-dp-ink/10 text-xs text-dp-ink-soft">
                   <span>
                     {t(lang, 'subtotal')}:{' '}
-                    <span className="font-mono-num text-[#25282C]">
+                    <span className="font-mono-num text-dp-ink">
                       {formatBDT(foundOrder.subtotalBDT, lang)}
                     </span>{' '}
                     {foundOrder.discountBDT && foundOrder.discountBDT > 0 ? (
                       <>
                         · {t(lang, 'discount')}:{' '}
-                        <span className="font-mono-num text-[#967433]">
+                        <span className="font-mono-num text-dp-accent-deep">
                           -{formatBDT(foundOrder.discountBDT, lang)}
                         </span>{' '}
                       </>
                     ) : null}
                     · {t(lang, 'deliveryFee')}:{' '}
-                    <span className="font-mono-num text-[#25282C]">
+                    <span className="font-mono-num text-dp-ink">
                       {formatBDT(foundOrder.deliveryFeeBDT, lang)}
                     </span>
                   </span>
-                  <span className="font-mono-num text-base font-semibold text-[#25282C]">
+                  <span className="font-mono-num text-base font-semibold text-dp-ink">
                     {t(lang, 'total')}: {formatBDT(foundOrder.totalBDT, lang)}
                   </span>
                 </div>
@@ -730,13 +730,13 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
         section === 'returns') && (
         <SectionReveal>
           <section className="space-y-6 max-w-3xl">
-            <div className="space-y-3 border-b border-[#25282C]/12 pb-6">
-              <div className="text-[11px] uppercase tracking-[0.22em] text-[#967433] font-sans-ui font-semibold flex items-center gap-2">
+            <div className="space-y-3 border-b border-dp-ink/12 pb-6">
+              <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-2">
                 {section === 'shipping' && <Truck className="w-3.5 h-3.5" />}
                 {section === 'returns' && <RotateCcw className="w-3.5 h-3.5" />}
                 <span>{lang === 'bn' ? 'নীতিমালা' : 'House Policies'}</span>
               </div>
-              <h1 className="font-display text-3xl md:text-4xl font-semibold text-[#25282C]">
+              <h1 className="font-display text-3xl md:text-4xl font-semibold text-dp-ink">
                 {section === 'privacy'
                   ? t(lang, 'privacyTitle')
                   : section === 'terms'
@@ -747,7 +747,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
               </h1>
             </div>
             <div className="atelier-panel p-7 sm:p-8">
-              <p className="text-sm text-[#25282C]/90 leading-relaxed whitespace-pre-line">
+              <p className="text-sm text-dp-ink/90 leading-relaxed whitespace-pre-line">
                 {section === 'privacy'
                   ? lang === 'bn'
                     ? cms.pages.privacyBn

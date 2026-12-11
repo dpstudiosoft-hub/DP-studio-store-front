@@ -41,17 +41,17 @@ export function MediaImage({
   const isDark = surface === 'dark' || surface === 'ink';
 
   const fallbackBg = isDark
-    ? 'bg-[#25282C] border border-[#F7F7F4]/12 text-[#F7F7F4]/80'
-    : 'bg-[#EEEDE8] border border-[#25282C]/10 text-[#25282C]/80';
+    ? 'bg-dp-ink border border-dp-on-dark/12 text-dp-on-dark/80'
+    : 'bg-dp-paper-muted border border-dp-ink/10 text-dp-ink/80';
 
-  const containerBg = isDark ? 'bg-[#25282C]' : 'bg-[#EEEDE8]';
+  const containerBg = isDark ? 'bg-dp-ink' : 'bg-dp-paper-muted';
 
   if (!src || failed) {
     return (
       <div
         className={`${aspectClass} w-full ${fallbackBg} flex flex-col items-center justify-center p-4 text-center ${className}`}
       >
-        <Sparkles className="w-5 h-5 text-[#C6A15B] mb-2" aria-hidden="true" />
+        <Sparkles className="w-5 h-5 text-dp-accent mb-2" aria-hidden="true" />
         <span className="font-display text-sm tracking-wide">{alt}</span>
       </div>
     );

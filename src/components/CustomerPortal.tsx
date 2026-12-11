@@ -146,28 +146,28 @@ export function CustomerPortal({
     return (
       <div className="max-w-5xl mx-auto px-6 py-14 space-y-10">
         <SectionReveal>
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[#25282C]/12">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-dp-ink/12">
             <div className="flex items-center gap-4">
               {authUser.photoURL ? (
                 <img
                   src={authUser.photoURL}
                   alt={customer.name}
                   referrerPolicy="no-referrer"
-                  className="w-12 h-12 rounded-full border border-[#C6A15B] object-cover"
+                  className="w-12 h-12 rounded-full border border-dp-accent object-cover"
                 />
               ) : (
-                <div className="w-12 h-12 rounded-full bg-[#25282C] border border-[#C6A15B] flex items-center justify-center text-[#C6A15B]">
+                <div className="w-12 h-12 rounded-full bg-dp-ink border border-dp-accent flex items-center justify-center text-dp-accent-dark">
                   <UserIcon className="w-5 h-5" />
                 </div>
               )}
               <div>
-                <div className="text-[11px] uppercase tracking-[0.2em] text-[#967433] font-sans-ui font-semibold">
+                <div className="text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
                   {t(lang, 'customerPortal')}
                 </div>
-                <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#25282C]">
+                <h1 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
                   {customer.name}
                 </h1>
-                <p className="text-xs text-[#5A5D63] font-mono-num mt-0.5">
+                <p className="text-xs text-dp-ink-soft font-mono-num mt-0.5">
                   {customer.email} · {customer.phone || '—'}
                 </p>
               </div>
@@ -177,7 +177,7 @@ export function CustomerPortal({
               onClick={onLogout}
               className="atelier-btn-secondary px-4 py-2 text-xs flex items-center gap-2"
             >
-              <LogOut className="w-3.5 h-3.5 text-[#967433]" />
+              <LogOut className="w-3.5 h-3.5 text-dp-accent-deep" />
               <span>{t(lang, 'logout')}</span>
             </button>
           </div>
@@ -189,15 +189,15 @@ export function CustomerPortal({
             onSubmit={handleUpdateProfile}
             className="atelier-panel p-6 sm:p-7 space-y-5 atelier-card-shadow"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#25282C]/10 pb-3">
-              <h2 className="font-display text-xl font-semibold text-[#25282C]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-3">
+              <h2 className="font-display text-xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'ডেলিভারি প্রোফাইল ও ঠিকানা' : 'Saved Delivery Profile'}
               </h2>
-              {profileNotice && <span className="text-xs text-[#967433] font-medium">{profileNotice}</span>}
+              {profileNotice && <span className="text-xs text-dp-accent-deep font-medium">{profileNotice}</span>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
               <div>
-                <label className="block text-xs text-[#5A5D63] mb-1.5" htmlFor="prof-name">
+                <label className="block text-xs text-dp-ink-soft mb-1.5" htmlFor="prof-name">
                   {t(lang, 'fullName')}
                 </label>
                 <input
@@ -208,7 +208,7 @@ export function CustomerPortal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#5A5D63] mb-1.5" htmlFor="prof-phone">
+                <label className="block text-xs text-dp-ink-soft mb-1.5" htmlFor="prof-phone">
                   {t(lang, 'phone')}
                 </label>
                 <input
@@ -220,7 +220,7 @@ export function CustomerPortal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#5A5D63] mb-1.5" htmlFor="prof-city">
+                <label className="block text-xs text-dp-ink-soft mb-1.5" htmlFor="prof-city">
                   {t(lang, 'city')}
                 </label>
                 <input
@@ -231,7 +231,7 @@ export function CustomerPortal({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#5A5D63] mb-1.5" htmlFor="prof-addr">
+                <label className="block text-xs text-dp-ink-soft mb-1.5" htmlFor="prof-addr">
                   {t(lang, 'address')}
                 </label>
                 <input
@@ -260,11 +260,11 @@ export function CustomerPortal({
           <SectionReveal delay={0.07}>
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-2xl font-semibold text-[#25282C] flex items-center gap-2.5">
-                  <Heart className="w-5 h-5 text-[#967433]" />
+                <h2 className="font-display text-2xl font-semibold text-dp-ink flex items-center gap-2.5">
+                  <Heart className="w-5 h-5 text-dp-accent-deep" />
                   <span>{t(lang, 'wishlistTitle')}</span>
                 </h2>
-                <span className="font-mono-num text-xs text-[#5A5D63]">
+                <span className="font-mono-num text-xs text-dp-ink-soft">
                   {wishlistProducts.length}
                 </span>
               </div>
@@ -285,10 +285,10 @@ export function CustomerPortal({
                         surface="ivory"
                       />
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-[#25282C] truncate">
+                        <div className="text-sm font-medium text-dp-ink truncate">
                           {lang === 'bn' ? item.titleBn : item.titleEn}
                         </div>
-                        <div className="font-mono-num text-xs font-semibold text-[#967433] mt-1">
+                        <div className="font-mono-num text-xs font-semibold text-dp-accent-deep mt-1">
                           {formatBDT(item.priceBDT, lang)}
                         </div>
                       </div>
@@ -298,7 +298,7 @@ export function CustomerPortal({
                         type="button"
                         onClick={() => onToggleWishlist(item.id)}
                         aria-label={t(lang, 'removeFromWishlist')}
-                        className="text-xs text-[#5A5D63] hover:text-red-700 px-2 py-1 shrink-0"
+                        className="text-xs text-dp-ink-soft hover:text-red-700 px-2 py-1 shrink-0"
                       >
                         ✕
                       </button>
@@ -314,11 +314,11 @@ export function CustomerPortal({
         <SectionReveal delay={0.1}>
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-2xl font-semibold text-[#25282C] flex items-center gap-2.5">
-                <Package className="w-5 h-5 text-[#967433]" />
+              <h2 className="font-display text-2xl font-semibold text-dp-ink flex items-center gap-2.5">
+                <Package className="w-5 h-5 text-dp-accent-deep" />
                 <span>{t(lang, 'trackOrders')}</span>
               </h2>
-              <span className="font-mono-num text-xs text-[#5A5D63]">
+              <span className="font-mono-num text-xs text-dp-ink-soft">
                 {customerOrders.length} {lang === 'bn' ? 'অর্ডার' : 'orders'}
               </span>
             </div>
@@ -330,7 +330,7 @@ export function CustomerPortal({
             )}
 
             {customerOrders.length === 0 ? (
-              <div className="p-10 atelier-panel text-center text-sm text-[#5A5D63]">
+              <div className="p-10 atelier-panel text-center text-sm text-dp-ink-soft">
                 {lang === 'bn'
                   ? 'আপনার অ্যাকাউন্টে এখনো কোনো অর্ডার নেই।'
                   : 'No orders placed under this customer account yet.'}
@@ -340,18 +340,18 @@ export function CustomerPortal({
                 {customerOrders.map((ord) => (
                   <div
                     key={ord.id}
-                    className="atelier-panel p-5 sm:p-6 space-y-4 hover:border-[#C6A15B] transition-colors"
+                    className="atelier-panel p-5 sm:p-6 space-y-4 hover:border-dp-accent transition-colors"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                      <div className="font-mono-num text-base font-semibold text-[#25282C]">
+                      <div className="font-mono-num text-base font-semibold text-dp-ink">
                         {ord.orderNumber}
                       </div>
-                      <div className="text-xs text-[#5A5D63] flex items-center gap-2">
+                      <div className="text-xs text-dp-ink-soft flex items-center gap-2">
                         <span className="font-mono-num">
                           {new Date(ord.createdAt).toLocaleDateString()}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span className="uppercase tracking-wider text-[#25282C] border border-[#25282C]/15 px-2.5 py-0.5 rounded bg-[#EEEDE8]">
+                        <span className="uppercase tracking-wider text-dp-ink border border-dp-ink/15 px-2.5 py-0.5 rounded bg-dp-paper-muted">
                           {ord.status}
                         </span>
                       </div>
@@ -359,17 +359,17 @@ export function CustomerPortal({
 
                     <OrderStatusTimeline status={ord.status} lang={lang} surface="ivory" />
 
-                    <div className="space-y-1.5 text-xs text-[#5A5D63]">
+                    <div className="space-y-1.5 text-xs text-dp-ink-soft">
                       {ord.items.map((it, idx) => (
                         <div key={idx} className="flex flex-wrap items-center gap-2 leading-relaxed">
-                          <span className="text-[#25282C] font-medium">
+                          <span className="text-dp-ink font-medium">
                             {lang === 'bn' ? it.titleBn : it.titleEn}
                           </span>
                           <span>({it.variantLabel})</span>
                           {it.color && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EEEDE8] border border-[#25282C]/10 text-[#25282C]">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-dp-paper-muted border border-dp-ink/10 text-dp-ink">
                               <span
-                                className="w-2.5 h-2.5 rounded-full border border-[#25282C]/20 inline-block"
+                                className="w-2.5 h-2.5 rounded-full border border-dp-ink/20 inline-block"
                                 style={{
                                   backgroundColor: it.colorHex || resolveColorHex(it.color),
                                 }}
@@ -381,8 +381,8 @@ export function CustomerPortal({
                         </div>
                       ))}
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#25282C]/10 text-sm">
-                      <span className="text-xs text-[#5A5D63] uppercase font-mono-num">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-dp-ink/10 text-sm">
+                      <span className="text-xs text-dp-ink-soft uppercase font-mono-num">
                         {ord.paymentMethod} ({ord.paymentVerificationStatus || 'pending'})
                       </span>
                       <div className="flex items-center gap-3">
@@ -408,7 +408,7 @@ export function CustomerPortal({
                           }}
                           className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          <Download className="w-3.5 h-3.5 text-[#967433]" />
+                          <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
                           <span>
                             {downloadingOrderNum === ord.orderNumber
                               ? '...'
@@ -417,7 +417,7 @@ export function CustomerPortal({
                                 : 'PDF Invoice'}
                           </span>
                         </button>
-                        <span className="font-mono-num text-base font-semibold text-[#25282C]">
+                        <span className="font-mono-num text-base font-semibold text-dp-ink">
                           {formatBDT(ord.totalBDT, lang)}
                         </span>
                       </div>
@@ -437,13 +437,13 @@ export function CustomerPortal({
       <SectionReveal>
         <div className="atelier-panel p-7 sm:p-8 space-y-6 atelier-card-shadow">
           <div className="space-y-1.5">
-            <div className="text-[11px] uppercase tracking-[0.2em] text-[#967433] font-sans-ui font-semibold">
+            <div className="text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
               {t(lang, 'customerPortal')}
             </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#25282C]">
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
               {t(lang, 'customerLogin')}
             </h1>
-            <p className="text-xs text-[#5A5D63] leading-relaxed">
+            <p className="text-xs text-dp-ink-soft leading-relaxed">
               {lang === 'bn'
                 ? 'ক্রেতাদের অর্ডার ইতিহাস, উইশলিস্ট, ডেলিভারি ঠিকানা এবং দ্রুত চেকআউটের জন্য Google বা ইমেইল দিয়ে সাইন-ইন করুন।'
                 : 'Sign in with Google or email via Supabase Auth to sync wishlist items, saved delivery details, and order history.'}
@@ -456,7 +456,7 @@ export function CustomerPortal({
             </div>
           )}
           {notice && (
-            <div className="p-3 rounded-lg bg-[#C6A15B]/15 border border-[#C6A15B]/45 text-xs text-[#25282C]">
+            <div className="p-3 rounded-lg bg-dp-accent/15 border border-dp-accent/45 text-xs text-dp-ink">
               {notice}
             </div>
           )}
@@ -481,21 +481,21 @@ export function CustomerPortal({
             <button
               type="button"
               onClick={() => setEmailMode('login')}
-              className="w-full text-center text-xs text-[#5A5D63] hover:text-[#25282C] underline transition-colors"
+              className="w-full text-center text-xs text-dp-ink-soft hover:text-dp-ink underline transition-colors"
             >
               {lang === 'bn' ? 'অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন' : 'Or sign in with Email & Password'}
             </button>
           ) : (
             <form
               onSubmit={handleEmailAuth}
-              className="p-4 rounded-lg bg-[#EEEDE8] border border-[#25282C]/12 space-y-3 text-xs"
+              className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/12 space-y-3 text-xs"
             >
-              <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-[#967433] font-semibold">
+              <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-dp-accent-deep font-semibold">
                 <span>{emailMode === 'signup' ? 'Create Account' : 'Email Sign-In'}</span>
                 <button
                   type="button"
                   onClick={() => setEmailMode(emailMode === 'signup' ? 'login' : 'signup')}
-                  className="text-[#5A5D63] hover:text-[#25282C] underline normal-case"
+                  className="text-dp-ink-soft hover:text-dp-ink underline normal-case"
                 >
                   {emailMode === 'signup' ? 'Switch to Sign-In' : 'New client? Register'}
                 </button>
@@ -544,9 +544,9 @@ export function CustomerPortal({
                 setError('');
                 setMockSessionRole('customer');
               }}
-              className="w-full py-3.5 px-4 rounded-full text-xs font-medium flex items-center justify-center gap-2 bg-[#25282C] text-[#F7F7F4] hover:bg-[#25282C]/90 border border-[#C6A15B]/45 transition-colors"
+              className="w-full py-3.5 px-4 rounded-full text-xs font-medium flex items-center justify-center gap-2 bg-dp-ink text-dp-on-dark hover:bg-dp-ink/90 border border-dp-accent-dark/45 transition-colors"
             >
-              <UserIcon className="w-4 h-4 text-[#C6A15B]" />
+              <UserIcon className="w-4 h-4 text-dp-accent-dark" />
               <span>
                 {lang === 'bn'
                   ? 'গেস্ট / ডেমো ক্রেতা মোড (পাসওয়ার্ড প্রয়োজন নেই)'
@@ -555,7 +555,7 @@ export function CustomerPortal({
             </button>
           )}
 
-          <div className="p-3.5 rounded-lg bg-[#EEEDE8] border border-[#25282C]/10 text-[11px] text-[#5A5D63] leading-relaxed">
+          <div className="p-3.5 rounded-lg bg-dp-paper-muted border border-dp-ink/10 text-[11px] text-dp-ink-soft leading-relaxed">
             {lang === 'bn'
               ? 'গেস্ট চেকআউটও সচল আছে — অ্যাকাউন্ট ছাড়াই যেকোনো পণ্য সরাসরি অর্ডার করা যাবে।'
               : 'Guest checkout is always open — you can also place Cash on Delivery orders without signing in.'}

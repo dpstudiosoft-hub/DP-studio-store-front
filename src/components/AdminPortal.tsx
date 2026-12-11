@@ -1318,11 +1318,17 @@ export function AdminPortal({
         };
       });
 
+      const computedStyles = getComputedStyle(document.documentElement);
+      const canvasBg = computedStyles.getPropertyValue('--dp-ink').trim() || '#152A31';
+      const canvasAccent =
+        computedStyles.getPropertyValue('--dp-accent-on-dark').trim() || '#68C6A7';
+      const canvasLight = computedStyles.getPropertyValue('--dp-on-dark').trim() || '#F2F6F5';
+
       recorder.start();
       const totalFrames = 72;
       for (let f = 0; f < totalFrames; f++) {
         const progress = f / totalFrames;
-        ctx.fillStyle = '#25282C';
+        ctx.fillStyle = canvasBg;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
         const zoom = 1 + progress * 0.08;
@@ -1336,15 +1342,15 @@ export function AdminPortal({
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        ctx.fillStyle = '#C6A15B';
+        ctx.fillStyle = canvasAccent;
         ctx.font = '600 18px sans-serif';
         ctx.fillText('DP STUDIO · DIGITAL POINT FASHION', 36, canvas.height - 96);
 
-        ctx.fillStyle = '#F7F7F4';
+        ctx.fillStyle = canvasLight;
         ctx.font = '600 28px serif';
         ctx.fillText(product.titleEn.slice(0, 38), 36, canvas.height - 58);
 
-        ctx.fillStyle = '#C6A15B';
+        ctx.fillStyle = canvasAccent;
         ctx.font = '600 22px monospace';
         ctx.fillText(`BDT ${product.priceBDT.toLocaleString()}`, 36, canvas.height - 24);
 
@@ -1376,16 +1382,16 @@ export function AdminPortal({
     return (
       <div className="max-w-md mx-auto px-6 py-16">
         <SectionReveal>
-          <div className="atelier-panel border-[#C6A15B]/40 p-7 sm:p-8 space-y-6 atelier-card-shadow">
+          <div className="atelier-panel border-dp-accent/40 p-7 sm:p-8 space-y-6 atelier-card-shadow">
             <div className="space-y-2">
-              <div className="flex items-center gap-2 text-[11px] text-[#967433] uppercase tracking-[0.2em] font-sans-ui font-semibold">
+              <div className="flex items-center gap-2 text-[11px] text-dp-accent-deep uppercase tracking-[0.2em] font-sans-ui font-semibold">
                 <ShieldCheck className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'সেপারেটেড অ্যাডমিন CMS' : 'Dedicated Admin RBAC Gate'}</span>
               </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#25282C]">
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'DP Studio অ্যাডমিন CMS' : 'DP Studio Admin CMS'}
               </h1>
-              <p className="text-xs text-[#5A5D63] leading-relaxed">
+              <p className="text-xs text-dp-ink-soft leading-relaxed">
                 {lang === 'bn'
                   ? 'শুধুমাত্র Supabase admins টেবিলে নিবন্ধিত অনুমোদিত অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করুন।'
                   : 'Sign in with an authorized administrator account registered in Supabase admins.'}
@@ -1456,7 +1462,7 @@ export function AdminPortal({
                 {showEmailLogin && (
                   <form
                     onSubmit={handleEmailAdminSignIn}
-                    className="p-4 rounded-xl bg-[#EEEDE8] border border-[#25282C]/12 space-y-3"
+                    className="p-4 rounded-xl bg-dp-paper-muted border border-dp-ink/12 space-y-3"
                   >
                     <input
                       type="email"
@@ -1497,9 +1503,9 @@ export function AdminPortal({
                       setAuthError('');
                       setMockSessionRole('admin');
                     }}
-                    className="w-full py-3.5 px-4 rounded-full text-xs font-medium flex items-center justify-center gap-2 bg-[#25282C] text-[#F7F7F4] hover:bg-[#25282C]/90 border border-[#C6A15B]/45 transition-colors"
+                    className="w-full py-3.5 px-4 rounded-full text-xs font-medium flex items-center justify-center gap-2 bg-dp-ink text-dp-on-dark hover:bg-dp-ink/90 border border-dp-accent/45 transition-colors"
                   >
-                    <Sparkles className="w-4 h-4 text-[#C6A15B]" />
+                    <Sparkles className="w-4 h-4 text-dp-accent-dark" />
                     <span>
                       {lang === 'bn'
                         ? 'ডেমো অ্যাডমিন মোড (পাসওয়ার্ড প্রয়োজন নেই)'
@@ -1583,14 +1589,14 @@ export function AdminPortal({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#25282C]/12 no-print">
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-dp-ink/12 no-print">
         <div className="space-y-1">
-          <div className="text-[11px] uppercase tracking-[0.2em] text-[#967433] font-sans-ui font-semibold">
+          <div className="text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
             DP Studio · Digital Point Fashion CMS
           </div>
-          <h1 className="font-display text-2xl md:text-3xl font-semibold text-[#25282C]">
+          <h1 className="font-display text-2xl md:text-3xl font-semibold text-dp-ink">
             {lang === 'bn' ? 'অ্যাডমিন কন্ট্রোল সেন্টার' : 'DP Studio Admin'}{' '}
-            <span className="text-[#5A5D63] font-normal text-lg md:text-xl">({adminName})</span>
+            <span className="text-dp-ink-soft font-normal text-lg md:text-xl">({adminName})</span>
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1600,7 +1606,7 @@ export function AdminPortal({
               onClick={() => onPreviewCmsDraft(cms)}
               className="atelier-btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5"
             >
-              <Eye className="w-3.5 h-3.5 text-[#967433]" />
+              <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
               <span>{lang === 'bn' ? 'লাইভ ড্রাফট প্রিভিউ' : 'Live Draft Preview'}</span>
             </button>
           )}
@@ -1618,7 +1624,7 @@ export function AdminPortal({
                     : 'Mock database reset to initial seed state.'
                 );
               }}
-              className="atelier-btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5 border-dashed border-[#967433]/60 text-[#967433]"
+              className="atelier-btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5 border-dashed border-dp-accent-deep/60 text-dp-accent-deep"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>{lang === 'bn' ? 'মক ডেটা রিসেট' : 'Reset Mock Data'}</span>
@@ -1629,14 +1635,14 @@ export function AdminPortal({
             onClick={onAdminLogout}
             className="atelier-btn-secondary px-4 py-2 text-xs flex items-center gap-2"
           >
-            <LogOut className="w-3.5 h-3.5 text-[#967433]" />
+            <LogOut className="w-3.5 h-3.5 text-dp-accent-deep" />
             <span>{lang === 'bn' ? 'অ্যাডমিন লগআউট' : 'Sign Out Admin'}</span>
           </button>
         </div>
       </div>
 
       {notice && (
-        <div className="p-3.5 rounded-lg bg-[#C6A15B]/15 border border-[#967433]/40 text-sm text-[#25282C] font-medium">
+        <div className="p-3.5 rounded-lg bg-dp-accent/15 border border-dp-accent-deep/40 text-sm text-dp-ink font-medium">
           {notice}
         </div>
       )}
@@ -1647,7 +1653,7 @@ export function AdminPortal({
       )}
 
       {/* Mobile Tabs */}
-      <div className="lg:hidden flex overflow-x-auto gap-2 pb-2 border-b border-[#25282C]/10 no-scrollbar no-print">
+      <div className="lg:hidden flex overflow-x-auto gap-2 pb-2 border-b border-dp-ink/10 no-scrollbar no-print">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -1658,8 +1664,8 @@ export function AdminPortal({
               onClick={() => setActiveTab(tab.id)}
               className={`px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2 border whitespace-nowrap transition-colors shrink-0 ${
                 active
-                  ? 'bg-[#25282C] border-[#25282C] text-[#C6A15B] font-semibold'
-                  : 'bg-[#FFFFFF] border-[#25282C]/12 text-[#5A5D63] hover:text-[#25282C]'
+                  ? 'bg-dp-ink border-dp-ink text-dp-accent-dark font-semibold'
+                  : 'bg-dp-paper-elevated border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -1667,7 +1673,7 @@ export function AdminPortal({
               {typeof tab.count === 'number' && (
                 <span
                   className={`font-mono-num text-[10px] ${
-                    active ? 'text-[#F7F7F4]' : 'text-[#967433]'
+                    active ? 'text-dp-on-dark' : 'text-dp-accent-deep'
                   }`}
                 >
                   {tab.count}
@@ -1691,20 +1697,20 @@ export function AdminPortal({
                   onClick={() => setActiveTab(tab.id)}
                   className={`w-full px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center justify-between gap-2 border transition-colors text-left ${
                     active
-                      ? 'bg-[#25282C] border-[#25282C] text-[#F7F7F4] font-semibold'
-                      : 'border-transparent text-[#5A5D63] hover:text-[#25282C] hover:bg-[#EEEDE8]'
+                      ? 'bg-dp-ink border-dp-ink text-dp-on-dark font-semibold'
+                      : 'border-transparent text-dp-ink-soft hover:text-dp-ink hover:bg-dp-paper-muted'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Icon
-                      className={`w-4 h-4 shrink-0 ${active ? 'text-[#C6A15B]' : 'text-[#5A5D63]'}`}
+                      className={`w-4 h-4 shrink-0 ${active ? 'text-dp-accent-dark' : 'text-dp-ink-soft'}`}
                     />
                     <span className="truncate">{tab.label}</span>
                   </span>
                   {typeof tab.count === 'number' && (
                     <span
                       className={`font-mono-num text-[11px] shrink-0 ${
-                        active ? 'text-[#C6A15B]' : 'text-[#967433]'
+                        active ? 'text-dp-accent-dark' : 'text-dp-accent-deep'
                       }`}
                     >
                       {tab.count}
@@ -1716,31 +1722,31 @@ export function AdminPortal({
           </nav>
 
           <div className="atelier-panel p-4 space-y-2.5 text-xs">
-            <div className="text-[10px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold">
+            <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
               Live Storefront Snapshot
             </div>
-            <div className="flex justify-between text-[#5A5D63]">
+            <div className="flex justify-between text-dp-ink-soft">
               <span>Orders</span>
-              <span className="font-mono-num text-[#25282C] font-semibold">{totalOrdersCount}</span>
+              <span className="font-mono-num text-dp-ink font-semibold">{totalOrdersCount}</span>
             </div>
-            <div className="flex justify-between text-[#5A5D63]">
+            <div className="flex justify-between text-dp-ink-soft">
               <span>Low Stock (&le;5)</span>
               <span className="font-mono-num text-amber-700 font-semibold">{lowStockCount}</span>
             </div>
-            <div className="flex justify-between text-[#5A5D63]">
+            <div className="flex justify-between text-dp-ink-soft">
               <span>Open Tickets</span>
-              <span className="font-mono-num text-[#967433] font-semibold">{openTicketsCount}</span>
+              <span className="font-mono-num text-dp-accent-deep font-semibold">{openTicketsCount}</span>
             </div>
-            <div className="flex justify-between text-[#5A5D63]">
+            <div className="flex justify-between text-dp-ink-soft">
               <span>Promo Codes</span>
-              <span className="font-mono-num text-[#25282C] font-semibold">{promoCodes.length}</span>
+              <span className="font-mono-num text-dp-ink font-semibold">{promoCodes.length}</span>
             </div>
           </div>
         </aside>
 
         <div className="min-w-0 space-y-8">
           {loadingDash ? (
-            <div className="py-16 text-center text-sm text-[#5A5D63] atelier-panel">
+            <div className="py-16 text-center text-sm text-dp-ink-soft atelier-panel">
               Loading DP Studio Admin CMS...
             </div>
           ) : (
@@ -1750,35 +1756,35 @@ export function AdminPortal({
                 <div className="space-y-8">
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                     <div className="atelier-panel p-5 space-y-1.5">
-                      <div className="text-[11px] uppercase tracking-wider text-[#5A5D63]">
+                      <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
                         Total Sales
                       </div>
-                      <div className="font-mono-num text-2xl font-semibold text-[#967433]">
+                      <div className="font-mono-num text-2xl font-semibold text-dp-accent-deep">
                         {formatBDT(totalRevenue, lang)}
                       </div>
                     </div>
                     <div className="atelier-panel p-5 space-y-1.5">
-                      <div className="text-[11px] uppercase tracking-wider text-[#5A5D63]">
+                      <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
                         Total Orders
                       </div>
-                      <div className="font-mono-num text-2xl font-semibold text-[#25282C]">
+                      <div className="font-mono-num text-2xl font-semibold text-dp-ink">
                         {totalOrdersCount}
                       </div>
                     </div>
                     <div className="atelier-panel p-5 space-y-1.5">
-                      <div className="text-[11px] uppercase tracking-wider text-[#5A5D63]">
+                      <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
                         Active Products / Low Stock
                       </div>
-                      <div className="font-mono-num text-2xl font-semibold text-[#25282C]">
+                      <div className="font-mono-num text-2xl font-semibold text-dp-ink">
                         {products.length}{' '}
                         <span className="text-sm text-amber-700">({lowStockCount} low)</span>
                       </div>
                     </div>
                     <div className="atelier-panel p-5 space-y-1.5">
-                      <div className="text-[11px] uppercase tracking-wider text-[#5A5D63]">
+                      <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
                         Customers / Support Tickets
                       </div>
-                      <div className="font-mono-num text-2xl font-semibold text-[#25282C]">
+                      <div className="font-mono-num text-2xl font-semibold text-dp-ink">
                         {totalCustomersCount} / {ticketsTotal}
                       </div>
                     </div>
@@ -1786,7 +1792,7 @@ export function AdminPortal({
 
                   <div className="space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h2 className="font-display text-2xl font-semibold text-[#25282C]">
+                      <h2 className="font-display text-2xl font-semibold text-dp-ink">
                         Order Fulfillment Queue ({ordersTotal})
                       </h2>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1825,7 +1831,7 @@ export function AdminPortal({
                           onClick={handleExportOrdersCsv}
                           className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
                         >
-                          <Download className="w-3.5 h-3.5 text-[#967433]" />
+                          <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
                           <span>Export Page CSV</span>
                         </button>
                         <button
@@ -1834,7 +1840,7 @@ export function AdminPortal({
                           onClick={() => void handleExportAllOrdersCsv()}
                           className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          <Download className="w-3.5 h-3.5 text-[#967433]" />
+                          <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
                           <span>{exportingAllOrders ? 'Exporting...' : 'Export All CSV'}</span>
                         </button>
                       </div>
@@ -1842,7 +1848,7 @@ export function AdminPortal({
 
                     <div className="atelier-panel overflow-x-auto">
                       <table className="w-full text-sm">
-                        <thead className="bg-[#EEEDE8] text-[11px] uppercase tracking-wider text-[#5A5D63] border-b border-[#25282C]/10">
+                        <thead className="bg-dp-paper-muted text-[11px] uppercase tracking-wider text-dp-ink-soft border-b border-dp-ink/10">
                           <tr>
                             <th className="text-left px-4 py-3.5">Order #</th>
                             <th className="text-left px-4 py-3.5">Customer</th>
@@ -1852,10 +1858,10 @@ export function AdminPortal({
                             <th className="text-right px-4 py-3.5">Invoice</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#25282C]/10">
+                        <tbody className="divide-y divide-dp-ink/10">
                           {orders.map((ord) => (
-                            <tr key={ord.id} className="hover:bg-[#EEEDE8]/60 transition-colors">
-                              <td className="px-4 py-3.5 font-mono-num text-[#967433] font-semibold whitespace-nowrap">
+                            <tr key={ord.id} className="hover:bg-dp-paper-muted/60 transition-colors">
+                              <td className="px-4 py-3.5 font-mono-num text-dp-accent-deep font-semibold whitespace-nowrap">
                                 <div>{ord.orderNumber}</div>
                                 {ord.promoCode && (
                                   <div className="text-[10px] text-emerald-700 font-normal">
@@ -1864,13 +1870,13 @@ export function AdminPortal({
                                 )}
                               </td>
                               <td className="px-4 py-3.5">
-                                <div className="text-[#25282C] font-medium">{ord.customerName}</div>
-                                <div className="text-xs text-[#5A5D63] font-mono-num">
+                                <div className="text-dp-ink font-medium">{ord.customerName}</div>
+                                <div className="text-xs text-dp-ink-soft font-mono-num">
                                   {ord.customerPhone} · {ord.city}
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 text-xs space-y-1.5">
-                                <div className="uppercase text-[#25282C] font-mono-num">
+                                <div className="uppercase text-dp-ink font-mono-num">
                                   {ord.paymentMethod}
                                   {ord.paymentReference ? ` · ${ord.paymentReference}` : ''}
                                 </div>
@@ -1896,7 +1902,7 @@ export function AdminPortal({
                                   <option value="refunded">Refunded</option>
                                 </select>
                               </td>
-                              <td className="px-4 py-3.5 text-right font-mono-num font-semibold text-[#25282C] whitespace-nowrap">
+                              <td className="px-4 py-3.5 text-right font-mono-num font-semibold text-dp-ink whitespace-nowrap">
                                 {formatBDT(ord.totalBDT, lang)}
                               </td>
                               <td className="px-4 py-3.5">
@@ -1923,7 +1929,7 @@ export function AdminPortal({
                                   onClick={() => setInspectOrder(ord)}
                                   className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
                                 >
-                                  <Printer className="w-3.5 h-3.5 text-[#967433]" />
+                                  <Printer className="w-3.5 h-3.5 text-dp-accent-deep" />
                                   <span>Invoice</span>
                                 </button>
                               </td>
@@ -1934,7 +1940,7 @@ export function AdminPortal({
                     </div>
 
                     {ordersTotal > 20 && (
-                      <div className="flex items-center justify-between text-xs text-[#5A5D63] pt-1">
+                      <div className="flex items-center justify-between text-xs text-dp-ink-soft pt-1">
                         <span className="font-mono-num">
                           Page {ordersPage} of {Math.max(1, Math.ceil(ordersTotal / 20))} ({ordersTotal} orders)
                         </span>
@@ -1961,9 +1967,9 @@ export function AdminPortal({
                   </div>
 
                   {inspectOrder && (
-                    <div className="atelier-panel border-[#C6A15B]/50 p-6 space-y-5 atelier-card-shadow print-sheet-reset">
-                      <div className="flex items-center justify-between border-b border-[#25282C]/10 pb-3">
-                        <h3 className="font-display text-xl text-[#25282C]">
+                    <div className="atelier-panel border-dp-accent/50 p-6 space-y-5 atelier-card-shadow print-sheet-reset">
+                      <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
+                        <h3 className="font-display text-xl text-dp-ink">
                           Invoice · <span className="font-mono-num">{inspectOrder.orderNumber}</span>
                         </h3>
                         <div className="flex gap-2 no-print">
@@ -1978,7 +1984,7 @@ export function AdminPortal({
                             }
                             className="atelier-btn-secondary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
                           >
-                            <Download className="w-3.5 h-3.5 text-[#967433]" />
+                            <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
                             <span>Download PDF</span>
                           </button>
                           <button
@@ -1998,23 +2004,23 @@ export function AdminPortal({
                         </div>
                       </div>
                       <OrderStatusTimeline status={inspectOrder.status} lang={lang} surface="ivory" />
-                      <div className="text-xs text-[#5A5D63]">
+                      <div className="text-xs text-dp-ink-soft">
                         {inspectOrder.customerName} · {inspectOrder.customerPhone} ·{' '}
                         {inspectOrder.address}, {inspectOrder.city}
                       </div>
-                      <div className="divide-y divide-[#25282C]/10 text-xs">
+                      <div className="divide-y divide-dp-ink/10 text-xs">
                         {inspectOrder.items.map((it, i) => (
                           <div key={i} className="py-2.5 flex justify-between">
-                            <span className="text-[#25282C]">
+                            <span className="text-dp-ink">
                               {it.titleEn} ({it.variantLabel}) × {it.quantity}
                             </span>
-                            <span className="font-mono-num text-[#25282C]">
+                            <span className="font-mono-num text-dp-ink">
                               {formatBDT(it.unitPriceBDT * it.quantity, lang)}
                             </span>
                           </div>
                         ))}
                       </div>
-                      <div className="text-right font-mono-num text-sm font-semibold text-[#967433] pt-2 border-t border-[#25282C]/10 space-y-1">
+                      <div className="text-right font-mono-num text-sm font-semibold text-dp-accent-deep pt-2 border-t border-dp-ink/10 space-y-1">
                         {Boolean(inspectOrder.discountBDT && inspectOrder.discountBDT > 0) && (
                           <div className="text-xs text-emerald-700 font-normal">
                             Promo Discount ({inspectOrder.promoCode}): -
@@ -2032,7 +2038,7 @@ export function AdminPortal({
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div className="atelier-panel p-6 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="font-display text-xl font-semibold text-[#25282C]">
+                        <h3 className="font-display text-xl font-semibold text-dp-ink">
                           Customer Profiles ({customersTotal})
                         </h3>
                         <div className="flex items-center gap-2">
@@ -2042,7 +2048,7 @@ export function AdminPortal({
                             onClick={() => void handleExportCustomersCsv()}
                             className="atelier-btn-secondary px-2.5 py-1 text-[11px] inline-flex items-center gap-1 disabled:opacity-50"
                           >
-                            <Download className="w-3 h-3 text-[#967433]" />
+                            <Download className="w-3 h-3 text-dp-accent-deep" />
                             <span>{exportingCustomers ? 'Exporting...' : 'Export CSV'}</span>
                           </button>
                           {customersTotal > 20 && (
@@ -2055,7 +2061,7 @@ export function AdminPortal({
                             >
                               Prev
                             </button>
-                            <span className="font-mono-num text-[11px] text-[#5A5D63]">
+                            <span className="font-mono-num text-[11px] text-dp-ink-soft">
                               {customersPage}/{Math.max(1, Math.ceil(customersTotal / 20))}
                             </span>
                             <button
@@ -2071,18 +2077,18 @@ export function AdminPortal({
                         </div>
                       </div>
                       {customers.length === 0 ? (
-                        <p className="text-xs text-[#5A5D63]">
+                        <p className="text-xs text-dp-ink-soft">
                           No signed-in customer profiles recorded yet.
                         </p>
                       ) : (
-                        <div className="divide-y divide-[#25282C]/10 text-xs max-h-72 overflow-y-auto pr-1">
+                        <div className="divide-y divide-dp-ink/10 text-xs max-h-72 overflow-y-auto pr-1">
                           {customers.map((c) => (
                             <div key={c.id} className="py-3 flex justify-between gap-3">
                               <div>
-                                <div className="text-[#25282C] font-medium">{c.name}</div>
-                                <div className="text-[#5A5D63]">{c.email}</div>
+                                <div className="text-dp-ink font-medium">{c.name}</div>
+                                <div className="text-dp-ink-soft">{c.email}</div>
                               </div>
-                              <div className="text-right font-mono-num text-[#5A5D63]">
+                              <div className="text-right font-mono-num text-dp-ink-soft">
                                 <div>{c.phone || '—'}</div>
                                 <div>{c.defaultCity || '—'}</div>
                               </div>
@@ -2094,7 +2100,7 @@ export function AdminPortal({
 
                     <div className="atelier-panel p-6 space-y-4">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-display text-xl font-semibold text-[#25282C]">
+                        <h3 className="font-display text-xl font-semibold text-dp-ink">
                           Support Tickets & Inquiries ({ticketsTotal})
                         </h3>
                         {ticketsTotal > 20 && (
@@ -2107,7 +2113,7 @@ export function AdminPortal({
                             >
                               Prev
                             </button>
-                            <span className="font-mono-num text-[11px] text-[#5A5D63]">
+                            <span className="font-mono-num text-[11px] text-dp-ink-soft">
                               {ticketsPage}/{Math.max(1, Math.ceil(ticketsTotal / 20))}
                             </span>
                             <button
@@ -2122,22 +2128,22 @@ export function AdminPortal({
                         )}
                       </div>
                       {supportTickets.length === 0 ? (
-                        <p className="text-xs text-[#5A5D63]">
+                        <p className="text-xs text-dp-ink-soft">
                           Messages from the Contact form and Agent B escalations appear here.
                         </p>
                       ) : (
-                        <div className="divide-y divide-[#25282C]/10 text-xs max-h-72 overflow-y-auto pr-1">
+                        <div className="divide-y divide-dp-ink/10 text-xs max-h-72 overflow-y-auto pr-1">
                           {supportTickets.map((tkt) => (
                             <div key={tkt.id} className="py-3 space-y-1.5">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-[#25282C] font-medium flex flex-wrap items-center gap-1.5">
+                                <span className="text-dp-ink font-medium flex flex-wrap items-center gap-1.5">
                                   <span>{tkt.customerName}</span>
                                   {tkt.source === 'wholesale_inquiry' && (
-                                    <span className="px-2 py-0.5 rounded bg-[#C6A15B]/20 border border-[#C6A15B]/50 text-[#25282C] font-semibold text-[10px] uppercase tracking-wider">
+                                    <span className="px-2 py-0.5 rounded bg-dp-accent/15 border border-dp-accent/45 text-dp-ink font-semibold text-[10px] uppercase tracking-wider">
                                       Wholesale Inquiry
                                     </span>
                                   )}
-                                  <span className="text-[#967433] font-mono-num">
+                                  <span className="text-dp-accent-deep font-mono-num">
                                     ({tkt.source} · {tkt.customerContact || '—'})
                                   </span>
                                 </span>
@@ -2157,9 +2163,9 @@ export function AdminPortal({
                                   <option value="resolved">Resolved</option>
                                 </select>
                               </div>
-                              <p className="text-[#5A5D63] leading-relaxed">{tkt.question}</p>
+                              <p className="text-dp-ink-soft leading-relaxed">{tkt.question}</p>
                               {tkt.agentReplySummary && (
-                                <p className="text-[11px] text-[#967433] italic">
+                                <p className="text-[11px] text-dp-accent-deep italic">
                                   Summary: {tkt.agentReplySummary}
                                 </p>
                               )}
@@ -2173,8 +2179,8 @@ export function AdminPortal({
                   {/* Transactional Email Delivery Logs */}
                   <div className="atelier-panel p-6 space-y-4">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-display text-xl font-semibold text-[#25282C] flex items-center gap-2">
-                        <Mail className="w-4 h-4 text-[#967433]" />
+                      <h3 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
+                        <Mail className="w-4 h-4 text-dp-accent-deep" />
                         <span>Transactional Email Logs ({emailLogs.length})</span>
                       </h3>
                       <button
@@ -2193,18 +2199,18 @@ export function AdminPortal({
                       </button>
                     </div>
                     {emailLogs.length === 0 ? (
-                      <p className="text-xs text-[#5A5D63]">
+                      <p className="text-xs text-dp-ink-soft">
                         No transactional emails recorded yet. Configure RESEND_API_KEY or POSTMARK_SERVER_TOKEN to send order confirmation emails.
                       </p>
                     ) : (
-                      <div className="divide-y divide-[#25282C]/10 text-xs max-h-64 overflow-y-auto pr-1">
+                      <div className="divide-y divide-dp-ink/10 text-xs max-h-64 overflow-y-auto pr-1">
                         {emailLogs.map((log) => (
                           <div key={log.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                             <div className="space-y-0.5 min-w-0">
-                              <div className="font-medium text-[#25282C] truncate">
+                              <div className="font-medium text-dp-ink truncate">
                                 {log.template} · {log.recipient}
                               </div>
-                              <div className="text-[11px] text-[#5A5D63] truncate">
+                              <div className="text-[11px] text-dp-ink-soft truncate">
                                 Order: {log.orderNumber || '—'} · Provider: {log.provider}
                                 {log.lastError ? ` · ${log.lastError}` : ''}
                               </div>
@@ -2249,12 +2255,12 @@ export function AdminPortal({
                 <div className="space-y-8">
                   <form onSubmit={handleSaveCms} className="space-y-8">
                     <div className="atelier-panel p-6 space-y-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#25282C]/10 pb-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-4">
                         <div>
-                          <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold">
+                          <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
                             01 · Brand Identity & Crest
                           </div>
-                          <h2 className="font-display text-xl font-semibold text-[#25282C]">
+                          <h2 className="font-display text-xl font-semibold text-dp-ink">
                             {lang === 'bn'
                               ? 'ব্র্যান্ড আইডেন্টিটি, ট্যাগলাইন ও ক্রেস্ট লোগো'
                               : 'Brand Identity, Tagline & Crest Logo'}
@@ -2271,7 +2277,7 @@ export function AdminPortal({
 
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Brand Name (English: DP Studio)
                           </label>
                           <input
@@ -2287,7 +2293,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Tagline (EN / BN)
                           </label>
                           <input
@@ -2303,7 +2309,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Monogram Fallback
                           </label>
                           <input
@@ -2316,7 +2322,7 @@ export function AdminPortal({
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Custom Logo Override URL (Optional)
                           </label>
                           <input
@@ -2328,7 +2334,7 @@ export function AdminPortal({
                         </div>
                         <div className="flex flex-wrap gap-3">
                           <label className="atelier-btn-secondary inline-flex items-center gap-2 px-4 py-2.5 text-xs cursor-pointer">
-                            <Upload className="w-4 h-4 text-[#967433]" />
+                            <Upload className="w-4 h-4 text-dp-accent-deep" />
                             <span>Upload Logo to Storage</span>
                             <input
                               type="file"
@@ -2358,17 +2364,17 @@ export function AdminPortal({
 
                     {/* Hero, Featured Section Copy & Shipping */}
                     <div className="atelier-panel p-6 space-y-5">
-                      <div className="border-b border-[#25282C]/10 pb-3">
-                        <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold">
+                      <div className="border-b border-dp-ink/10 pb-3">
+                        <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
                           02 · Storefront Hero, Sections & Delivery
                         </div>
-                        <h2 className="font-display text-xl font-semibold text-[#25282C]">
+                        <h2 className="font-display text-xl font-semibold text-dp-ink">
                           Hero, Headings, Story & Delivery Rules
                         </h2>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Announcement (BN)
                           </label>
                           <input
@@ -2378,7 +2384,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Announcement (EN)
                           </label>
                           <input
@@ -2388,7 +2394,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Hero Headline (BN)
                           </label>
                           <input
@@ -2398,7 +2404,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Hero Headline (EN)
                           </label>
                           <input
@@ -2408,7 +2414,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Hero Subtitle (BN)
                           </label>
                           <textarea
@@ -2419,7 +2425,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Hero Subtitle (EN)
                           </label>
                           <textarea
@@ -2430,7 +2436,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Primary CTA (BN / EN)
                           </label>
                           <div className="grid grid-cols-2 gap-2">
@@ -2447,7 +2453,7 @@ export function AdminPortal({
                           </div>
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Secondary CTA (BN / EN)
                           </label>
                           <div className="grid grid-cols-2 gap-2">
@@ -2469,7 +2475,7 @@ export function AdminPortal({
                         </div>
                         <div className="md:col-span-2 flex gap-2 items-end">
                           <div className="flex-1">
-                            <label className="block text-xs text-[#5A5D63] mb-1.5">
+                            <label className="block text-xs text-dp-ink-soft mb-1.5">
                               Hero Image URL
                             </label>
                             <input
@@ -2479,7 +2485,7 @@ export function AdminPortal({
                             />
                           </div>
                           <label className="atelier-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer">
-                            <Upload className="w-3.5 h-3.5 text-[#967433]" />
+                            <Upload className="w-3.5 h-3.5 text-dp-accent-deep" />
                             <span>Upload</span>
                             <input
                               type="file"
@@ -2497,9 +2503,9 @@ export function AdminPortal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#25282C]/10">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-dp-ink/10">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Featured Categories Heading (BN / EN)
                           </label>
                           <div className="grid grid-cols-2 gap-2">
@@ -2520,7 +2526,7 @@ export function AdminPortal({
                           </div>
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Featured Categories Subtitle (BN / EN)
                           </label>
                           <div className="grid grid-cols-2 gap-2">
@@ -2541,7 +2547,7 @@ export function AdminPortal({
                           </div>
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Featured Products Heading (BN / EN)
                           </label>
                           <div className="grid grid-cols-2 gap-2">
@@ -2562,7 +2568,7 @@ export function AdminPortal({
                           </div>
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Featured Products Subtitle (BN / EN)
                           </label>
                           <div className="grid grid-cols-2 gap-2">
@@ -2584,9 +2590,9 @@ export function AdminPortal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#25282C]/10">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-dp-ink/10">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Brand Story Eyebrow (BN / EN)
                           </label>
                           <div className="grid grid-cols-2 gap-2">
@@ -2603,7 +2609,7 @@ export function AdminPortal({
                           </div>
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Brand Story Title (BN / EN)
                           </label>
                           <div className="grid grid-cols-2 gap-2">
@@ -2620,7 +2626,7 @@ export function AdminPortal({
                           </div>
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Brand Story Body (BN)
                           </label>
                           <textarea
@@ -2631,7 +2637,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Brand Story Body (EN)
                           </label>
                           <textarea
@@ -2642,7 +2648,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Footer Tagline (BN)
                           </label>
                           <input
@@ -2652,7 +2658,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Footer Tagline (EN)
                           </label>
                           <input
@@ -2663,9 +2669,9 @@ export function AdminPortal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-[#25282C]/10">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-dp-ink/10">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Dhaka Delivery (BDT)
                           </label>
                           <input
@@ -2678,7 +2684,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Outside Dhaka (BDT)
                           </label>
                           <input
@@ -2691,7 +2697,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Free Shipping Threshold (BDT)
                           </label>
                           <input
@@ -2708,17 +2714,17 @@ export function AdminPortal({
 
                     {/* Social, Contact, Policy Pages & FAQ */}
                     <div className="atelier-panel p-6 space-y-5">
-                      <div className="border-b border-[#25282C]/10 pb-3">
-                        <div className="text-[11px] uppercase tracking-[0.18em] text-[#967433] font-sans-ui font-semibold">
+                      <div className="border-b border-dp-ink/10 pb-3">
+                        <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
                           03 · Contact, Policies, Social & FAQ
                         </div>
-                        <h2 className="font-display text-xl font-semibold text-[#25282C]">
+                        <h2 className="font-display text-xl font-semibold text-dp-ink">
                           Contact Details, Shipping & Return Policies, Social Links & FAQ
                         </h2>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Facebook Page URL
                           </label>
                           <input
@@ -2733,7 +2739,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Instagram URL
                           </label>
                           <input
@@ -2748,7 +2754,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             WhatsApp Number
                           </label>
                           <input
@@ -2764,7 +2770,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Messenger Username
                           </label>
                           <input
@@ -2782,7 +2788,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Support Phone
                           </label>
                           <input
@@ -2797,7 +2803,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Support Email
                           </label>
                           <input
@@ -2812,7 +2818,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">Address (BN)</label>
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">Address (BN)</label>
                           <input
                             value={cms.pages.contactAddressBn}
                             onChange={(e) =>
@@ -2825,7 +2831,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">Address (EN)</label>
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">Address (EN)</label>
                           <input
                             value={cms.pages.contactAddressEn}
                             onChange={(e) =>
@@ -2839,9 +2845,9 @@ export function AdminPortal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#25282C]/10">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-dp-ink/10">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Shipping Policy Copy (BN)
                           </label>
                           <textarea
@@ -2857,7 +2863,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Shipping Policy Copy (EN)
                           </label>
                           <textarea
@@ -2873,7 +2879,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Returns & Exchange Policy (BN)
                           </label>
                           <textarea
@@ -2889,7 +2895,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Returns & Exchange Policy (EN)
                           </label>
                           <textarea
@@ -2906,9 +2912,9 @@ export function AdminPortal({
                         </div>
                       </div>
 
-                      <div className="pt-4 border-t border-[#25282C]/10 space-y-3">
+                      <div className="pt-4 border-t border-dp-ink/10 space-y-3">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-sm font-semibold text-[#967433]">
+                          <h3 className="text-sm font-semibold text-dp-accent-deep">
                             FAQ Items ({cms.pages.faqItems.length})
                           </h3>
                           <button
@@ -2928,7 +2934,7 @@ export function AdminPortal({
                             }}
                             className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1"
                           >
-                            <Plus className="w-3.5 h-3.5 text-[#967433]" />
+                            <Plus className="w-3.5 h-3.5 text-dp-accent-deep" />
                             <span>Add FAQ</span>
                           </button>
                         </div>
@@ -2936,7 +2942,7 @@ export function AdminPortal({
                           {cms.pages.faqItems.map((faq, idx) => (
                             <div
                               key={faq.id}
-                              className="p-3.5 rounded-lg bg-[#EEEDE8] border border-[#25282C]/10 space-y-2.5"
+                              className="p-3.5 rounded-lg bg-dp-paper-muted border border-dp-ink/10 space-y-2.5"
                             >
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                 <input
@@ -2994,7 +3000,7 @@ export function AdminPortal({
                                       })
                                     }
                                     aria-label="Remove FAQ"
-                                    className="p-2 text-[#5A5D63] hover:text-red-600 transition-colors"
+                                    className="p-2 text-dp-ink-soft hover:text-red-600 transition-colors"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -3024,7 +3030,7 @@ export function AdminPortal({
                             onClick={() => onPreviewCmsDraft(cms)}
                             className="atelier-btn-secondary px-4 py-2.5 text-xs inline-flex items-center gap-1.5"
                           >
-                            <Eye className="w-3.5 h-3.5 text-[#967433]" />
+                            <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
                             <span>{lang === 'bn' ? 'লাইভ প্রিভিউ' : 'Live Preview'}</span>
                           </button>
                         )}
@@ -3037,30 +3043,30 @@ export function AdminPortal({
 
                   {/* CMS Revision History & 1-Click Restore */}
                   <div className="atelier-panel p-6 space-y-4">
-                    <div className="flex items-center gap-2 border-b border-[#25282C]/10 pb-3">
-                      <History className="w-4 h-4 text-[#967433]" />
-                      <h3 className="font-display text-lg font-semibold text-[#25282C]">
+                    <div className="flex items-center gap-2 border-b border-dp-ink/10 pb-3">
+                      <History className="w-4 h-4 text-dp-accent-deep" />
+                      <h3 className="font-display text-lg font-semibold text-dp-ink">
                         {lang === 'bn'
                           ? `CMS ভার্সন ইতিহাস (${cmsVersions.length})`
                           : `CMS Revision History (${cmsVersions.length})`}
                       </h3>
                     </div>
                     {cmsVersions.length === 0 ? (
-                      <p className="text-xs text-[#5A5D63]">
+                      <p className="text-xs text-dp-ink-soft">
                         {lang === 'bn'
                           ? 'আপনি CMS সংরক্ষণ করলে স্বয়ংক্রিয়ভাবে রিস্টোরযোগ্য ভার্সন তৈরি হবে।'
                           : 'Each published CMS save creates a restorable revision snapshot here.'}
                       </p>
                     ) : (
-                      <div className="divide-y divide-[#25282C]/10">
+                      <div className="divide-y divide-dp-ink/10">
                         {cmsVersions.map((ver) => (
                           <div
                             key={ver.id}
                             className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
                           >
                             <div>
-                              <div className="font-medium text-[#25282C]">{ver.label}</div>
-                              <div className="text-[#5A5D63] font-mono-num">
+                              <div className="font-medium text-dp-ink">{ver.label}</div>
+                              <div className="text-dp-ink-soft font-mono-num">
                                 {new Date(ver.savedAt).toLocaleString()} · {ver.savedBy}
                               </div>
                             </div>
@@ -3069,7 +3075,7 @@ export function AdminPortal({
                               onClick={() => void handleRestoreCmsVersion(ver)}
                               className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
                             >
-                              <RotateCcw className="w-3 h-3 text-[#967433]" />
+                              <RotateCcw className="w-3 h-3 text-dp-accent-deep" />
                               <span>{lang === 'bn' ? 'রিস্টোর করুন' : 'Restore'}</span>
                             </button>
                           </div>
@@ -3088,16 +3094,16 @@ export function AdminPortal({
                       onSubmit={editingCat ? handleSaveEditedCategory : handleCreateCategory}
                       className="xl:col-span-5 atelier-panel p-6 space-y-4"
                     >
-                      <div className="flex items-center justify-between border-b border-[#25282C]/10 pb-3">
-                        <h2 className="font-display text-xl font-semibold text-[#25282C] flex items-center gap-2">
-                          <FolderPlus className="w-5 h-5 text-[#967433]" />
+                      <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
+                        <h2 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
+                          <FolderPlus className="w-5 h-5 text-dp-accent-deep" />
                           <span>{editingCat ? 'Edit Category / Subcategory' : 'Add Category / Subcategory'}</span>
                         </h2>
                         {editingCat && (
                           <button
                             type="button"
                             onClick={() => setEditingCat(null)}
-                            className="text-xs text-[#5A5D63] hover:text-[#25282C] underline"
+                            className="text-xs text-dp-ink-soft hover:text-dp-ink underline"
                           >
                             Cancel
                           </button>
@@ -3171,7 +3177,7 @@ export function AdminPortal({
                         className="atelier-input"
                       />
 
-                      <div className="grid grid-cols-2 gap-3 items-center text-xs text-[#25282C]">
+                      <div className="grid grid-cols-2 gap-3 items-center text-xs text-dp-ink">
                         <input
                           type="number"
                           placeholder="Sort Order"
@@ -3192,7 +3198,7 @@ export function AdminPortal({
                                 ? setEditingCat({ ...editingCat, isActive: e.target.checked })
                                 : setNewCatIsActive(e.target.checked)
                             }
-                            className="accent-[#C6A15B]"
+                            className="accent-dp-accent"
                           />
                           <span>Active on Storefront</span>
                         </label>
@@ -3233,7 +3239,7 @@ export function AdminPortal({
                     </form>
 
                     <div className="xl:col-span-7 atelier-panel p-6 space-y-4">
-                      <h2 className="font-display text-xl font-semibold text-[#25282C] border-b border-[#25282C]/10 pb-3">
+                      <h2 className="font-display text-xl font-semibold text-dp-ink border-b border-dp-ink/10 pb-3">
                         Category Tree ({categories.length})
                       </h2>
                       <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1">
@@ -3246,24 +3252,24 @@ export function AdminPortal({
                             <div
                               key={c.id}
                               style={{ marginLeft: `${Math.min(level, 2) * 18}px` }}
-                              className="flex items-center justify-between gap-4 p-3 rounded-lg bg-[#EEEDE8] border border-[#25282C]/10"
+                              className="flex items-center justify-between gap-4 p-3 rounded-lg bg-dp-paper-muted border border-dp-ink/10"
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <img
                                   src={c.imageUrl}
                                   alt={c.nameEn}
-                                  className="w-11 h-11 rounded-md object-cover shrink-0 border border-[#25282C]/10"
+                                  className="w-11 h-11 rounded-md object-cover shrink-0 border border-dp-ink/10"
                                 />
                                 <div className="min-w-0">
-                                  <div className="text-sm font-medium text-[#25282C] truncate">
+                                  <div className="text-sm font-medium text-dp-ink truncate">
                                     {c.nameBn} / {c.nameEn}
                                     {c.isCore && (
-                                      <span className="ml-2 text-[10px] font-mono-num text-[#967433] uppercase">
+                                      <span className="ml-2 text-[10px] font-mono-num text-dp-accent-deep uppercase">
                                         [Core]
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-xs text-[#5A5D63] font-mono-num">
+                                  <div className="text-xs text-dp-ink-soft font-mono-num">
                                     {parent ? `${parent.nameEn} → ` : 'Top-Level · '}
                                     {c.slug}
                                   </div>
@@ -3274,7 +3280,7 @@ export function AdminPortal({
                                   type="button"
                                   onClick={() => setEditingCat(c)}
                                   aria-label={`Edit ${c.nameEn}`}
-                                  className="p-2 text-[#5A5D63] hover:text-[#967433] transition-colors"
+                                  className="p-2 text-dp-ink-soft hover:text-dp-accent-deep transition-colors"
                                 >
                                   <Edit3 className="w-4 h-4" />
                                 </button>
@@ -3283,7 +3289,7 @@ export function AdminPortal({
                                     type="button"
                                     onClick={() => void handleDeleteCategory(c)}
                                     aria-label={`Delete ${c.nameEn}`}
-                                    className="p-2 text-[#5A5D63] hover:text-red-600 transition-colors"
+                                    className="p-2 text-dp-ink-soft hover:text-red-600 transition-colors"
                                   >
                                     <Trash2 className="w-4 h-4" />
                                   </button>
@@ -3302,9 +3308,9 @@ export function AdminPortal({
                       onSubmit={handleSaveProduct}
                       className="xl:col-span-6 atelier-panel p-6 space-y-4"
                     >
-                      <div className="flex items-center justify-between border-b border-[#25282C]/10 pb-3">
-                        <h2 className="font-display text-xl font-semibold text-[#25282C] flex items-center gap-2">
-                          <Plus className="w-5 h-5 text-[#967433]" />
+                      <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
+                        <h2 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
+                          <Plus className="w-5 h-5 text-dp-accent-deep" />
                           <span>
                             {editingProdId
                               ? 'Edit Product (Variants, Sizes & SEO)'
@@ -3315,7 +3321,7 @@ export function AdminPortal({
                           <button
                             type="button"
                             onClick={resetProductForm}
-                            className="text-xs text-[#5A5D63] hover:text-[#25282C] underline"
+                            className="text-xs text-dp-ink-soft hover:text-dp-ink underline"
                           >
                             Cancel Edit
                           </button>
@@ -3496,13 +3502,13 @@ export function AdminPortal({
                         />
                       </div>
 
-                      <div className="flex flex-wrap gap-5 items-center text-xs text-[#25282C]">
+                      <div className="flex flex-wrap gap-5 items-center text-xs text-dp-ink">
                         <label className="flex items-center gap-2 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={prodFeatured}
                             onChange={(e) => setProdFeatured(e.target.checked)}
-                            className="accent-[#C6A15B]"
+                            className="accent-dp-accent"
                           />
                           <span>Featured</span>
                         </label>
@@ -3511,22 +3517,22 @@ export function AdminPortal({
                             type="checkbox"
                             checked={prodIsActive}
                             onChange={(e) => setProdIsActive(e.target.checked)}
-                            className="accent-[#C6A15B]"
+                            className="accent-dp-accent"
                           />
                           <span>Active</span>
                         </label>
                       </div>
 
                       {/* Multi-Image Gallery Manager */}
-                      <div className="p-4 rounded-lg bg-[#EEEDE8] border border-[#25282C]/10 space-y-3">
-                        <div className="text-xs font-semibold text-[#967433]">
+                      <div className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/10 space-y-3">
+                        <div className="text-xs font-semibold text-dp-accent-deep">
                           Product Images ({prodImages.length})
                         </div>
                         <div className="flex flex-wrap gap-2.5">
                           {prodImages.map((imgUrl, idx) => (
                             <div
                               key={`${imgUrl}-${idx}`}
-                              className="relative w-16 h-20 rounded border border-[#25282C]/15 overflow-hidden group"
+                              className="relative w-16 h-20 rounded border border-dp-ink/15 overflow-hidden group"
                             >
                               <img src={imgUrl} alt="" className="w-full h-full object-cover" />
                               {prodImages.length > 1 && (
@@ -3536,7 +3542,7 @@ export function AdminPortal({
                                     setProdImages((prev) => prev.filter((_, i) => i !== idx))
                                   }
                                   aria-label="Remove image"
-                                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#25282C]/85 text-red-200 text-[10px] flex items-center justify-center"
+                                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-dp-ink/85 text-red-200 text-[10px] flex items-center justify-center"
                                 >
                                   ×
                                 </button>
@@ -3582,9 +3588,9 @@ export function AdminPortal({
                       </div>
 
                       {/* Multi-Variant Editor */}
-                      <div className="p-4 rounded-lg bg-[#EEEDE8] border border-[#25282C]/10 space-y-3">
+                      <div className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/10 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#967433]">
+                          <span className="text-xs font-semibold text-dp-accent-deep">
                             Product Variants ({prodVariants.length})
                           </span>
                           <div className="flex flex-wrap gap-2">
@@ -3664,7 +3670,7 @@ export function AdminPortal({
                                     setProdVariants((prev) => prev.filter((_, i) => i !== idx))
                                   }
                                   aria-label="Remove variant"
-                                  className="col-span-1 text-[#5A5D63] hover:text-red-600 flex justify-center"
+                                  className="col-span-1 text-dp-ink-soft hover:text-red-600 flex justify-center"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -3680,7 +3686,7 @@ export function AdminPortal({
                     </form>
 
                     <div className="xl:col-span-6 atelier-panel p-6 space-y-4">
-                      <h2 className="font-display text-xl font-semibold text-[#25282C] border-b border-[#25282C]/10 pb-3">
+                      <h2 className="font-display text-xl font-semibold text-dp-ink border-b border-dp-ink/10 pb-3">
                         Catalog Inventory ({products.length})
                       </h2>
                       <div className="space-y-3 max-h-[700px] overflow-y-auto pr-1">
@@ -3691,19 +3697,19 @@ export function AdminPortal({
                           return (
                             <div
                               key={p.id}
-                              className="flex items-center justify-between gap-3 p-3.5 rounded-lg bg-[#EEEDE8] border border-[#25282C]/10 hover:border-[#C6A15B]/60 transition-colors"
+                              className="flex items-center justify-between gap-3 p-3.5 rounded-lg bg-dp-paper-muted border border-dp-ink/10 hover:border-dp-accent/60 transition-colors"
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <img
                                   src={p.images[0]}
                                   alt={p.titleEn}
-                                  className="w-12 h-14 rounded object-cover shrink-0 border border-[#25282C]/10"
+                                  className="w-12 h-14 rounded object-cover shrink-0 border border-dp-ink/10"
                                 />
                                 <div className="min-w-0">
-                                  <div className="text-sm font-medium text-[#25282C] truncate">
+                                  <div className="text-sm font-medium text-dp-ink truncate">
                                     {p.titleEn}
                                   </div>
-                                  <div className="text-xs text-[#5A5D63] font-mono-num mt-0.5">
+                                  <div className="text-xs text-dp-ink-soft font-mono-num mt-0.5">
                                     {formatBDT(p.priceBDT, lang)} · {p.variants.length} variants ·
                                     Stock: {getTotalProductStock(p)}
                                     {subcat ? ` · ${subcat.nameEn}` : ''}
@@ -3715,7 +3721,7 @@ export function AdminPortal({
                                   type="button"
                                   onClick={() => startEditProduct(p)}
                                   aria-label={`Edit ${p.titleEn}`}
-                                  className="atelier-btn-secondary px-3 py-1.5 text-xs text-[#967433]"
+                                  className="atelier-btn-secondary px-3 py-1.5 text-xs text-dp-accent-deep"
                                 >
                                   Edit
                                 </button>
@@ -3723,7 +3729,7 @@ export function AdminPortal({
                                   type="button"
                                   onClick={() => void handleDeleteProduct(p.id)}
                                   aria-label={`Delete ${p.titleEn}`}
-                                  className="p-2 text-[#5A5D63] hover:text-red-600 transition-colors"
+                                  className="p-2 text-dp-ink-soft hover:text-red-600 transition-colors"
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>
@@ -3744,18 +3750,18 @@ export function AdminPortal({
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                     <form
                       onSubmit={handleSavePromoCode}
-                      className="xl:col-span-5 atelier-panel border-[#C6A15B]/45 p-6 space-y-4"
+                      className="xl:col-span-5 atelier-panel border-dp-accent/45 p-6 space-y-4"
                     >
-                      <div className="flex items-center justify-between border-b border-[#25282C]/10 pb-3">
-                        <h2 className="font-display text-xl font-semibold text-[#25282C] flex items-center gap-2">
-                          <Tag className="w-4 h-4 text-[#967433]" />
+                      <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
+                        <h2 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
+                          <Tag className="w-4 h-4 text-dp-accent-deep" />
                           <span>{editingCodeId ? 'Edit Promo Code' : 'Create Promo Code'}</span>
                         </h2>
                         {editingCodeId && (
                           <button
                             type="button"
                             onClick={resetPromoCodeForm}
-                            className="text-xs text-[#5A5D63] underline"
+                            className="text-xs text-dp-ink-soft underline"
                           >
                             Cancel
                           </button>
@@ -3799,7 +3805,7 @@ export function AdminPortal({
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         <div>
-                          <label className="block text-[11px] text-[#5A5D63] mb-1">
+                          <label className="block text-[11px] text-dp-ink-soft mb-1">
                             Min Order (BDT)
                           </label>
                           <input
@@ -3811,7 +3817,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-[#5A5D63] mb-1">
+                          <label className="block text-[11px] text-dp-ink-soft mb-1">
                             Max Cap (BDT)
                           </label>
                           <input
@@ -3823,7 +3829,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-[#5A5D63] mb-1">
+                          <label className="block text-[11px] text-dp-ink-soft mb-1">
                             Usage Limit
                           </label>
                           <input
@@ -3836,9 +3842,9 @@ export function AdminPortal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3 items-center text-xs text-[#25282C]">
+                      <div className="grid grid-cols-2 gap-3 items-center text-xs text-dp-ink">
                         <div>
-                          <label className="block text-[11px] text-[#5A5D63] mb-1">
+                          <label className="block text-[11px] text-dp-ink-soft mb-1">
                             Expires On
                           </label>
                           <input
@@ -3853,7 +3859,7 @@ export function AdminPortal({
                             type="checkbox"
                             checked={codeIsActive}
                             onChange={(e) => setCodeIsActive(e.target.checked)}
-                            className="accent-[#C6A15B]"
+                            className="accent-dp-accent"
                           />
                           <span>Active for Checkout</span>
                         </label>
@@ -3865,21 +3871,21 @@ export function AdminPortal({
                     </form>
 
                     <div className="xl:col-span-7 atelier-panel p-6 space-y-4">
-                      <h2 className="font-display text-xl font-semibold text-[#25282C] border-b border-[#25282C]/10 pb-3">
+                      <h2 className="font-display text-xl font-semibold text-dp-ink border-b border-dp-ink/10 pb-3">
                         Active &amp; Archived Promo Codes ({promoCodes.length})
                       </h2>
                       <div className="space-y-2.5">
                         {promoCodes.map((pc) => (
                           <div
                             key={pc.id}
-                            className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg bg-[#EEEDE8] border border-[#25282C]/10 text-xs"
+                            className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg bg-dp-paper-muted border border-dp-ink/10 text-xs"
                           >
                             <div className="space-y-0.5">
                               <div className="flex items-center gap-2">
-                                <span className="font-mono-num font-bold text-sm text-[#25282C]">
+                                <span className="font-mono-num font-bold text-sm text-dp-ink">
                                   {pc.code}
                                 </span>
-                                <span className="font-mono-num px-2 py-0.5 rounded bg-[#25282C] text-[#C6A15B] text-[10px]">
+                                <span className="font-mono-num px-2 py-0.5 rounded bg-dp-ink text-dp-accent-dark text-[10px]">
                                   {pc.discountPercent}% OFF
                                 </span>
                                 {!pc.isActive && (
@@ -3888,7 +3894,7 @@ export function AdminPortal({
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[#5A5D63]">
+                              <div className="text-dp-ink-soft">
                                 {lang === 'bn' ? pc.descriptionBn : pc.descriptionEn} · Min{' '}
                                 {formatBDT(pc.minOrderBDT, lang)} · Used {pc.usedCount}
                                 {pc.usageLimit ? `/${pc.usageLimit}` : ''}
@@ -3906,7 +3912,7 @@ export function AdminPortal({
                                 type="button"
                                 onClick={() => void handleDeletePromoCode(pc.id)}
                                 aria-label={`Delete ${pc.code}`}
-                                className="p-2 text-[#5A5D63] hover:text-red-600"
+                                className="p-2 text-dp-ink-soft hover:text-red-600"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -3920,9 +3926,9 @@ export function AdminPortal({
                   {/* Promo Funnel Pages */}
                   <form
                     onSubmit={handleCreatePromo}
-                    className="atelier-panel border-[#C6A15B]/40 p-6 space-y-4"
+                    className="atelier-panel border-dp-accent/40 p-6 space-y-4"
                   >
-                    <h2 className="font-display text-xl font-semibold text-[#25282C]">
+                    <h2 className="font-display text-xl font-semibold text-dp-ink">
                       Create New Promo Landing Funnel
                     </h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -3971,7 +3977,7 @@ export function AdminPortal({
                     <div key={pp.id} className="atelier-panel p-6 space-y-4">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Promo Title (BN)
                           </label>
                           <input
@@ -3987,7 +3993,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Promo Title (EN)
                           </label>
                           <input
@@ -4003,7 +4009,7 @@ export function AdminPortal({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs text-[#5A5D63] mb-1.5">
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
                             Offer Price (BDT)
                           </label>
                           <input
@@ -4022,8 +4028,8 @@ export function AdminPortal({
                           />
                         </div>
                       </div>
-                      <div className="flex items-center justify-between gap-4 pt-2 border-t border-[#25282C]/10">
-                        <label className="flex items-center gap-2 text-xs text-[#25282C] cursor-pointer">
+                      <div className="flex items-center justify-between gap-4 pt-2 border-t border-dp-ink/10">
+                        <label className="flex items-center gap-2 text-xs text-dp-ink cursor-pointer">
                           <input
                             type="checkbox"
                             checked={pp.isPublished}
@@ -4034,7 +4040,7 @@ export function AdminPortal({
                                 )
                               )
                             }
-                            className="accent-[#C6A15B]"
+                            className="accent-dp-accent"
                           />
                           <span>Published</span>
                         </label>
@@ -4085,18 +4091,18 @@ export function AdminPortal({
                     onSubmit={handleSaveIntegrations}
                     className="xl:col-span-6 atelier-panel p-6 space-y-4"
                   >
-                    <h2 className="font-display text-xl font-semibold text-[#25282C]">
+                    <h2 className="font-display text-xl font-semibold text-dp-ink">
                       GA4, GTM, Stape sGTM, Meta CAPI & TikTok Pixel
                     </h2>
-                    <p className="text-xs text-[#5A5D63] leading-relaxed">
+                    <p className="text-xs text-dp-ink-soft leading-relaxed">
                       Public Pixel/GA4/GTM IDs sync automatically to storefront scripts and respect
                       customer Privacy preferences (Essential Only & GPC). Server-side tokens remain
                       exclusively in Cloudflare Worker Secrets for SHA-256 PII relay at{' '}
-                      <span className="font-mono-num text-[#25282C]">/api/tracking/meta-capi</span>.
+                      <span className="font-mono-num text-dp-ink">/api/tracking/meta-capi</span>.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs text-[#5A5D63] mb-1.5">
+                        <label className="block text-xs text-dp-ink-soft mb-1.5">
                           GA4 Measurement ID (G-XXXX)
                         </label>
                         <input
@@ -4109,7 +4115,7 @@ export function AdminPortal({
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-[#5A5D63] mb-1.5">
+                        <label className="block text-xs text-dp-ink-soft mb-1.5">
                           GTM Container ID (GTM-XXXX)
                         </label>
                         <input
@@ -4122,7 +4128,7 @@ export function AdminPortal({
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-xs text-[#5A5D63] mb-1.5">
+                        <label className="block text-xs text-dp-ink-soft mb-1.5">
                           Stape sGTM Server URL (HTTPS custom tagging subdomain)
                         </label>
                         <input
@@ -4135,7 +4141,7 @@ export function AdminPortal({
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-[#5A5D63] mb-1.5">
+                        <label className="block text-xs text-dp-ink-soft mb-1.5">
                           Meta Business ID
                         </label>
                         <input
@@ -4147,7 +4153,7 @@ export function AdminPortal({
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-[#5A5D63] mb-1.5">
+                        <label className="block text-xs text-dp-ink-soft mb-1.5">
                           Meta Pixel ID
                         </label>
                         <input
@@ -4159,7 +4165,7 @@ export function AdminPortal({
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-[#5A5D63] mb-1.5">
+                        <label className="block text-xs text-dp-ink-soft mb-1.5">
                           TikTok Pixel ID
                         </label>
                         <input
@@ -4171,7 +4177,7 @@ export function AdminPortal({
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-[#5A5D63] mb-1.5">
+                        <label className="block text-xs text-dp-ink-soft mb-1.5">
                           Search Console Verification Token
                         </label>
                         <input
@@ -4185,25 +4191,25 @@ export function AdminPortal({
                       </div>
                     </div>
                     <div className="space-y-2 pt-1">
-                      <label className="flex items-center gap-2 text-xs text-[#25282C] cursor-pointer">
+                      <label className="flex items-center gap-2 text-xs text-dp-ink cursor-pointer">
                         <input
                           type="checkbox"
                           checked={tracking.metaCapiEnabled}
                           onChange={(e) =>
                             setTracking({ ...tracking, metaCapiEnabled: e.target.checked })
                           }
-                          className="accent-[#C6A15B]"
+                          className="accent-dp-accent"
                         />
                         <span>Enable Meta Server-Side Conversion API (CAPI) Deduplication</span>
                       </label>
-                      <label className="flex items-center gap-2 text-xs text-[#25282C] cursor-pointer">
+                      <label className="flex items-center gap-2 text-xs text-dp-ink cursor-pointer">
                         <input
                           type="checkbox"
                           checked={tracking.tiktokAdsEnabled}
                           onChange={(e) =>
                             setTracking({ ...tracking, tiktokAdsEnabled: e.target.checked })
                           }
-                          className="accent-[#C6A15B]"
+                          className="accent-dp-accent"
                         />
                         <span>Enable TikTok Pixel Browser Events</span>
                       </label>
@@ -4214,8 +4220,8 @@ export function AdminPortal({
                   </form>
 
                   <div className="xl:col-span-6 atelier-panel p-6 space-y-4">
-                    <div className="flex items-center justify-between border-b border-[#25282C]/10 pb-3">
-                      <h2 className="font-display text-xl font-semibold text-[#25282C]">
+                    <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
+                      <h2 className="font-display text-xl font-semibold text-dp-ink">
                         Meta CAPI Worker Diagnostics
                       </h2>
                       <button
@@ -4226,13 +4232,13 @@ export function AdminPortal({
                         Send Test CAPI Event
                       </button>
                     </div>
-                    <p className="text-xs text-[#5A5D63] leading-relaxed">
+                    <p className="text-xs text-dp-ink-soft leading-relaxed">
                       Every ViewContent, AddToCart, InitiateCheckout, Search, Lead, and Purchase
-                      event fires with a shared <span className="font-mono-num text-[#967433]">event_id</span>{' '}
+                      event fires with a shared <span className="font-mono-num text-dp-accent-deep">event_id</span>{' '}
                       across GTM dataLayer, GA4, Meta Pixel, TikTok Pixel, and Cloudflare Worker Meta CAPI.
                     </p>
                     {capiTestOutput && (
-                      <pre className="p-4 rounded-lg bg-[#25282C] border border-[#C6A15B]/30 text-xs font-mono-num text-[#F7F7F4] whitespace-pre-wrap overflow-x-auto">
+                      <pre className="p-4 rounded-lg bg-dp-ink border border-dp-accent-dark/30 text-xs font-mono-num text-dp-on-dark whitespace-pre-wrap overflow-x-auto">
                         {capiTestOutput}
                       </pre>
                     )}

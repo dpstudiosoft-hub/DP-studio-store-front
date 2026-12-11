@@ -81,15 +81,15 @@ export function HeaderNav({
     <>
       {/* 1. Optional Single-Message Announcement Bar */}
       {announcementText && !announcementDismissed && (
-        <div className="bg-[#25282C] text-[#F7F7F4] border-b border-[#C6A15B]/25 text-xs font-sans-ui relative z-40">
+        <div className="bg-dp-ink text-dp-on-dark border-b border-dp-accent/25 text-xs font-sans-ui relative z-40">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-center gap-3">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#C6A15B] shrink-0" aria-hidden="true" />
+            <span className="inline-block w-1.5 h-1.5 rounded-full bg-dp-accent-dark shrink-0" aria-hidden="true" />
             <p className="text-center tracking-wide truncate">{announcementText}</p>
             <button
               type="button"
               onClick={() => setAnnouncementDismissed(true)}
               aria-label={lang === 'bn' ? 'বার্তা বন্ধ করুন' : 'Dismiss announcement'}
-              className="text-[#F7F7F4]/60 hover:text-[#C6A15B] transition-colors shrink-0 p-0.5"
+              className="text-dp-on-dark/60 hover:text-dp-accent-dark transition-colors shrink-0 p-0.5"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -128,14 +128,14 @@ export function HeaderNav({
                     onClick={() => handleLinkClick(item.path)}
                     className={`relative text-[13px] font-sans-ui tracking-[0.06em] uppercase transition-colors py-1 whitespace-nowrap ${
                       active
-                        ? 'text-[#25282C] font-semibold'
-                        : 'text-[#5A5D63] hover:text-[#25282C] font-medium'
+                        ? 'text-dp-ink font-semibold'
+                        : 'text-dp-ink-soft hover:text-dp-ink font-medium'
                     }`}
                   >
                     {lang === 'bn' ? item.labelBn : item.labelEn}
                     {active && (
                       <span
-                        className="absolute left-0 right-0 -bottom-0.5 h-[2px] bg-[#C6A15B] rounded-full"
+                        className="absolute left-0 right-0 -bottom-0.5 h-[2px] bg-dp-accent rounded-full"
                         aria-hidden="true"
                       />
                     )}
@@ -151,7 +151,7 @@ export function HeaderNav({
                   type="button"
                   onClick={onOpenSearch}
                   aria-label={lang === 'bn' ? 'খুঁজুন' : 'Search three-piece catalog'}
-                  className="p-2 rounded-full text-[#25282C] hover:bg-[#25282C]/6 transition-colors"
+                  className="p-2 rounded-full text-dp-ink hover:bg-dp-ink/6 transition-colors"
                 >
                   <Search className="w-4 h-4" />
                 </button>
@@ -161,9 +161,9 @@ export function HeaderNav({
                 type="button"
                 onClick={onToggleLang}
                 aria-label="Toggle language"
-                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-sans-ui font-semibold tracking-wider uppercase text-[#25282C] hover:bg-[#25282C]/6 transition-colors"
+                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-sans-ui font-semibold tracking-wider uppercase text-dp-ink hover:bg-dp-ink/6 transition-colors"
               >
-                <Globe className="w-3.5 h-3.5 text-[#967433]" />
+                <Globe className="w-3.5 h-3.5 text-dp-accent-deep" />
                 <span>{lang === 'bn' ? 'EN' : 'বাং'}</span>
               </button>
 
@@ -171,11 +171,11 @@ export function HeaderNav({
                 type="button"
                 onClick={() => handleLinkClick('/wishlist')}
                 aria-label={lang === 'bn' ? 'পছন্দের তালিকা' : 'Wishlist'}
-                className="relative p-2 rounded-full text-[#25282C] hover:bg-[#25282C]/6 transition-colors"
+                className="relative p-2 rounded-full text-dp-ink hover:bg-dp-ink/6 transition-colors"
               >
-                <Heart className={`w-4 h-4 ${wishlistCount > 0 ? 'fill-[#C6A15B] text-[#C6A15B]' : ''}`} />
+                <Heart className={`w-4 h-4 ${wishlistCount > 0 ? 'fill-dp-accent text-dp-accent' : ''}`} />
                 {wishlistCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#25282C] text-[#F7F7F4] text-[10px] font-mono-num flex items-center justify-center">
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-dp-ink text-dp-on-dark text-[10px] font-mono-num flex items-center justify-center">
                     {wishlistCount}
                   </span>
                 )}
@@ -186,7 +186,7 @@ export function HeaderNav({
                 onClick={() => handleLinkClick(isAdmin ? '/admin' : '/account')}
                 aria-label={isAdmin ? 'Admin Console' : 'Customer Account'}
                 title={customerLabel || (isSignedIn ? 'Account' : 'Sign In')}
-                className="hidden sm:inline-flex p-2 rounded-full text-[#25282C] hover:bg-[#25282C]/6 transition-colors"
+                className="hidden sm:inline-flex p-2 rounded-full text-dp-ink hover:bg-dp-ink/6 transition-colors"
               >
                 <User className="w-4 h-4" />
               </button>
@@ -195,18 +195,18 @@ export function HeaderNav({
                 type="button"
                 onClick={onOpenCart}
                 aria-label={lang === 'bn' ? 'শপিং ব্যাগ' : 'Open retail bag'}
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#25282C] text-[#F7F7F4] hover:bg-[#35393F] text-xs font-sans-ui font-semibold transition-colors"
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-dp-ink text-dp-on-dark hover:bg-dp-ink-panel text-xs font-sans-ui font-semibold transition-colors"
               >
-                <ShoppingBag className="w-3.5 h-3.5 text-[#C6A15B]" />
+                <ShoppingBag className="w-3.5 h-3.5 text-dp-accent-dark" />
                 <span className="hidden sm:inline">{lang === 'bn' ? 'ব্যাগ' : 'Bag'}</span>
-                <span className="font-mono-num text-[#C6A15B]">{cartCount}</span>
+                <span className="font-mono-num text-dp-accent-dark">{cartCount}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label={lang === 'bn' ? 'মেনু খুলুন' : 'Open navigation menu'}
-                className="lg:hidden p-2 rounded-full text-[#25282C] hover:bg-[#25282C]/8 transition-colors"
+                className="lg:hidden p-2 rounded-full text-dp-ink hover:bg-dp-ink/8 transition-colors"
               >
                 <Menu className="w-5 h-5" />
               </button>
@@ -218,12 +218,12 @@ export function HeaderNav({
       {/* Full-Screen Editorial Overlay Mobile Menu */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#25282C] text-[#F7F7F4] flex flex-col dp-overlay-enter"
+          className="fixed inset-0 z-50 bg-dp-ink text-dp-on-dark flex flex-col dp-overlay-enter"
           role="dialog"
           aria-modal="true"
           aria-label="Mobile navigation"
         >
-          <div className="px-6 py-5 flex items-center justify-between border-b border-[#F7F7F4]/12">
+          <div className="px-6 py-5 flex items-center justify-between border-b border-dp-on-dark/12">
             <LogoSlot
               logoImageUrl={cms.logoImageUrl}
               brandName={cms.logoText || 'DP STUDIO'}
@@ -235,7 +235,7 @@ export function HeaderNav({
               type="button"
               onClick={() => setMobileMenuOpen(false)}
               aria-label="Close menu"
-              className="p-2 rounded-full border border-[#F7F7F4]/20 text-[#F7F7F4] hover:border-[#C6A15B] hover:text-[#C6A15B]"
+              className="p-2 rounded-full border border-dp-on-dark/20 text-dp-on-dark hover:border-dp-accent-dark hover:text-dp-accent-dark"
             >
               <X className="w-5 h-5" />
             </button>
@@ -250,26 +250,26 @@ export function HeaderNav({
                     key={item.path}
                     type="button"
                     onClick={() => handleLinkClick(item.path)}
-                    className={`text-left py-2.5 text-2xl font-display tracking-tight flex items-center justify-between border-b border-[#F7F7F4]/10 ${
-                      active ? 'text-[#C6A15B]' : 'text-[#F7F7F4] hover:text-[#C6A15B]'
+                    className={`text-left py-2.5 text-2xl font-display tracking-tight flex items-center justify-between border-b border-dp-on-dark/10 ${
+                      active ? 'text-dp-accent-dark' : 'text-dp-on-dark hover:text-dp-accent-dark'
                     }`}
                   >
                     <span>{lang === 'bn' ? item.labelBn : item.labelEn}</span>
-                    {active && <span className="w-2 h-2 rounded-full bg-[#C6A15B]" />}
+                    {active && <span className="w-2 h-2 rounded-full bg-dp-accent-dark" />}
                   </button>
                 );
               })}
               <button
                 type="button"
                 onClick={() => handleLinkClick('/account')}
-                className="text-left py-2.5 text-xl font-display text-[#F7F7F4]/85 hover:text-[#C6A15B] border-b border-[#F7F7F4]/10"
+                className="text-left py-2.5 text-xl font-display text-dp-on-dark/85 hover:text-dp-accent-dark border-b border-dp-on-dark/10"
               >
                 {lang === 'bn' ? 'কাস্টমার অ্যাকাউন্ট' : 'Customer Account'}
               </button>
               <button
                 type="button"
                 onClick={() => handleLinkClick('/contact')}
-                className="text-left py-2.5 text-xl font-display text-[#F7F7F4]/85 hover:text-[#C6A15B] border-b border-[#F7F7F4]/10"
+                className="text-left py-2.5 text-xl font-display text-dp-on-dark/85 hover:text-dp-accent-dark border-b border-dp-on-dark/10"
               >
                 {lang === 'bn' ? 'যোগাযোগ ও সাপোর্ট' : 'Contact & Support'}
               </button>
@@ -285,18 +285,18 @@ export function HeaderNav({
                   }}
                   className="atelier-btn-secondary-dark px-4 py-2 text-xs uppercase tracking-wider inline-flex items-center gap-2"
                 >
-                  <Globe className="w-3.5 h-3.5 text-[#C6A15B]" />
+                  <Globe className="w-3.5 h-3.5 text-dp-accent-dark" />
                   <span>{lang === 'bn' ? 'Switch to English' : 'বাংলায় দেখুন'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleLinkClick(isAdmin ? '/admin' : '/admin/login')}
-                  className="text-xs font-sans-ui uppercase tracking-widest text-[#F7F7F4]/60 hover:text-[#C6A15B]"
+                  className="text-xs font-sans-ui uppercase tracking-widest text-dp-on-dark/60 hover:text-dp-accent-dark"
                 >
                   {lang === 'bn' ? 'অ্যাডমিন পোর্টাল' : 'Admin Portal'}
                 </button>
               </div>
-              <p className="text-xs text-[#F7F7F4]/60 leading-relaxed">
+              <p className="text-xs text-dp-on-dark/60 leading-relaxed">
                 {lang === 'bn'
                   ? 'অনলাইন চেকআউট শুধুমাত্র রিটেল ক্রেতাদের জন্য। পাইকারি ও শো-রুম অর্ডারের জন্য হোলসেল পেজ দেখুন।'
                   : 'Online checkout is for retail orders only. Boutique and bulk buyers may submit inquiries on the Wholesale page.'}

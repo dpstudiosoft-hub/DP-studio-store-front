@@ -33,16 +33,16 @@ export function MarqueeStrip({ lang }: MarqueeStripProps) {
     items.map((text, idx) => (
       <span
         key={`${prefix}-${idx}`}
-        className="inline-flex items-center gap-6 px-5 text-xs font-sans-ui uppercase tracking-[0.2em] text-[#5A5D63] whitespace-nowrap"
+        className="inline-flex items-center gap-6 px-5 text-xs font-sans-ui uppercase tracking-[0.2em] text-dp-ink-soft whitespace-nowrap"
       >
         <span>{text}</span>
-        <span className="w-1.5 h-1.5 rounded-full bg-[#C6A15B] shrink-0" aria-hidden="true" />
+        <span className="w-1.5 h-1.5 rounded-full bg-dp-accent shrink-0" aria-hidden="true" />
       </span>
     ));
 
   return (
     <div
-      className="dp-marquee-wrap bg-[#EEEDE8] border-y border-[#25282C]/10 py-3.5 overflow-hidden select-none"
+      className="dp-marquee-wrap bg-dp-paper-muted border-y border-dp-ink/10 py-3.5 overflow-hidden select-none"
       aria-label="DP Studio textile craft highlights"
     >
       <div className="dp-marquee-track">

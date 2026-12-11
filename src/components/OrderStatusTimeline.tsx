@@ -62,21 +62,23 @@ export function OrderStatusTimeline({
                     idx === 0
                       ? 'bg-transparent'
                       : idx <= activeIdx
-                        ? 'bg-[#C6A15B]'
+                        ? 'bg-dp-accent'
                         : isDark
-                          ? 'bg-[#F7F7F4]/15'
-                          : 'bg-[#25282C]/12'
+                          ? 'bg-dp-on-dark/15'
+                          : 'bg-dp-ink/12'
                   }`}
                 />
                 <span
                   className={`w-7 h-7 rounded-full flex items-center justify-center border transition-colors shrink-0 ${
                     current
-                      ? 'bg-[#C6A15B] border-[#C6A15B] text-[#25282C]'
+                      ? 'bg-dp-accent border-dp-accent text-dp-accent-ink'
                       : completed
-                        ? 'bg-[#C6A15B]/20 border-[#C6A15B] text-[#967433]'
+                        ? isDark
+                          ? 'bg-dp-accent/25 border-dp-accent-dark text-dp-accent-dark'
+                          : 'bg-dp-accent/15 border-dp-accent text-dp-accent-deep'
                         : isDark
-                          ? 'bg-[#25282C] border-[#F7F7F4]/20 text-[#F7F7F4]/60'
-                          : 'bg-[#F7F7F4] border-[#25282C]/15 text-[#5A5D63]'
+                          ? 'bg-dp-ink border-dp-on-dark/20 text-dp-on-dark/60'
+                          : 'bg-dp-paper border-dp-ink/15 text-dp-ink-soft'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -86,10 +88,10 @@ export function OrderStatusTimeline({
                     idx === STEPS.length - 1
                       ? 'bg-transparent'
                       : idx < activeIdx
-                        ? 'bg-[#C6A15B]'
+                        ? 'bg-dp-accent'
                         : isDark
-                          ? 'bg-[#F7F7F4]/15'
-                          : 'bg-[#25282C]/12'
+                          ? 'bg-dp-on-dark/15'
+                          : 'bg-dp-ink/12'
                   }`}
                 />
               </div>
@@ -97,15 +99,15 @@ export function OrderStatusTimeline({
                 className={`text-[11px] font-medium leading-tight ${
                   current
                     ? isDark
-                      ? 'text-[#C6A15B]'
-                      : 'text-[#967433]'
+                      ? 'text-dp-accent-dark'
+                      : 'text-dp-accent-deep'
                     : completed
                       ? isDark
-                        ? 'text-[#F7F7F4]'
-                        : 'text-[#25282C]'
+                        ? 'text-dp-on-dark'
+                        : 'text-dp-ink'
                       : isDark
-                        ? 'text-[#F7F7F4]/60'
-                        : 'text-[#5A5D63]'
+                        ? 'text-dp-on-dark/60'
+                        : 'text-dp-ink-soft'
                 }`}
               >
                 {lang === 'bn' ? step.labelBn : step.labelEn}

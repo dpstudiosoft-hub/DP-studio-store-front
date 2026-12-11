@@ -57,12 +57,12 @@ export function ProductCard({
     <article
       className={`group flex flex-col rounded-xl overflow-hidden border transition-colors ${
         darkSurface
-          ? 'bg-[#2D3136] border-[#F7F7F4]/12 hover:border-[#C6A15B]/60'
-          : 'bg-white border-[#25282C]/10 hover:border-[#C6A15B]'
+          ? 'bg-dp-ink-panel border-dp-on-dark/12 hover:border-dp-accent-dark/60'
+          : 'bg-dp-paper-elevated border-dp-ink/10 hover:border-dp-accent'
       }`}
     >
       {/* 4:5 Portrait Product Photograph Container */}
-      <div className="relative aspect-[4/5] overflow-hidden bg-[#EEEDE8]">
+      <div className="relative aspect-[4/5] overflow-hidden bg-dp-paper-muted">
         <button
           type="button"
           onClick={() => onSelectProduct(product, selectedColor || undefined)}
@@ -79,14 +79,14 @@ export function ProductCard({
 
         {/* Top-left subtle savings tag if applicable */}
         {hasDiscount && discountPercent > 0 && (
-          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#25282C] text-[#F7F7F4] text-[10px] font-mono-num font-semibold tracking-wider uppercase">
+          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-dp-ink text-dp-on-dark text-[10px] font-mono-num font-semibold tracking-wider uppercase">
             -{discountPercent}%
           </span>
         )}
 
         {/* Sold out indicator */}
         {totalStock <= 0 && (
-          <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-[#25282C]/90 text-[#F7F7F4] text-[10px] font-sans-ui uppercase tracking-wider">
+          <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-dp-ink/90 text-dp-on-dark text-[10px] font-sans-ui uppercase tracking-wider">
             {lang === 'bn' ? 'স্টক শেষ' : 'Sold Out'}
           </span>
         )}
@@ -101,11 +101,11 @@ export function ProductCard({
           aria-label={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
           className={`absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center border transition-colors ${
             isWishlisted
-              ? 'bg-[#25282C] border-[#C6A15B] text-[#C6A15B]'
-              : 'bg-[#F7F7F4]/92 border-[#25282C]/15 text-[#25282C] hover:border-[#C6A15B]'
+              ? 'bg-dp-ink border-dp-accent-dark text-dp-accent-dark'
+              : 'bg-dp-paper/92 border-dp-ink/15 text-dp-ink hover:border-dp-accent'
           }`}
         >
-          <Heart className={`w-3.5 h-3.5 ${isWishlisted ? 'fill-[#C6A15B]' : ''}`} />
+          <Heart className={`w-3.5 h-3.5 ${isWishlisted ? 'fill-dp-accent-dark' : ''}`} />
         </button>
       </div>
 
@@ -114,7 +114,7 @@ export function ProductCard({
         <div className="space-y-1.5">
           <p
             className={`text-[11px] font-sans-ui uppercase tracking-[0.14em] truncate ${
-              darkSurface ? 'text-[#C6A15B]' : 'text-[#5A5D63]'
+              darkSurface ? 'text-dp-accent-dark' : 'text-dp-ink-soft'
             }`}
           >
             {metaEyebrow}
@@ -125,8 +125,8 @@ export function ProductCard({
             onClick={() => onSelectProduct(product, selectedColor || undefined)}
             className={`text-left font-display font-medium text-[15px] sm:text-base leading-snug line-clamp-2 transition-colors ${
               darkSurface
-                ? 'text-[#F7F7F4] hover:text-[#C6A15B]'
-                : 'text-[#25282C] hover:text-[#967433]'
+                ? 'text-dp-on-dark hover:text-dp-accent-dark'
+                : 'text-dp-ink hover:text-dp-accent-deep'
             }`}
           >
             {title}
@@ -146,10 +146,10 @@ export function ProductCard({
                     aria-pressed={active}
                     className={`w-3.5 h-3.5 rounded-full border transition-transform ${
                       active
-                        ? 'ring-2 ring-[#C6A15B] ring-offset-1 scale-110'
-                        : 'border-[#25282C]/25 hover:scale-110'
+                        ? 'ring-2 ring-dp-accent ring-offset-1 scale-110'
+                        : 'border-dp-ink/25 hover:scale-110'
                     }`}
-                    style={{ backgroundColor: c.hex || '#C6A15B' }}
+                    style={{ backgroundColor: c.hex || '#1F7A60' }}
                   />
                 );
               })}
@@ -161,7 +161,7 @@ export function ProductCard({
           <div className="flex flex-col leading-tight min-w-0">
             <span
               className={`font-mono-num text-sm sm:text-base font-semibold ${
-                darkSurface ? 'text-[#F7F7F4]' : 'text-[#25282C]'
+                darkSurface ? 'text-dp-on-dark' : 'text-dp-ink'
               }`}
             >
               {formatBDT(product.priceBDT, lang)}
@@ -169,7 +169,7 @@ export function ProductCard({
             {hasDiscount && (
               <span
                 className={`font-mono-num text-[11px] line-through ${
-                  darkSurface ? 'text-[#F7F7F4]/50' : 'text-[#767A81]'
+                  darkSurface ? 'text-dp-on-dark/50' : 'text-dp-ink-muted'
                 }`}
               >
                 {formatBDT(product.compareAtPriceBDT!, lang)}
