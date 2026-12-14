@@ -308,7 +308,7 @@ function splitHeroHeadline(title: string): { firstWord: string; rest: string } {
 }
 
 export default function App() {
-  const [lang, setLang] = useState<Language>('en');
+  const [lang, setLang] = useState<Language>('bn');
   const [palette, setPalette] = useState<SitePalette>(() => {
     try {
       const saved = localStorage.getItem(PALETTE_STORAGE_KEY);
