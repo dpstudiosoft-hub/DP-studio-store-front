@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "dp-fashion-storefront",
+  "name": "dp-studio-store-front",
   "main": "workers/index.ts",
   "compatibility_date": "2024-09-23",
   "compatibility_flags": [
@@ -9,7 +9,12 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/robots.txt",
+      "/sitemap.xml"
+    ]
   },
   "ratelimits": [
     {
