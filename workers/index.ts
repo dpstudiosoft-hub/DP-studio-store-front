@@ -1766,6 +1766,9 @@ export async function handleWorkerRequest(
   }
 
   void fetchWithTimeout;
+  if (env.ASSETS && typeof env.ASSETS.fetch === 'function' && !url.pathname.startsWith('/api/')) {
+    return env.ASSETS.fetch(request);
+  }
   return attachCors(Response.json({ error: 'Worker route not found.' }, { status: 404 }), cors);
 }
 

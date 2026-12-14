@@ -8,4 +8,6 @@ coverage/
 .env.local
 .env*
 .dev.vars
+.wrangler/
+worker-configuration.d.ts
 !.env.example

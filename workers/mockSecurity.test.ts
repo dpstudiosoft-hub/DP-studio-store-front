@@ -415,3 +415,67 @@ test('Approved development and preview hosts allow local mock endpoints cleanly'
   assert.equal(agentBData.ok, true);
   assert.ok(agentBData.recommendedProductIds.includes('prod-3'));
 });
+
+test('Worker routes /api/*, /robots.txt, and /sitemap.xml internally and delegates SPA/assets to env.ASSETS', async () => {
+  let assetsFetchCalled = false;
+  let requestedAssetPath = '';
+
+  const envWithAssets: WorkerEnv = {
+    ENVIRONMENT: 'production',
+    ENABLE_MOCK_FALLBACK: 'false',
+    ASSETS: {
+      fetch: async (req: Request | string) => {
+        assetsFetchCalled = true;
+        const u = typeof req === 'string' ? new URL(req) : new URL(req.url);
+        requestedAssetPath = u.pathname;
+        return new Response('<!doctype html><html><body>SPA Root</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        });
+      },
+    },
+  };
+
+  // 1. Static/SPA route delegates to ASSETS binding
+  assetsFetchCalled = false;
+  requestedAssetPath = '';
+  const spaRes = await handleWorkerRequest(
+    new Request('https://dpfashion.com/shop'),
+    envWithAssets
+  );
+  assert.equal(assetsFetchCalled, true);
+  assert.equal(requestedAssetPath, '/shop');
+  assert.equal(spaRes.status, 200);
+
+  // 2. Robots.txt handled directly by worker, never delegates to ASSETS
+  assetsFetchCalled = false;
+  const robotsRes = await handleWorkerRequest(
+    new Request('https://dpfashion.com/robots.txt'),
+    envWithAssets
+  );
+  assert.equal(assetsFetchCalled, false);
+  assert.equal(robotsRes.status, 200);
+  const robotsText = await robotsRes.text();
+  assert.ok(robotsText.includes('Disallow: /admin'));
+
+  // 3. Sitemap handled directly by worker, never delegates to ASSETS
+  assetsFetchCalled = false;
+  const sitemapRes = await handleWorkerRequest(
+    new Request('https://dpfashion.com/sitemap.xml'),
+    envWithAssets
+  );
+  assert.equal(assetsFetchCalled, false);
+  assert.equal(sitemapRes.status, 200);
+
+  // 4. Unknown /api/* route returns 404 JSON and never delegates to ASSETS
+  assetsFetchCalled = false;
+  const unknownApiRes = await handleWorkerRequest(
+    new Request('https://dpfashion.com/api/unknown-endpoint'),
+    envWithAssets
+  );
+  assert.equal(assetsFetchCalled, false);
+  assert.equal(unknownApiRes.status, 404);
+  const unknownApiJson = (await unknownApiRes.json()) as { error: string };
+  assert.equal(unknownApiJson.error, 'Worker route not found.');
+});
+

@@ -32,6 +32,7 @@ export interface WorkerEnv {
   EMAIL_WEBHOOK_URL?: string;
   EMAIL_FROM?: string;
   RATE_LIMITER?: WorkerRateLimiterBinding;
+  ASSETS?: { fetch: (request: Request | string) => Promise<Response> };
 }
 
 export interface VerifiedSupabaseUser {
