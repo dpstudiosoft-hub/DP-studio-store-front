@@ -9,10 +9,10 @@ import type {
 } from './commerce';
 
 export const DEFAULT_CMS: SiteCMSConfig = {
-  brandNameEn: 'DP Studio',
-  brandNameBn: 'DP Studio',
-  logoText: 'DP STUDIO',
-  logoImageUrl: '',
+  brandNameEn: 'DP Fashion',
+  brandNameBn: 'DP Fashion',
+  logoText: 'DP FASHION',
+  logoImageUrl: '/src/assets/images/dp_fashion_crest_logo.jpg',
   taglineEn: 'Pakistani-Inspired Unstitched Three Piece · Direct from Our Factory',
   taglineBn: 'নিজস্ব কারখানায় তৈরি পাকিস্তানি-অনুপ্রাণিত আনস্টিচড থ্রি-পিস',
   announcementBn:
@@ -46,13 +46,13 @@ export const DEFAULT_CMS: SiteCMSConfig = {
   storyTitleBn: 'ডিজাইন থেকে ফিনিশিং — প্রতিটি সুতো নিজস্ব কারখানায় পরীক্ষিত',
   storyTitleEn: 'Direct From Our Garment & Embroidery Floor',
   storyBodyBn:
-    'DP Studio (New Digital Point) বাংলাদেশের একটি নিজস্ব গার্মেন্টস ও এমব্রয়ডারি কারখানা-ভিত্তিক ফ্যাশন ব্র্যান্ড। আমাদের মূল ব্যবসা পাইকারি হলেও এই ওয়েবসাইটের মাধ্যমে দেশের ক্রেতাদের জন্য সরাসরি কারখানা-মানের আনস্টিচড থ্রি-পিস খুচরা মূল্যে পৌঁছে দেওয়া হচ্ছে।',
+    'DP Fashion (New Digital Point) বাংলাদেশের একটি নিজস্ব গার্মেন্টস ও এমব্রয়ডারি কারখানা-ভিত্তিক ফ্যাশন ব্র্যান্ড। আমাদের মূল ব্যবসা পাইকারি হলেও এই ওয়েবসাইটের মাধ্যমে দেশের ক্রেতাদের জন্য সরাসরি কারখানা-মানের আনস্টিচড থ্রি-পিস খুচরা মূল্যে পৌঁছে দেওয়া হচ্ছে।',
   storyBodyEn:
-    'DP Studio (New Digital Point) operates its own garment weaving, multi-head embroidery, and finishing unit in Bangladesh. While wholesale distribution powers our factory floor, this online store delivers authentic unstitched three-piece retail drops directly to your doorstep.',
+    'DP Fashion (New Digital Point) operates its own garment weaving, multi-head embroidery, and finishing unit in Bangladesh. While wholesale distribution powers our factory floor, this online store delivers authentic unstitched three-piece retail drops directly to your doorstep.',
   footerTaglineBn:
-    'DP Studio — নিজস্ব কারখানায় তৈরি পাকিস্তানি আনস্টিচড থ্রি-পিস রিটেল ও হোলসেল স্টুডিও।',
+    'DP Fashion — নিজস্ব কারখানায় তৈরি পাকিস্তানি আনস্টিচড থ্রি-পিস রিটেল ও হোলসেল স্টুডিও।',
   footerTaglineEn:
-    'DP Studio (New Digital Point) — Manufacturer-owned Pakistani-inspired Unstitched Three Piece house in Bangladesh.',
+    'DP Fashion (New Digital Point) — Manufacturer-owned Pakistani-inspired Unstitched Three Piece house in Bangladesh.',
   dhakaDeliveryFee: 70,
   outsideDhakaDeliveryFee: 130,
   freeShippingThreshold: 5000,

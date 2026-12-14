@@ -90,7 +90,7 @@ test('buildJsonLdGraphs emits Organization, WebSite, Product, BreadcrumbList, an
   assert.ok(types.includes('BreadcrumbList'));
 
   const org = productGraphs.find((g) => g['@type'] === 'Organization') as Record<string, unknown>;
-  assert.equal(org.name, 'DP Studio');
+  assert.equal(org.name, 'DP Fashion');
   assert.equal(org.url, 'https://shop.dpstudio.example');
 
   const faqGraphs = buildJsonLdGraphs({

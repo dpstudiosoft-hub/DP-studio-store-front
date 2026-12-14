@@ -18,7 +18,7 @@ export interface LogoSlotProps {
  */
 export function LogoSlot({
   logoImageUrl,
-  brandName = 'DP STUDIO',
+  brandName = 'DP FASHION',
   subline = 'New Digital Point',
   surface = 'paper',
   size = 'md',
@@ -32,7 +32,8 @@ export function LogoSlot({
       !logoImageUrl.includes('fuglu_crest_logo') &&
       (logoImageUrl.startsWith('http') ||
         logoImageUrl.startsWith('data:image/') ||
-        logoImageUrl.startsWith('/uploads/'))
+        logoImageUrl.startsWith('/uploads/') ||
+        logoImageUrl.startsWith('/src/assets/images/'))
   );
 
   useEffect(() => {

@@ -22,8 +22,9 @@ Every future feature request, code change, refactor, deployment, AI-generated im
 4. Never treat a visible UI element, placeholder, mock response, local-only behavior, or unverified configuration as a completed feature.
 
 ## 2. Project identity and scope boundary
-- Active project name: **DP Fashion** (DP Studio / Digital Point Fashion).
+- Active project name: **DP Fashion** (formerly DP Studio / Digital Point Fashion).
 - Canonical domain: `dpfashion.com` (**PENDING** owner domain registration/verification; configurable via environment variables).
+- Brand Crest Logo: Official embroidered faceted "dp" crest logo (`src/assets/images/dp_fashion_crest_logo.jpg`).
 - Scope: One DP Fashion retail website only. Wholesale is inquiry-form only (no B2B portal, bulk cart, or wholesale pricing login).
 - **Excluded:** AI-generated product image creation and AI promotional video generation are strictly out of scope.
 
@@ -68,6 +69,7 @@ Supported options:
 | Date | Change | Evidence / reference |
 |---|---|---|
 | 2026-12-14 | Updated root Constitution to incorporate final owner decisions: exact 2-agent scope, removal of AI media generation, 6 approved payment options, and `DP-` order number prefix with legacy `FC-` support. | Owner Constitution directives (14 Dec 2026). |
+| 2026-12-14 | Replaced brand name and logo across storefront, CMS defaults, HTML headers, metadata, and test assertions to **DP Fashion**, integrating the official embroidered faceted crest logo asset. | Owner branding instruction & new logo asset. |
 
 ---
 **End of canonical project reference.**

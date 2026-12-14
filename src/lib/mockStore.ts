@@ -43,8 +43,8 @@ import {
 } from './defaultSeed';
 import { evaluateFrontendMockAccess } from './mockAccess';
 
-const MOCK_DB_STORAGE_KEY = 'dp_studio_db_v1';
-const MOCK_SESSION_STORAGE_KEY = 'dp_studio_session_v1';
+const MOCK_DB_STORAGE_KEY = 'dp_fashion_db_v2';
+const MOCK_SESSION_STORAGE_KEY = 'dp_fashion_session_v2';
 
 export function isMockStoreRuntimeAllowed(): boolean {
   if (typeof window !== 'undefined') {
@@ -357,8 +357,15 @@ function readPersistedState(): MockDatabaseState {
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<MockDatabaseState>;
         const defaults = createInitialMockDatabase();
+        const loadedCms = parsed.cms || defaults.cms;
+        if (loadedCms.brandNameEn === 'DP Studio' || loadedCms.logoText === 'DP STUDIO' || !loadedCms.logoImageUrl || loadedCms.logoImageUrl === '') {
+          loadedCms.brandNameEn = 'DP Fashion';
+          loadedCms.brandNameBn = 'DP Fashion';
+          loadedCms.logoText = 'DP FASHION';
+          loadedCms.logoImageUrl = '/src/assets/images/dp_fashion_crest_logo.jpg';
+        }
         memoryState = {
-          cms: parsed.cms || defaults.cms,
+          cms: loadedCms,
           cmsVersions: Array.isArray(parsed.cmsVersions) ? parsed.cmsVersions : defaults.cmsVersions,
           categories: Array.isArray(parsed.categories) ? parsed.categories : defaults.categories,
           products: Array.isArray(parsed.products) ? parsed.products : defaults.products,

@@ -238,21 +238,21 @@ test('evaluateFrontendMockAccess strictly blocks production builds and productio
 test('mockStore locks down mock sessions and state in production browser hostnames', () => {
   const g = globalThis as unknown as { window?: unknown };
   const originalWindow = g.window;
-  const prodStorage = createMemoryStorage({ dp_studio_session_v1: 'admin' });
+  const prodStorage = createMemoryStorage({ dp_fashion_session_v2: 'admin' });
 
   try {
     g.window = {
-      location: { hostname: 'dpstudio.com' },
+      location: { hostname: 'dpfashion.com' },
       localStorage: prodStorage,
     };
 
     assert.equal(isMockStoreRuntimeAllowed(), false);
     assert.equal(getMockSessionRole(), 'none');
-    assert.equal(prodStorage.getItem('dp_studio_session_v1'), null);
+    assert.equal(prodStorage.getItem('dp_fashion_session_v2'), null);
     assert.equal(getMockSessionUser(), null);
     assert.equal(setMockSessionRole('admin'), null);
     assert.equal(setMockSessionRole('customer'), null);
-    assert.equal(prodStorage.getItem('dp_studio_session_v1'), null);
+    assert.equal(prodStorage.getItem('dp_fashion_session_v2'), null);
     assert.throws(() => getMockState(), /Mock mode is disabled in production/);
     assert.throws(() => resetMockStore(), /Mock mode is disabled in production/);
   } finally {
