@@ -439,7 +439,12 @@ function mapCustomerFromRow(raw: Record<string, unknown>): CustomerPublic {
 function mapTicketFromRow(raw: Record<string, unknown>): SupportTicket {
   return {
     id: String(raw.id || ''),
-    source: raw.source === 'agent_b' ? 'agent_b' : 'contact_form',
+    source:
+      raw.source === 'agent_b'
+        ? 'agent_b'
+        : raw.source === 'wholesale_inquiry'
+          ? 'wholesale_inquiry'
+          : 'contact_form',
     customerUid: typeof raw.customer_uid === 'string' ? raw.customer_uid : null,
     customerName: String(raw.customer_name || ''),
     customerContact: String(raw.customer_contact || ''),
@@ -490,9 +495,11 @@ function mergePublicCms(rawCms?: Partial<SiteCMSConfig>): SiteCMSConfig {
 
 // ---------- Strict Database-Backed Admin RBAC ----------
 
+const MOCK_UID_BLOCKLIST = new Set(['demo-admin-1', 'demo-cust-1', 'mock-admin-1']);
+
 export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (isMockUserObject(user)) {
+  if (isMockUserObject(user) || MOCK_UID_BLOCKLIST.has(user.uid)) {
     return isLocalMockModeEnabled() && user.uid === 'demo-admin-1';
   }
   if (!supabase) {
@@ -824,7 +831,7 @@ export async function fetchCustomerWishlist(uid: string): Promise<string[]> {
   if (shouldUseMockMode()) {
     return mockGetWishlist(uid);
   }
-  if (!supabase) return [];
+  if (!supabase) throw new Error('Supabase client is unavailable.');
 
   const { data, error } = await supabase
     .from('wishlists')
@@ -903,6 +910,11 @@ export async function validatePromoCodeForCheckout(
     8000
   );
 
+  if (!res.ok && res.status >= 500) {
+    throw new Error(
+      (res.data as { error?: string }).error || 'Promo code verification is temporarily unavailable.'
+    );
+  }
   if (typeof res.data.valid === 'boolean') {
     return res.data;
   }
@@ -1170,7 +1182,7 @@ export async function trackOrderByNumber(
 ): Promise<OrderTrackingSummary | null> {
   const cleanOrder = orderNumber.trim().toUpperCase();
   const cleanPhone = normalizePhoneDigits(phone);
-  if (!/^FC-[0-9]{4}-[0-9]{4,8}$/.test(cleanOrder) || cleanPhone.length < 6) {
+  if (!/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(cleanOrder) || cleanPhone.length < 6) {
     return null;
   }
 
@@ -1241,6 +1253,7 @@ export async function createSupportTicket(params: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
+        source: params.source === 'wholesale_inquiry' ? 'wholesale_inquiry' : 'contact_form',
         customerName: params.customerName,
         customerContact: params.customerContact,
         orderNumber: params.orderNumber,
@@ -1269,7 +1282,7 @@ export async function fetchAdminBootstrapData(): Promise<{
   tracking: TrackingConfig;
   agentConfig: AgentPlatformConfig;
 }> {
-  if (shouldUseMockMode() || !supabase) {
+  if (shouldUseMockMode()) {
     const m = getMockState();
     return {
       cms: mergePublicCms(m.cms),
@@ -1281,6 +1294,9 @@ export async function fetchAdminBootstrapData(): Promise<{
       tracking: m.tracking,
       agentConfig: m.agentConfig,
     };
+  }
+  if (!supabase) {
+    throw new Error('Supabase client is unavailable in this environment.');
   }
 
   const [catsRes, prodsRes, stockRes, promosRes, promoCodesRes, settingsRes] = await Promise.all([
@@ -1297,6 +1313,7 @@ export async function fetchAdminBootstrapData(): Promise<{
 
   if (catsRes.error) throw new Error(catsRes.error.message);
   if (prodsRes.error) throw new Error(prodsRes.error.message);
+  if (settingsRes.error) throw new Error(settingsRes.error.message);
 
   const stockMap = new Map<string, number>();
   for (const s of (stockRes.data || []) as {
@@ -1309,11 +1326,16 @@ export async function fetchAdminBootstrapData(): Promise<{
     }
   }
 
-  let pubData: { cms?: Partial<SiteCMSConfig> } = {};
+  let pubData: { cms?: Partial<SiteCMSConfig>; cmsVersions?: CmsVersionEntry[] } = {};
   let intData: { tracking?: TrackingConfig; agentConfig?: AgentPlatformConfig } = {};
   let cmsVersions: CmsVersionEntry[] = [];
   for (const row of (settingsRes.data || []) as { key: string; value: Record<string, unknown> }[]) {
-    if (row.key === 'public') pubData = row.value as { cms?: Partial<SiteCMSConfig> };
+    if (row.key === 'public') {
+      pubData = row.value as { cms?: Partial<SiteCMSConfig>; cmsVersions?: CmsVersionEntry[] };
+      if (Array.isArray(pubData.cmsVersions) && cmsVersions.length === 0) {
+        cmsVersions = pubData.cmsVersions;
+      }
+    }
     if (row.key === 'admin_integrations') {
       intData = row.value as { tracking?: TrackingConfig; agentConfig?: AgentPlatformConfig };
     }
@@ -2014,11 +2036,13 @@ export async function downloadOrderInvoicePdf(params: {
       body: JSON.stringify({
         orderNumber: cleanNum,
         phone: params.phone,
-        mockOrder:
-          params.mockOrder ||
-          (shouldUseMockMode()
-            ? getMockState().orders.find((o) => o.orderNumber.toUpperCase() === cleanNum)
-            : undefined),
+        ...(shouldUseMockMode()
+          ? {
+              mockOrder:
+                params.mockOrder ||
+                getMockState().orders.find((o) => o.orderNumber.toUpperCase() === cleanNum),
+            }
+          : {}),
       }),
     });
   }
@@ -2091,7 +2115,7 @@ export async function fetchCurrentAdminRole(uid: string): Promise<AdminRole | nu
   if (shouldUseMockMode()) {
     return mockGetAdminRole(uid);
   }
-  if (!supabase || !uid) return null;
+  if (!supabase || !uid || MOCK_UID_BLOCKLIST.has(uid)) return null;
 
   const { data, error } = await supabase
     .from('admins')

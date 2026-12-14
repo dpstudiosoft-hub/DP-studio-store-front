@@ -3,6 +3,26 @@
 // used in local development / AI Studio preview when GEMINI_API_KEY or live Supabase is absent.
 
 import { DEFAULT_CATEGORIES, DEFAULT_CMS, DEFAULT_PRODUCTS } from '../src/lib/defaultSeed';
+import { isMockFallbackAllowed, type WorkerEnv } from './supabaseAuth';
+
+export function assertWorkerMockFallbackAllowed(
+  guardCtx?: { env: WorkerEnv; requestHost?: string }
+): void {
+  if (guardCtx) {
+    if (!isMockFallbackAllowed(guardCtx.env, guardCtx.requestHost)) {
+      throw new Error('Mock AI fallback is disabled in production.');
+    }
+    return;
+  }
+  if (typeof process !== 'undefined' && process.env) {
+    const nodeEnv = (process.env.NODE_ENV || '').trim().toLowerCase();
+    const appEnv = (process.env.ENVIRONMENT || '').trim().toLowerCase();
+    const flag = (process.env.ENABLE_MOCK_FALLBACK || '').trim().toLowerCase();
+    if (nodeEnv === 'production' || appEnv === 'production' || flag === 'false') {
+      throw new Error('Mock AI fallback is disabled in production.');
+    }
+  }
+}
 
 interface CatalogLikeProduct {
   id: string;
@@ -72,17 +92,21 @@ function findBestMatchingProduct(
   return bestScore > 0 ? best : products[0];
 }
 
-export function buildMockAgentAResponse(body: {
-  action?: 'generate_seo' | 'cms_command' | 'test_connection' | 'analyze_product_image';
-  topic?: string;
-  categoryName?: string;
-  instruction?: string;
-  lang?: 'bn' | 'en';
-  mockContext?: {
-    products?: CatalogLikeProduct[];
-    categories?: CatalogLikeCategory[];
-  };
-}) {
+export function buildMockAgentAResponse(
+  body: {
+    action?: 'generate_seo' | 'cms_command' | 'test_connection' | 'analyze_product_image';
+    topic?: string;
+    categoryName?: string;
+    instruction?: string;
+    lang?: 'bn' | 'en';
+    mockContext?: {
+      products?: CatalogLikeProduct[];
+      categories?: CatalogLikeCategory[];
+    };
+  },
+  guardCtx?: { env: WorkerEnv; requestHost?: string }
+) {
+  assertWorkerMockFallbackAllowed(guardCtx);
   const model = 'gemini-4-hydrogen (mock-mode)';
 
   if (body.action === 'test_connection') {
@@ -278,25 +302,29 @@ export function buildMockAgentAResponse(body: {
   };
 }
 
-export function buildMockAgentBResponse(body: {
-  message?: string;
-  lang?: 'bn' | 'en';
-  orderNumber?: string;
-  mockContext?: {
-    products?: CatalogLikeProduct[];
-    categories?: CatalogLikeCategory[];
-    dhakaDeliveryFee?: number;
-    outsideDhakaDeliveryFee?: number;
-    freeShippingThreshold?: number;
-    orderTracking?: {
-      orderNumber: string;
-      status: string;
-      paymentMethod: string;
-      city: string;
-      totalBDT: number;
-    } | null;
-  };
-}) {
+export function buildMockAgentBResponse(
+  body: {
+    message?: string;
+    lang?: 'bn' | 'en';
+    orderNumber?: string;
+    mockContext?: {
+      products?: CatalogLikeProduct[];
+      categories?: CatalogLikeCategory[];
+      dhakaDeliveryFee?: number;
+      outsideDhakaDeliveryFee?: number;
+      freeShippingThreshold?: number;
+      orderTracking?: {
+        orderNumber: string;
+        status: string;
+        paymentMethod: string;
+        city: string;
+        totalBDT: number;
+      } | null;
+    };
+  },
+  guardCtx?: { env: WorkerEnv; requestHost?: string }
+) {
+  assertWorkerMockFallbackAllowed(guardCtx);
   const lang = body.lang === 'en' ? 'en' : 'bn';
   const msg = (body.message || '').trim();
   const q = msg.toLowerCase();

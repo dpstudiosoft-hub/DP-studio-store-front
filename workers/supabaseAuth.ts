@@ -1,4 +1,8 @@
-import { isProductionHostname } from '../src/lib/mockAccess';
+import {
+  isApprovedPreviewHostname,
+  isProductionHostname,
+  normalizeHostname,
+} from '../src/lib/mockAccess';
 
 export interface WorkerRateLimiterBinding {
   limit: (opts: { key: string; delta?: number }) => Promise<{ success: boolean }>;
@@ -43,34 +47,70 @@ export function hasSupabaseServiceRole(env: WorkerEnv): boolean {
   return Boolean(url && key && url.startsWith('http'));
 }
 
-export function resolveRequestMockHostname(request: Request): string {
-  const fwdHost = request.headers.get('X-Forwarded-Host') || request.headers.get('Host') || '';
-  if (fwdHost.trim()) {
-    return fwdHost.split(',')[0].trim().replace(/:\d+$/, '').toLowerCase();
-  }
+export const MOCK_AUTH_TOKENS = new Set(['mock-admin-token', 'mock-customer-token']);
+export const MOCK_USER_IDS = new Set(['mock-admin-1', 'demo-admin-1', 'demo-cust-1']);
+
+export function isMockAuthUser(user: VerifiedSupabaseUser | null | undefined): boolean {
+  if (!user) return false;
+  return MOCK_AUTH_TOKENS.has(user.accessToken) || MOCK_USER_IDS.has(user.uid);
+}
+
+export function resolveRequestMockHostname(request: Request, env?: WorkerEnv): string {
+  let urlHost = '';
   try {
-    return new URL(request.url).hostname.toLowerCase();
+    urlHost = normalizeHostname(new URL(request.url).hostname);
   } catch {
-    return '';
+    urlHost = '';
   }
+  if (!urlHost) return '';
+
+  // Never allow X-Forwarded-Host or Host spoofing to unlock mock mode,
+  // and fail closed if a forwarded header indicates a non-approved/production host.
+  const approvedCsv = env?.APPROVED_PREVIEW_HOSTS;
+  if (isProductionHostname(urlHost, approvedCsv)) {
+    return urlHost;
+  }
+
+  const fwdRaw = request.headers.get('X-Forwarded-Host') || '';
+  const hostRaw = request.headers.get('Host') || '';
+  for (const rawHeader of [fwdRaw, hostRaw]) {
+    if (!rawHeader.trim()) continue;
+    const headerHost = normalizeHostname(rawHeader.split(',')[0]);
+    if (headerHost && isProductionHostname(headerHost, approvedCsv)) {
+      return headerHost;
+    }
+  }
+
+  return urlHost;
 }
 
 export function isMockFallbackAllowed(env: WorkerEnv, requestHost?: string): boolean {
-  if (isProductionHostname(requestHost)) {
+  const host = normalizeHostname(requestHost);
+  if (isProductionHostname(host, env.APPROVED_PREVIEW_HOSTS)) {
     return false;
   }
+
   const environment = (env.ENVIRONMENT || '').trim().toLowerCase();
-  if (environment === 'production') {
+  if (environment !== 'development' && environment !== 'test' && environment !== 'preview') {
     return false;
   }
+
   const flag = (env.ENABLE_MOCK_FALLBACK || '').trim().toLowerCase();
   if (flag === 'false') {
     return false;
   }
-  if (flag === 'true') {
-    return true;
+  if (flag && flag !== 'true') {
+    return false;
   }
-  return environment === 'development' || environment === 'test';
+
+  if (environment === 'preview') {
+    return (
+      flag === 'true' &&
+      isApprovedPreviewHostname(host, env.APPROVED_PREVIEW_HOSTS)
+    );
+  }
+
+  return isApprovedPreviewHostname(host, env.APPROVED_PREVIEW_HOSTS);
 }
 
 export function logWorkerEvent(
@@ -147,13 +187,16 @@ export async function verifySupabaseToken(
   const token = raw.slice(7).trim();
   if (!token) return null;
 
-  if (token === 'mock-admin-token' && isMockFallbackAllowed(env, requestHost)) {
-    return {
-      uid: 'mock-admin-1',
-      email: 'admin@dpstudio.local',
-      emailVerified: true,
-      accessToken: token,
-    };
+  if (MOCK_AUTH_TOKENS.has(token)) {
+    if (token === 'mock-admin-token' && isMockFallbackAllowed(env, requestHost)) {
+      return {
+        uid: 'mock-admin-1',
+        email: 'admin@dpstudio.local',
+        emailVerified: true,
+        accessToken: token,
+      };
+    }
+    return null;
   }
 
   const baseUrl = (env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
@@ -178,7 +221,7 @@ export async function verifySupabaseToken(
       email?: string;
       email_confirmed_at?: string | null;
     };
-    if (!data?.id) return null;
+    if (!data?.id || MOCK_USER_IDS.has(data.id)) return null;
     return {
       uid: data.id,
       email: data.email,
@@ -196,8 +239,15 @@ export async function verifyAdminRole(
   requestHost?: string
 ): Promise<'super_admin' | 'admin' | null> {
   if (!user) return null;
-  if (user.uid === 'mock-admin-1' && isMockFallbackAllowed(env, requestHost)) {
-    return 'super_admin';
+  if (MOCK_USER_IDS.has(user.uid) || MOCK_AUTH_TOKENS.has(user.accessToken)) {
+    if (
+      user.uid === 'mock-admin-1' &&
+      user.accessToken === 'mock-admin-token' &&
+      isMockFallbackAllowed(env, requestHost)
+    ) {
+      return 'super_admin';
+    }
+    return null;
   }
   if (!hasSupabaseServiceRole(env)) return null;
 

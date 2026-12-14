@@ -15,8 +15,44 @@ const KNOWN_PRODUCTION_HOSTS = new Set([
   'www.digitalpointfashion.com',
 ]);
 
+const AI_STUDIO_PREVIEW_HOST_RE =
+  /^ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/;
+
+const APPROVED_PREVIEW_SUFFIXES = [
+  '.pages.dev',
+  '.aistudio.google.com',
+  '.googleusercontent.com',
+  '.local',
+];
+
 export function normalizeHostname(hostname?: string): string {
-  return (hostname || '').trim().toLowerCase().replace(/:\d+$/, '');
+  const trimmed = (hostname || '').trim().toLowerCase();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx !== -1) {
+      return trimmed.slice(0, closeIdx + 1);
+    }
+  }
+  const firstColon = trimmed.indexOf(':');
+  if (firstColon !== -1 && trimmed.indexOf(':', firstColon + 1) === -1) {
+    return trimmed.replace(/:\d+$/, '');
+  }
+  return trimmed;
+}
+
+function parseApprovedPreviewHosts(csv?: string): Set<string> {
+  const result = new Set<string>();
+  if (!csv) return result;
+  for (const raw of csv.split(',')) {
+    const host = normalizeHostname(raw);
+    if (!host) continue;
+    // Reject wildcards, bare TLDs, and known production hosts
+    if (host.includes('*') || (!host.includes('.') && host !== 'localhost')) continue;
+    if (KNOWN_PRODUCTION_HOSTS.has(host)) continue;
+    result.add(host);
+  }
+  return result;
 }
 
 export function isApprovedPreviewHostname(
@@ -24,34 +60,24 @@ export function isApprovedPreviewHostname(
   approvedPreviewHostsCsv?: string
 ): boolean {
   const host = normalizeHostname(hostname);
-  if (!host) return false;
+  if (!host || KNOWN_PRODUCTION_HOSTS.has(host)) return false;
   if (LOCAL_AND_PREVIEW_HOSTS.has(host)) return true;
-  if (
-    host.endsWith('.pages.dev') ||
-    host.endsWith('.googleusercontent.com') ||
-    host.endsWith('.aistudio.google.com') ||
-    host.endsWith('.web.app') ||
-    host.endsWith('.local')
-  ) {
+  if (AI_STUDIO_PREVIEW_HOST_RE.test(host)) return true;
+  if (APPROVED_PREVIEW_SUFFIXES.some((suffix) => host.length > suffix.length && host.endsWith(suffix))) {
     return true;
   }
-  if (approvedPreviewHostsCsv) {
-    const customHosts = approvedPreviewHostsCsv
-      .split(',')
-      .map((h) => normalizeHostname(h))
-      .filter(Boolean);
-    if (customHosts.includes(host) && !KNOWN_PRODUCTION_HOSTS.has(host)) {
-      return true;
-    }
-  }
-  return false;
+  const customHosts = parseApprovedPreviewHosts(approvedPreviewHostsCsv);
+  return customHosts.has(host);
 }
 
-export function isProductionHostname(hostname?: string): boolean {
+export function isProductionHostname(
+  hostname?: string,
+  approvedPreviewHostsCsv?: string
+): boolean {
   const host = normalizeHostname(hostname);
-  if (!host) return false;
+  if (!host) return true;
   if (KNOWN_PRODUCTION_HOSTS.has(host)) return true;
-  if (isApprovedPreviewHostname(host)) return false;
+  if (isApprovedPreviewHostname(host, approvedPreviewHostsCsv)) return false;
   return true;
 }
 
@@ -64,12 +90,12 @@ export function evaluateFrontendMockAccess(params: {
   approvedPreviewHosts?: string;
 }): boolean {
   const host = normalizeHostname(params.hostname);
-  if (isProductionHostname(host)) {
+  if (isProductionHostname(host, params.approvedPreviewHosts)) {
     return false;
   }
 
   const envName = (params.environment || '').trim().toLowerCase();
-  if (envName === 'production') {
+  if (envName === 'production' || envName === 'prod' || envName === 'staging') {
     return false;
   }
 
@@ -77,13 +103,29 @@ export function evaluateFrontendMockAccess(params: {
   if (mockFlag === 'false') {
     return false;
   }
-
-  if (params.isDev) {
-    return true;
+  if (mockFlag && mockFlag !== 'true') {
+    return false;
   }
 
-  if (mockFlag === 'true') {
+  // Production bundles (vite build / vite preview / Pages deploy) fail closed
+  // unless explicitly configured as an approved preview/test environment AND on an approved preview host.
+  if (params.isProdBuild) {
+    return (
+      (envName === 'preview' || envName === 'test') &&
+      mockFlag === 'true' &&
+      isApprovedPreviewHostname(host, params.approvedPreviewHosts)
+    );
+  }
+
+  if (params.isDev) {
     return isApprovedPreviewHostname(host, params.approvedPreviewHosts);
+  }
+
+  if (envName === 'development' || envName === 'test' || envName === 'preview') {
+    return (
+      mockFlag === 'true' &&
+      isApprovedPreviewHostname(host, params.approvedPreviewHosts)
+    );
   }
 
   return false;

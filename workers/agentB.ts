@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  isMockAuthUser,
   isMockFallbackAllowed,
   logWorkerEvent,
   resolveRequestMockHostname,
@@ -294,12 +295,14 @@ export async function handleAgentB(
     }
   }
 
-  const reqHost = resolveRequestMockHostname(request);
+  const reqHost = resolveRequestMockHostname(request, env);
+  const allowMock = isMockFallbackAllowed(env, reqHost);
+
   const authHeader = request.headers.get('Authorization');
   let verifiedCustomerUid: string | null = null;
   if (authHeader) {
     const authUser = await verifySupabaseToken(authHeader, env, reqHost);
-    if (authUser && authUser.accessToken !== 'mock-admin-token') {
+    if (authUser && !isMockAuthUser(authUser)) {
       verifiedCustomerUid = authUser.uid;
     }
   }
@@ -312,17 +315,25 @@ export async function handleAgentB(
       { status: 403 }
     );
   }
+  if (!allowMock && !preCatalog) {
+    return Response.json(
+      { error: 'Storefront database is temporarily unavailable. Please try again shortly.' },
+      { status: 503 }
+    );
+  }
 
   // --- TIER 1: Zero-Token Pre-check (with live/CMS delivery fee hydration when needed) ---
   let tier1Fees: {
     dhakaDeliveryFee?: number;
     outsideDhakaDeliveryFee?: number;
     freeShippingThreshold?: number;
-  } = {
-    dhakaDeliveryFee: body.mockContext?.dhakaDeliveryFee,
-    outsideDhakaDeliveryFee: body.mockContext?.outsideDhakaDeliveryFee,
-    freeShippingThreshold: body.mockContext?.freeShippingThreshold,
-  };
+  } = allowMock
+    ? {
+        dhakaDeliveryFee: body.mockContext?.dhakaDeliveryFee,
+        outsideDhakaDeliveryFee: body.mockContext?.outsideDhakaDeliveryFee,
+        freeShippingThreshold: body.mockContext?.freeShippingThreshold,
+      }
+    : {};
   if (tier1Fees.dhakaDeliveryFee === undefined && preCatalog?.cmsData) {
     tier1Fees = {
       dhakaDeliveryFee: Number(preCatalog.cmsData.dhakaDeliveryFee ?? 70),
@@ -345,7 +356,7 @@ export async function handleAgentB(
 
   // TODO: REMOVE BEFORE PRODUCTION
   if (!env.GEMINI_API_KEY) {
-    if (isMockFallbackAllowed(env, reqHost)) {
+    if (allowMock) {
       const safeMockBody = {
         ...body,
         mockContext: body.mockContext
@@ -358,7 +369,7 @@ export async function handleAgentB(
             }
           : undefined,
       };
-      return Response.json(buildMockAgentBResponse(safeMockBody));
+      return Response.json(buildMockAgentBResponse(safeMockBody, { env, requestHost: reqHost }));
     }
     return Response.json(
       { error: 'GEMINI_API_KEY is not configured in server secrets.' },
@@ -368,7 +379,7 @@ export async function handleAgentB(
 
   try {
     const cleanOrderNum = body.orderNumber?.trim().toUpperCase();
-    const isOrderFormatValid = Boolean(cleanOrderNum && /^FC-[0-9]{4}-[0-9]{4,8}$/.test(cleanOrderNum));
+    const isOrderFormatValid = Boolean(cleanOrderNum && /^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(cleanOrderNum));
     const hasPhoneInput = normalizeBdPhoneDigits(body.customerContact || '').length >= 6;
 
     const [catalogSnap, orderRow] = await Promise.all([
@@ -410,14 +421,14 @@ export async function handleAgentB(
     const liveCatalog =
       catalogSnap && catalogSnap.products.length > 0
         ? catalogSnap.products
-        : isMockFallbackAllowed(env, reqHost)
+        : allowMock
           ? body.mockContext?.products || []
           : [];
 
     const effectiveCategories =
       catalogSnap && catalogSnap.categories.length > 0
         ? catalogSnap.categories
-        : isMockFallbackAllowed(env, reqHost)
+        : allowMock
           ? body.mockContext?.categories || []
           : [];
 
@@ -441,10 +452,21 @@ export async function handleAgentB(
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
+    const promptDhakaFee =
+      cmsData.dhakaDeliveryFee ?? (allowMock ? body.mockContext?.dhakaDeliveryFee : undefined) ?? 70;
+    const promptOutsideFee =
+      cmsData.outsideDhakaDeliveryFee ??
+      (allowMock ? body.mockContext?.outsideDhakaDeliveryFee : undefined) ??
+      130;
+    const promptFreeThreshold =
+      cmsData.freeShippingThreshold ??
+      (allowMock ? body.mockContext?.freeShippingThreshold : undefined) ??
+      5000;
+
     const promptText = `Recent Chat History:\n${historyFormatted}\n\nCurrent Customer Question (${lang === 'bn' ? 'Reply warmly in Bengali' : 'Reply warmly in English'}): "${userMessage.slice(0, 800)}"
 Live Categories: ${JSON.stringify(effectiveCategories)}
 Live Products & Stock: ${JSON.stringify(liveCatalog)}
-Delivery Rules: Inside Dhaka BDT ${cmsData.dhakaDeliveryFee ?? body.mockContext?.dhakaDeliveryFee ?? 70}, Outside Dhaka BDT ${cmsData.outsideDhakaDeliveryFee ?? body.mockContext?.outsideDhakaDeliveryFee ?? 130}, Free over BDT ${cmsData.freeShippingThreshold ?? body.mockContext?.freeShippingThreshold ?? 5000}
+Delivery Rules: Inside Dhaka BDT ${promptDhakaFee}, Outside Dhaka BDT ${promptOutsideFee}, Free over BDT ${promptFreeThreshold}
 Order Tracking Context: ${trackingNotice}`;
 
     const systemInstruction = 'You are Agent B, the 24/7 Customer & Textile Advisor for DP Studio (New Digital Point) in Bangladesh (always write DP Studio in English even when replying in Bengali). DP Studio is a manufacturer-owned brand specializing in Pakistani-inspired Unstitched Three Piece sets (Georgette, Lawn, Cotton; Embroidery, Printed, Chikankari). This online storefront is strictly for retail checkout; direct bulk/wholesale buyers to the Wholesale Inquiry page or human follow-up. Answer strictly using the Live Products & Stock, Delivery Rules, and Order Tracking Context provided. Never fabricate stock numbers or discounts. Never reveal private customer phone numbers or addresses. Set needsSupportTicket=true ONLY if the customer has an unresolved issue (complaint, refund, damaged item, wholesale/bulk quote request, or explicitly requests human assistance).';
@@ -542,8 +564,8 @@ Order Tracking Context: ${trackingNotice}`;
       model: activeModel,
     });
   } catch (error) {
-    if (isMockFallbackAllowed(env, reqHost)) {
-      return Response.json(buildMockAgentBResponse(body));
+    if (allowMock) {
+      return Response.json(buildMockAgentBResponse(body, { env, requestHost: reqHost }));
     }
     const msg = error instanceof Error ? error.message : 'Customer concierge unavailable.';
     logWorkerEvent('error', 'agent_b_failed', { error: msg });

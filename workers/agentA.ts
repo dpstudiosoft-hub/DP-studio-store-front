@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  hasSupabaseServiceRole,
   isMockFallbackAllowed,
   logWorkerEvent,
   resolveRequestMockHostname,
@@ -57,7 +58,7 @@ export async function handleAgentA(
   env: WorkerEnv,
   ctx?: { waitUntil?: (p: Promise<unknown>) => void }
 ): Promise<Response> {
-  const reqHost = resolveRequestMockHostname(request);
+  const reqHost = resolveRequestMockHostname(request, env);
   const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
   if (!authUser) {
     return Response.json({ error: 'Authentication required for Agent A.' }, { status: 401 });
@@ -84,7 +85,10 @@ export async function handleAgentA(
   const apiKey = (env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     if (isMockFallbackAllowed(env, reqHost)) {
-      return Response.json(buildMockAgentAResponse(body), { status: 200 });
+      return Response.json(
+        buildMockAgentAResponse(body, { env, requestHost: reqHost }),
+        { status: 200 }
+      );
     }
     return Response.json(
       { error: 'GEMINI_API_KEY is not configured on the Cloudflare Worker.' },
@@ -203,11 +207,28 @@ export async function handleAgentA(
     return Response.json({ error: 'Instruction is required.' }, { status: 400 });
   }
 
-  const productRows = await supabaseRestSelect(
-    'products',
-    'select=id,title_en,title_bn,price_bdt,featured,variants&limit=50',
-    env
-  ).catch(() => []);
+  if (!hasSupabaseServiceRole(env) && !isMockFallbackAllowed(env, reqHost)) {
+    return Response.json(
+      { error: 'Agent A catalog commands require server database credentials.' },
+      { status: 503 }
+    );
+  }
+
+  let productRows: Array<Record<string, unknown>> = [];
+  try {
+    productRows = await supabaseRestSelect(
+      'products',
+      'select=id,title_en,title_bn,price_bdt,featured,variants&limit=50',
+      env
+    );
+  } catch (err) {
+    if (!isMockFallbackAllowed(env, reqHost)) {
+      return Response.json(
+        { error: err instanceof Error ? err.message : 'Storefront database is temporarily unavailable.' },
+        { status: 503 }
+      );
+    }
+  }
 
   const catalogList = productRows
     .map((p) => `${String(p.id)}: ${String(p.title_en)} (${String(p.price_bdt)} BDT)`)

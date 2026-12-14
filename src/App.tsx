@@ -493,7 +493,7 @@ export default function App() {
   }, [route]);
 
   const handleStorefrontDataChanged = useCallback(() => {
-    if (!supabase) {
+    if (isLocalMockModeEnabled() && !supabase) {
       const mockState = getMockState();
       setCategories(mockState.categories.filter((c) => c.isActive !== false));
       setProducts(mockState.products.filter((p) => p.isActive !== false));
@@ -546,6 +546,9 @@ export default function App() {
 
   useEffect(() => {
     const mockAllowed = isLocalMockModeEnabled();
+    if (!mockAllowed) {
+      setMockSessionRole('none');
+    }
     const initialMock = mockAllowed ? getMockSessionUser() : null;
     if (initialMock) {
       void syncSignedInUser(initialMock);

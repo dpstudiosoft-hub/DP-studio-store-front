@@ -142,9 +142,9 @@ export async function loadSeoSnapshot(
   return {
     cms: DEFAULT_CMS,
     tracking: DEFAULT_TRACKING,
-    categories: DEFAULT_CATEGORIES,
-    products: DEFAULT_PRODUCTS,
-    promoPages: DEFAULT_PROMO_PAGES,
+    categories: [],
+    products: [],
+    promoPages: [],
   };
 }
 
@@ -311,7 +311,7 @@ export async function renderDynamicSeoHtml(params: {
   env: WorkerEnv;
 }): Promise<{ html: string; statusCode: 200 | 404 }> {
   const url = new URL(params.request.url);
-  const reqHost = resolveRequestMockHostname(params.request);
+  const reqHost = resolveRequestMockHostname(params.request, params.env);
   const snap = await loadSeoSnapshot(params.env, reqHost);
   return injectSeoIntoHtml({
     templateHtml: params.templateHtml,

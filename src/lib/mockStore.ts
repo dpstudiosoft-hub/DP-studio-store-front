@@ -41,9 +41,53 @@ import {
   DEFAULT_PROMO_PAGES,
   DEFAULT_TRACKING,
 } from './defaultSeed';
+import { evaluateFrontendMockAccess } from './mockAccess';
 
 const MOCK_DB_STORAGE_KEY = 'dp_studio_db_v1';
 const MOCK_SESSION_STORAGE_KEY = 'dp_studio_session_v1';
+
+export function isMockStoreRuntimeAllowed(): boolean {
+  if (typeof window !== 'undefined') {
+    const metaEnv =
+      typeof import.meta !== 'undefined'
+        ? ((import.meta as { env?: Record<string, unknown> }).env ?? {})
+        : {};
+    return evaluateFrontendMockAccess({
+      isDev: metaEnv.DEV === true,
+      isProdBuild: metaEnv.PROD === true,
+      environment:
+        typeof metaEnv.VITE_ENVIRONMENT === 'string' ? metaEnv.VITE_ENVIRONMENT : undefined,
+      enableMockFallback:
+        typeof metaEnv.VITE_ENABLE_MOCK_FALLBACK === 'string'
+          ? metaEnv.VITE_ENABLE_MOCK_FALLBACK
+          : undefined,
+      approvedPreviewHosts:
+        typeof metaEnv.VITE_APPROVED_PREVIEW_HOSTS === 'string'
+          ? metaEnv.VITE_APPROVED_PREVIEW_HOSTS
+          : undefined,
+      hostname: window.location?.hostname,
+    });
+  }
+
+  // Node unit-test context only (never production Node/Edge runtime)
+  if (typeof process !== 'undefined' && process.env) {
+    const nodeEnv = (process.env.NODE_ENV || '').trim().toLowerCase();
+    const appEnv = (process.env.ENVIRONMENT || '').trim().toLowerCase();
+    const flag = (process.env.ENABLE_MOCK_FALLBACK || '').trim().toLowerCase();
+    if (nodeEnv === 'production' || appEnv === 'production' || flag === 'false') {
+      return false;
+    }
+    return true;
+  }
+
+  return false;
+}
+
+function assertMockStoreAllowed(): void {
+  if (!isMockStoreRuntimeAllowed()) {
+    throw new Error('Mock mode is disabled in production.');
+  }
+}
 
 // TODO: REMOVE BEFORE PRODUCTION
 export interface MockAuthUser {
@@ -305,6 +349,7 @@ const dbListeners = new Set<(state: MockDatabaseState) => void>();
 const sessionListeners = new Set<(role: MockSessionRole) => void>();
 
 function readPersistedState(): MockDatabaseState {
+  assertMockStoreAllowed();
   if (memoryState) return memoryState;
   if (typeof window !== 'undefined') {
     try {
@@ -346,6 +391,7 @@ function readPersistedState(): MockDatabaseState {
 }
 
 function writePersistedState(next: MockDatabaseState): MockDatabaseState {
+  assertMockStoreAllowed();
   memoryState = next;
   if (typeof window !== 'undefined') {
     try {
@@ -360,10 +406,12 @@ function writePersistedState(next: MockDatabaseState): MockDatabaseState {
 }
 
 export function getMockState(): MockDatabaseState {
+  assertMockStoreAllowed();
   return clone(readPersistedState());
 }
 
 export function subscribeMockStore(listener: (state: MockDatabaseState) => void): () => void {
+  assertMockStoreAllowed();
   dbListeners.add(listener);
   listener(getMockState());
   return () => {
@@ -372,6 +420,7 @@ export function subscribeMockStore(listener: (state: MockDatabaseState) => void)
 }
 
 export function resetMockStore(): MockDatabaseState {
+  assertMockStoreAllowed();
   const fresh = createInitialMockDatabase();
   if (typeof window !== 'undefined') {
     try {
@@ -388,6 +437,17 @@ export function resetMockStore(): MockDatabaseState {
 let memorySessionRole: MockSessionRole = 'none';
 
 export function getMockSessionRole(): MockSessionRole {
+  if (!isMockStoreRuntimeAllowed()) {
+    memorySessionRole = 'none';
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(MOCK_SESSION_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    return 'none';
+  }
   if (typeof window !== 'undefined') {
     try {
       const saved = window.localStorage.getItem(MOCK_SESSION_STORAGE_KEY);
@@ -402,6 +462,7 @@ export function getMockSessionRole(): MockSessionRole {
 }
 
 export function getMockSessionUser(): MockAuthUser | null {
+  if (!isMockStoreRuntimeAllowed()) return null;
   const role = getMockSessionRole();
   if (role === 'admin') return MOCK_ADMIN_USER;
   if (role === 'customer') return MOCK_CUSTOMER_USER;
@@ -409,6 +470,18 @@ export function getMockSessionUser(): MockAuthUser | null {
 }
 
 export function setMockSessionRole(role: MockSessionRole): MockAuthUser | null {
+  if (!isMockStoreRuntimeAllowed()) {
+    memorySessionRole = 'none';
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(MOCK_SESSION_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    sessionListeners.forEach((fn) => fn('none'));
+    return null;
+  }
   memorySessionRole = role;
   if (typeof window !== 'undefined') {
     try {

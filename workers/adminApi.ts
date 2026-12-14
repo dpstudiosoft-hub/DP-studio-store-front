@@ -60,7 +60,7 @@ async function requireAuthenticatedAdmin(request: Request, env: WorkerEnv): Prom
   | { ok: true; user: VerifiedSupabaseUser; role: 'super_admin' | 'admin' }
   | { ok: false; res: Response }
 > {
-  const reqHost = resolveRequestMockHostname(request);
+  const reqHost = resolveRequestMockHostname(request, env);
   const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
   if (!authUser) {
     return {

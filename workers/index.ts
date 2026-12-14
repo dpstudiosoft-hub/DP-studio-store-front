@@ -4,6 +4,7 @@ import { handleAgentB, phonesMatchForTracking } from './agentB';
 import {
   fetchWithTimeout,
   hasSupabaseServiceRole,
+  isMockAuthUser,
   isMockFallbackAllowed,
   logWorkerEvent,
   resolveRequestMockHostname,
@@ -166,29 +167,45 @@ async function handleStorefrontGet(
     });
   }
 
-  const [categories, products, productStock, promoPages, publicSettings] = await Promise.all([
-    supabaseRestSelect(
-      'categories',
-      'select=*&is_active=eq.true&order=sort_order.asc&limit=100',
-      env
-    ),
-    supabaseRestSelect(
-      'products',
-      'select=*&is_active=eq.true&order=created_at.desc&limit=250',
-      env
-    ),
-    supabaseRestSelect(
-      'product_stock',
-      'select=product_id,variant_id,stock&limit=1000',
-      env
-    ),
-    supabaseRestSelect(
-      'promo_pages',
-      'select=*&is_published=eq.true&limit=50',
-      env
-    ),
-    supabaseRestGetOne('site_settings', 'key=eq.public', env),
-  ]);
+  let categories: Record<string, unknown>[] = [];
+  let products: Record<string, unknown>[] = [];
+  let productStock: Record<string, unknown>[] = [];
+  let promoPages: Record<string, unknown>[] = [];
+  let publicSettings: Record<string, unknown> | null = null;
+
+  try {
+    [categories, products, productStock, promoPages, publicSettings] = await Promise.all([
+      supabaseRestSelect(
+        'categories',
+        'select=*&is_active=eq.true&order=sort_order.asc&limit=100',
+        env
+      ),
+      supabaseRestSelect(
+        'products',
+        'select=*&is_active=eq.true&order=created_at.desc&limit=250',
+        env
+      ),
+      supabaseRestSelect(
+        'product_stock',
+        'select=product_id,variant_id,stock&limit=1000',
+        env
+      ),
+      supabaseRestSelect(
+        'promo_pages',
+        'select=*&is_published=eq.true&limit=50',
+        env
+      ),
+      supabaseRestGetOne('site_settings', 'key=eq.public', env),
+    ]);
+  } catch (err) {
+    logWorkerEvent('error', 'storefront_supabase_unavailable', {
+      error: err instanceof Error ? err.message : 'unknown',
+    });
+    return Response.json(
+      { configured: false, error: 'Storefront database is temporarily unavailable.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
 
   const payload = {
     configured: true,
@@ -218,7 +235,7 @@ async function handleStorefrontPurge(
   env: WorkerEnv,
   ctx?: { waitUntil?: (p: Promise<unknown>) => void }
 ): Promise<Response> {
-  const reqHost = resolveRequestMockHostname(request);
+  const reqHost = resolveRequestMockHostname(request, env);
   const user = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
   if (!user) {
     return Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS });
@@ -233,6 +250,8 @@ async function handleStorefrontPurge(
 }
 
 async function handlePromoValidate(request: Request, env: WorkerEnv): Promise<Response> {
+  const reqHost = resolveRequestMockHostname(request, env);
+  const allowMock = isMockFallbackAllowed(env, reqHost);
   const body = (await request.json().catch(() => ({}))) as {
     code?: string;
     subtotalBDT?: number;
@@ -256,20 +275,51 @@ async function handlePromoValidate(request: Request, env: WorkerEnv): Promise<Re
     );
   }
 
-  let matchedPromo: PromoCode | null = null;
-  if (env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
-    const rows = await supabaseRestSelect(
-      'promo_codes',
-      `select=*&code=eq.${encodeURIComponent(normalized)}&limit=1`,
-      env
+  if (!hasSupabaseServiceRole(env) && !allowMock) {
+    return Response.json(
+      {
+        valid: false,
+        code: normalized,
+        discountPercent: 0,
+        discountBDT: 0,
+        error: 'Promo code service is temporarily unavailable.',
+      },
+      { status: 503, headers: NO_STORE_HEADERS }
     );
-    if (rows[0]) {
-      matchedPromo = mapSupabasePromoRow(rows[0]);
+  }
+
+  let matchedPromo: PromoCode | null = null;
+  if (hasSupabaseServiceRole(env)) {
+    try {
+      const rows = await supabaseRestSelect(
+        'promo_codes',
+        `select=*&code=eq.${encodeURIComponent(normalized)}&limit=1`,
+        env
+      );
+      if (rows[0]) {
+        matchedPromo = mapSupabasePromoRow(rows[0]);
+      }
+    } catch (err) {
+      if (!allowMock) {
+        logWorkerEvent('error', 'promo_validate_supabase_unavailable', {
+          error: err instanceof Error ? err.message : 'unknown',
+        });
+        return Response.json(
+          {
+            valid: false,
+            code: normalized,
+            discountPercent: 0,
+            discountBDT: 0,
+            error: 'Promo code verification is temporarily unavailable.',
+          },
+          { status: 503, headers: NO_STORE_HEADERS }
+        );
+      }
     }
   }
 
   // TODO: REMOVE BEFORE PRODUCTION — fallback to mock/default promos ONLY when approved mock mode is enabled
-  if (!matchedPromo && isMockFallbackAllowed(env, resolveRequestMockHostname(request))) {
+  if (!matchedPromo && allowMock) {
     const pool =
       Array.isArray(body.mockPromoCodes) && body.mockPromoCodes.length > 0
         ? body.mockPromoCodes
@@ -285,7 +335,7 @@ function generateOrderNumber(): string {
   const now = new Date();
   const yr = now.getUTCFullYear();
   const rand = Math.floor(10000 + Math.random() * 89999);
-  return `FC-${yr}-${rand}`;
+  return `DP-${yr}-${rand}`;
 }
 
 export function validatePaymentSubmission(params: {
@@ -383,8 +433,8 @@ async function handleOrderPlace(
     }>;
   };
 
-  const reqUrlHost = new URL(request.url).hostname;
-  const turnstileCheck = await verifyTurnstileToken(body.turnstileToken, ip, env, reqUrlHost);
+  const reqHost = resolveRequestMockHostname(request, env);
+  const turnstileCheck = await verifyTurnstileToken(body.turnstileToken, ip, env, reqHost);
   if (!turnstileCheck.ok) {
     logWorkerEvent('warn', 'checkout_turnstile_failed', { ip, reason: turnstileCheck.reason });
     const status = turnstileCheck.status === 503 ? 503 : 403;
@@ -442,8 +492,8 @@ async function handleOrderPlace(
   const authHeader = request.headers.get('Authorization');
   let verifiedUid: string | null = null;
   if (authHeader) {
-    const authUser = await verifySupabaseToken(authHeader, env, resolveRequestMockHostname(request));
-    if (authUser && authUser.accessToken !== 'mock-admin-token') {
+    const authUser = await verifySupabaseToken(authHeader, env, reqHost);
+    if (authUser && !isMockAuthUser(authUser)) {
       verifiedUid = authUser.uid;
     }
   }
@@ -489,27 +539,43 @@ async function handleOrderPlace(
   );
   const cleanPromoCode = (body.promoCode || '').trim().toUpperCase();
 
-  const [dbProducts, dbCategoryRows, dbSettings, dbPromoPages, dbPromoRows] = await Promise.all([
-    supabaseRestSelect(
-      'products',
-      `select=id,category_id,title_en,price_bdt,colors,color_options,variants,is_active&id=in.(${encodeURIComponent(productInFilter)})`,
-      env
-    ),
-    supabaseRestSelect('categories', 'select=id,parent_id&limit=100', env).catch(() => []),
-    supabaseRestGetOne('site_settings', 'key=eq.public', env),
-    promoPageIds.length > 0
-      ? supabaseRestSelect(
-          'promo_pages',
-          `select=id,product_id,offer_price_bdt,is_published&is_published=eq.true&id=in.(${encodeURIComponent(
-            promoPageIds.map((id) => `"${id.replace(/"/g, '')}"`).join(',')
-          )})`,
-          env
-        )
-      : Promise.resolve([]),
-    cleanPromoCode
-      ? supabaseRestSelect('promo_codes', `select=*&code=eq.${encodeURIComponent(cleanPromoCode)}&limit=1`, env)
-      : Promise.resolve([]),
-  ]);
+  let dbProducts: Array<Record<string, unknown>> = [];
+  let dbCategoryRows: Array<Record<string, unknown>> = [];
+  let dbSettings: Record<string, unknown> | null = null;
+  let dbPromoPages: Array<Record<string, unknown>> = [];
+  let dbPromoRows: Array<Record<string, unknown>> = [];
+  try {
+    [dbProducts, dbCategoryRows, dbSettings, dbPromoPages, dbPromoRows] = await Promise.all([
+      supabaseRestSelect(
+        'products',
+        `select=id,category_id,title_en,price_bdt,colors,color_options,variants,is_active&id=in.(${encodeURIComponent(productInFilter)})`,
+        env
+      ),
+      supabaseRestSelect('categories', 'select=id,parent_id&limit=100', env).catch(() => []),
+      supabaseRestGetOne('site_settings', 'key=eq.public', env),
+      promoPageIds.length > 0
+        ? supabaseRestSelect(
+            'promo_pages',
+            `select=id,product_id,offer_price_bdt,is_published&is_published=eq.true&id=in.(${encodeURIComponent(
+              promoPageIds.map((id) => `"${id.replace(/"/g, '')}"`).join(',')
+            )})`,
+            env
+          )
+        : Promise.resolve([]),
+      cleanPromoCode
+        ? supabaseRestSelect('promo_codes', `select=*&code=eq.${encodeURIComponent(cleanPromoCode)}&limit=1`, env)
+        : Promise.resolve([]),
+    ]);
+  } catch (err) {
+    logWorkerEvent('error', 'checkout_supabase_unavailable', {
+      ip,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return Response.json(
+      { error: 'Checkout verification service is temporarily unavailable. Please try again shortly.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
 
   const categoryNodes: Category[] = dbCategoryRows.map((c) => ({
     id: String(c.id || ''),
@@ -794,7 +860,15 @@ async function handleOrderPlace(
 }
 
 async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): Promise<Response> {
-  const reqHost = resolveRequestMockHostname(request);
+  const reqHost = resolveRequestMockHostname(request, env);
+  const allowMock = isMockFallbackAllowed(env, reqHost);
+  if (!hasSupabaseServiceRole(env) && !allowMock) {
+    return Response.json(
+      { error: 'Order invoice service requires server database credentials.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
   const body = (await request.json().catch(() => ({}))) as {
     orderNumber?: string;
     phone?: string;
@@ -812,18 +886,26 @@ async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): Promise<
 
   let verifiedOrder: Order | null = null;
   if (hasSupabaseServiceRole(env)) {
-    const row = await supabaseRestGetOne(
-      'orders',
-      `order_number=eq.${encodeURIComponent(orderNumber)}&select=*`,
-      env
-    );
+    let row: Record<string, unknown> | null = null;
+    try {
+      row = await supabaseRestGetOne(
+        'orders',
+        `order_number=eq.${encodeURIComponent(orderNumber)}&select=*`,
+        env
+      );
+    } catch {
+      return Response.json(
+        { error: 'Order database is temporarily unavailable.' },
+        { status: 503, headers: NO_STORE_HEADERS }
+      );
+    }
     if (row) {
       const authHeader = request.headers.get('Authorization');
       const authUser = authHeader
         ? await verifySupabaseToken(authHeader, env, reqHost).catch(() => null)
         : null;
       const matchesUid =
-        Boolean(authUser && row.customer_uid && authUser.uid === String(row.customer_uid));
+        Boolean(authUser && !isMockAuthUser(authUser) && row.customer_uid && authUser.uid === String(row.customer_uid));
       const matchesPhone =
         phone.replace(/\D+/g, '').length >= 6 &&
         phonesMatchForTracking(phone, String(row.customer_phone || ''));
@@ -867,7 +949,7 @@ async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): Promise<
         createdAt: String(row.created_at || new Date().toISOString()),
       };
     }
-  } else if (isMockFallbackAllowed(env, reqHost) && body.mockOrder) {
+  } else if (allowMock && body.mockOrder) {
     if (body.mockOrder.orderNumber?.toUpperCase() === orderNumber) {
       const matchesPhone =
         phone.replace(/\D+/g, '').length >= 6 &&
@@ -911,18 +993,26 @@ async function handleOrderTrack(request: Request, env: WorkerEnv): Promise<Respo
   const orderNumber = (body.orderNumber || '').trim().toUpperCase();
   const phone = (body.phone || '').trim();
 
-  if (!/^FC-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber) || phone.replace(/\D+/g, '').length < 6) {
+  if (!/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber) || phone.replace(/\D+/g, '').length < 6) {
     return Response.json(
-      { error: 'Valid order number (e.g. FC-2026-10421) and phone number are required.' },
+      { error: 'Valid order number (e.g. DP-2026-10421) and phone number are required.' },
       { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
-  const row = await supabaseRestGetOne(
-    'orders',
-    `order_number=eq.${encodeURIComponent(orderNumber)}&select=order_number,customer_phone,status,payment_method,payment_verification_status,city,items,subtotal_bdt,discount_bdt,promo_code,delivery_fee_bdt,total_bdt,created_at`,
-    env
-  );
+  let row: Record<string, unknown> | null = null;
+  try {
+    row = await supabaseRestGetOne(
+      'orders',
+      `order_number=eq.${encodeURIComponent(orderNumber)}&select=order_number,customer_phone,status,payment_method,payment_verification_status,city,items,subtotal_bdt,discount_bdt,promo_code,delivery_fee_bdt,total_bdt,created_at`,
+      env
+    );
+  } catch {
+    return Response.json(
+      { error: 'Order tracking database is temporarily unavailable.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
 
   if (!row || !phonesMatchForTracking(phone, String(row.customer_phone || ''))) {
     return Response.json(
@@ -993,15 +1083,18 @@ async function handleSupportTicketCreate(
   }
 
   const body = (await request.json().catch(() => ({}))) as {
+    source?: string;
     customerName?: string;
     customerContact?: string;
     orderNumber?: string;
     question?: string;
     turnstileToken?: string;
   };
+  const ticketSource: 'contact_form' | 'wholesale_inquiry' =
+    body.source === 'wholesale_inquiry' ? 'wholesale_inquiry' : 'contact_form';
 
-  const reqUrlHost = new URL(request.url).hostname;
-  const turnstileCheck = await verifyTurnstileToken(body.turnstileToken, ip, env, reqUrlHost);
+  const reqHost = resolveRequestMockHostname(request, env);
+  const turnstileCheck = await verifyTurnstileToken(body.turnstileToken, ip, env, reqHost);
   if (!turnstileCheck.ok) {
     logWorkerEvent('warn', 'support_turnstile_failed', { ip, reason: turnstileCheck.reason });
     const status = turnstileCheck.status === 503 ? 503 : 403;
@@ -1027,8 +1120,8 @@ async function handleSupportTicketCreate(
   const authHeader = request.headers.get('Authorization');
   let verifiedUid: string | null = null;
   if (authHeader) {
-    const authUser = await verifySupabaseToken(authHeader, env, resolveRequestMockHostname(request));
-    if (authUser && authUser.accessToken !== 'mock-admin-token') {
+    const authUser = await verifySupabaseToken(authHeader, env, reqHost);
+    if (authUser && !isMockAuthUser(authUser)) {
       verifiedUid = authUser.uid;
     }
   }
@@ -1039,7 +1132,7 @@ async function handleSupportTicketCreate(
     table: 'support_tickets',
     row: {
       id,
-      source: 'contact_form',
+      source: ticketSource,
       customer_uid: verifiedUid,
       customer_name: customerName,
       customer_contact: customerContact,
@@ -1064,7 +1157,7 @@ async function handleSupportTicketCreate(
       ok: true,
       ticket: {
         id,
-        source: 'contact_form',
+        source: ticketSource,
         customerUid: verifiedUid,
         customerName,
         customerContact,
@@ -1124,7 +1217,7 @@ async function handleAnalyticsTrack(request: Request, env: WorkerEnv): Promise<R
     if (!res.ok) {
       logWorkerEvent('warn', 'analytics_persist_failed', { eventType, path });
     }
-  } else if (isMockFallbackAllowed(env, resolveRequestMockHostname(request))) {
+  } else if (isMockFallbackAllowed(env, resolveRequestMockHostname(request, env))) {
     workerAnalyticsBuffer.push({ visitorId, sessionId, eventType, path, createdAt });
     if (workerAnalyticsBuffer.length > 1000) {
       workerAnalyticsBuffer.splice(0, workerAnalyticsBuffer.length - 1000);
@@ -1135,7 +1228,7 @@ async function handleAnalyticsTrack(request: Request, env: WorkerEnv): Promise<R
 }
 
 async function handleAnalyticsSummary(request: Request, env: WorkerEnv): Promise<Response> {
-  const reqHost = resolveRequestMockHostname(request);
+  const reqHost = resolveRequestMockHostname(request, env);
   const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
   if (!authUser) {
     return Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS });
@@ -1220,7 +1313,7 @@ async function handleAnalyticsSummary(request: Request, env: WorkerEnv): Promise
 }
 
 async function requireAdmin(request: Request, env: WorkerEnv) {
-  const reqHost = resolveRequestMockHostname(request);
+  const reqHost = resolveRequestMockHostname(request, env);
   const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
   if (!authUser) {
     return { ok: false as const, res: Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS }) };
@@ -1426,7 +1519,7 @@ export async function handleWorkerRequest(
         slug: String(pr.slug || ''),
         isPublished: pr.is_published !== false,
       }));
-    } else if (isMockFallbackAllowed(env, resolveRequestMockHostname(request))) {
+    } else if (isMockFallbackAllowed(env, resolveRequestMockHostname(request, env))) {
       categories = DEFAULT_CATEGORIES;
       products = DEFAULT_PRODUCTS;
       promos = DEFAULT_PROMO_PAGES;
