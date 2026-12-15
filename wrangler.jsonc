@@ -45,10 +45,10 @@
   "vars": {
     "ENVIRONMENT": "production",
     "ENABLE_MOCK_FALLBACK": "false",
-    "APP_URL": "https://<DPFASHION_STAGING_DOMAIN>",
-    "ALLOWED_ORIGINS": "",
-    "STAGING_HOSTNAMES": "<DPFASHION_STAGING_DOMAIN>",
-    "EMAIL_FROM": "orders@<DPFASHION_PRODUCTION_DOMAIN>",
+    "APP_URL": "https://dpfashion.com",
+    "ALLOWED_ORIGINS": "https://dpfashion.com",
+    "STAGING_HOSTNAMES": "",
+    "EMAIL_FROM": "no-reply@mail.trisutro.bond",
     "EMAIL_SENDER_NAME": "DP Fashion"
   }
 }
