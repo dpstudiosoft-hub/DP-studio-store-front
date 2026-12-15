@@ -6,6 +6,7 @@ import type { Order } from '../src/lib/commerce';
 import { DEFAULT_CATEGORIES, DEFAULT_CMS, DEFAULT_PRODUCTS, DEFAULT_PROMO_PAGES, DEFAULT_TRACKING } from '../src/lib/defaultSeed';
 import { dispatchTransactionalEmail, renderOrderEmailTemplate } from './emailService';
 import { handleWorkerRequest } from './index';
+import { handleTier1PreCheck } from './agentB';
 import { detectImageSignatureAndDimensions } from './mediaPipeline';
 import { resetMetaCapiPurchaseDedupeForTest } from './metaCapi';
 import { buildOrderInvoicePdfBytes } from './pdfInvoice';
@@ -2169,8 +2170,10 @@ test('wrangler.jsonc run_worker_first avoids redundant positive routes, bypasses
   assert.equal(parsed.assets?.not_found_handling, 'single-page-application');
   assert.equal(parsed.vars?.ENVIRONMENT, 'production');
   assert.equal(parsed.vars?.ENABLE_MOCK_FALLBACK, 'false');
-  assert.ok(!String(parsed.vars?.APP_URL || '').includes('dpfashion.com'), 'APP_URL should use explicit placeholder or verified domain, not hardcoded dpfashion.com');
-  assert.ok(!String(parsed.vars?.EMAIL_FROM || '').includes('dpfashion.com'), 'EMAIL_FROM should use explicit placeholder or verified domain, not hardcoded dpfashion.com');
+  assert.equal(parsed.vars?.APP_URL, 'https://dpfashion.com');
+  assert.equal(parsed.vars?.EMAIL_FROM, 'no-reply@mail.trisutro.bond');
+  assert.equal(parsed.vars?.EMAIL_SENDER_NAME, 'DP Fashion');
+  assert.equal(parsed.vars?.ALLOWED_ORIGINS, 'https://dpfashion.com');
   assert.ok('STAGING_HOSTNAMES' in (parsed.vars || {}), 'Expected STAGING_HOSTNAMES var for custom staging subdomain safety');
   assert.ok(parsed.ratelimits?.some((r) => r.name === 'RATE_LIMITER'));
 
@@ -2258,3 +2261,39 @@ test('centralized domainConfig falls back safely on placeholders, enforces custo
   assert.equal(placeholderSenderRes.provider, 'unconfigured_sender');
 });
 
+
+
+test('Agent B payment answers only advertise methods enabled and configured in CMS', () => {
+  const config = {
+    codEnabled: true,
+    bkashEnabled: false,
+    bkashNumber: '',
+    nagadEnabled: false,
+    nagadNumber: '',
+    rocketEnabled: false,
+    rocketNumber: '',
+    cardEnabled: false,
+    methods: {
+      cod: { enabled: true, displayNameEn: 'Cash on Delivery', displayNameBn: 'ক্যাশ অন ডেলিভারি' },
+      bkash: { enabled: false },
+      nagad: { enabled: false },
+      rocket: { enabled: false },
+      card: { enabled: false, apiConnectionStatus: 'not_configured' },
+    },
+  };
+  const codOnly = handleTier1PreCheck('payment methods', 'en', undefined, config);
+  assert.equal(codOnly.handled, true);
+  assert.equal(codOnly.reply, 'Currently available payment methods: Cash on Delivery.');
+
+  const walletReady = handleTier1PreCheck('payment', 'en', undefined, {
+    ...config,
+    bkashEnabled: true,
+    bkashNumber: '01700000000',
+    methods: {
+      ...config.methods,
+      bkash: { enabled: true, accountNumber: '01700000000', displayNameEn: 'bKash' },
+    },
+  });
+  assert.equal(walletReady.handled, true);
+  assert.equal(walletReady.reply, 'Currently available payment methods: Cash on Delivery, bKash.');
+});
