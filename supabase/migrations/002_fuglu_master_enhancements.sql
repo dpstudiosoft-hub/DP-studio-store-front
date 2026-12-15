@@ -19,7 +19,7 @@ begin
     alter table public.categories
       add constraint categories_level_nonneg_chk check (level >= 0);
   end if;
-end $$;
+end; $;
 
 create index if not exists idx_categories_parent on public.categories(parent_id);
 create index if not exists idx_categories_active_sort on public.categories(is_active, sort_order);
@@ -121,7 +121,7 @@ begin
     alter table public.orders
       add constraint orders_idempotency_key_key unique (idempotency_key);
   end if;
-end $$;
+end; $;
 
 alter table public.order_tracking
   add column if not exists discount_bdt numeric(12, 2) not null default 0,
