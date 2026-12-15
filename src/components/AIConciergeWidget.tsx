@@ -119,7 +119,7 @@ export function AIConciergeWidget({
         ...prev,
         {
           role: 'error',
-          text: err instanceof Error ? err.message : 'Unable to reach DP Studio concierge.',
+          text: err instanceof Error ? err.message : 'Unable to reach DP Fashion concierge.',
         },
       ]);
     } finally {
@@ -163,8 +163,8 @@ export function AIConciergeWidget({
             {messages.length === 0 && (
               <div className="p-3 rounded-lg bg-dp-ink-input border border-dp-on-dark/10 text-[11px] text-dp-on-dark/75 leading-relaxed">
                 {lang === 'bn'
-                  ? 'আসসালামু আলাইকুম! DP Studio-এর আনস্টিচড থ্রি-পিস, স্টক ও ডেলিভারি সম্পর্কে যেকোনো প্রশ্ন করুন।'
-                  : 'Welcome to DP Studio. Ask about unstitched three-piece collections, live stock, or delivery.'}
+                  ? 'আসসালামু আলাইকুম! DP Fashion-এর আনস্টিচড থ্রি-পিস, স্টক ও ডেলিভারি সম্পর্কে যেকোনো প্রশ্ন করুন।'
+                  : 'Welcome to DP Fashion. Ask about unstitched three-piece collections, live stock, or delivery.'}
               </div>
             )}
             {messages.map((m, idx) => (

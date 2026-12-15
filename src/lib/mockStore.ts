@@ -115,7 +115,7 @@ export const MOCK_CUSTOMER_USER: MockAuthUser = {
 export const MOCK_ADMIN_USER: MockAuthUser = {
   uid: 'demo-admin-1',
   email: 'admin@dpstudio.test',
-  displayName: 'DP Studio Admin (Test Mode)',
+  displayName: 'DP Fashion Admin (Test Mode)',
   photoURL: null,
   emailVerified: true,
   isMock: true,
@@ -358,7 +358,7 @@ function readPersistedState(): MockDatabaseState {
         const parsed = JSON.parse(raw) as Partial<MockDatabaseState>;
         const defaults = createInitialMockDatabase();
         const loadedCms = parsed.cms || defaults.cms;
-        if (loadedCms.brandNameEn === 'DP Studio' || loadedCms.logoText === 'DP STUDIO' || !loadedCms.logoImageUrl || loadedCms.logoImageUrl === '') {
+        if (loadedCms.brandNameEn === 'DP Fashion' || loadedCms.logoText === 'DP STUDIO' || !loadedCms.logoImageUrl || loadedCms.logoImageUrl === '') {
           loadedCms.brandNameEn = 'DP Fashion';
           loadedCms.brandNameBn = 'DP Fashion';
           loadedCms.logoText = 'DP FASHION';
@@ -869,7 +869,7 @@ export function mockUpsertCustomer(params: {
   const created: CustomerPublic = {
     id: params.uid,
     uid: params.uid,
-    name: (params.displayName || params.email?.split('@')[0] || 'DP Studio Client').slice(0, 120),
+    name: (params.displayName || params.email?.split('@')[0] || 'DP Fashion Client').slice(0, 120),
     email: (params.email || '').slice(0, 160),
     phone: '',
     defaultAddress: '',
@@ -994,7 +994,7 @@ export function mockDeleteCategory(categoryId: string): void {
   const state = readPersistedState();
   const target = state.categories.find((c) => c.id === categoryId);
   if (target?.isCore) {
-    throw new Error('Core DP Studio categories cannot be deleted.');
+    throw new Error('Core DP Fashion categories cannot be deleted.');
   }
   const hasChildren = state.categories.some((c) => c.parentId === categoryId);
   if (hasChildren) {
@@ -1262,8 +1262,8 @@ export function mockApplyAgentACommand(plan: AgentACommandPlan): {
       titleEn: plan.titleEn,
       subtitleBn: 'এজেন্ট A দ্বারা যুক্ত',
       subtitleEn: 'Added via Agent A CMS Console',
-      descriptionBn: 'DP Studio নিজস্ব কারখানার সংস্করণ।',
-      descriptionEn: 'DP Studio factory-direct edition.',
+      descriptionBn: 'DP Fashion নিজস্ব কারখানার সংস্করণ।',
+      descriptionEn: 'DP Fashion factory-direct edition.',
       sku: `DP-AG-${Date.now().toString().slice(-4)}`,
       priceBDT: Math.round(plan.priceBDT),
       images: ['/src/assets/images/dp_georgette_embroidery_1796980745198.jpg'],

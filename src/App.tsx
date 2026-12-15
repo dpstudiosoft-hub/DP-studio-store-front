@@ -1313,8 +1313,8 @@ export default function App() {
                       src={activeCms.heroImageUrl || '/src/assets/images/dp_hero_editorial_1796980745036.jpg'}
                       alt={
                         lang === 'bn'
-                          ? 'DP Studio পাকিস্তানি অনুপ্রাণিত আনস্টিচড থ্রি-পিস'
-                          : 'DP Studio Pakistani-inspired Unstitched Three Piece ensemble'
+                          ? 'DP Fashion পাকিস্তানি অনুপ্রাণিত আনস্টিচড থ্রি-পিস'
+                          : 'DP Fashion Pakistani-inspired Unstitched Three Piece ensemble'
                       }
                       className="w-full h-full object-cover dp-ken-burns"
                     />
@@ -1620,7 +1620,7 @@ export default function App() {
                   <div className="rounded-xl overflow-hidden border border-dp-ink/12 aspect-[16/11] bg-dp-paper-muted">
                     <MediaImage
                       src="/src/assets/images/dp_garment_factory_1796980746181.jpg"
-                      alt="DP Studio garment production and quality floor in Bangladesh"
+                      alt="DP Fashion garment production and quality floor in Bangladesh"
                       sizes="(max-width: 1024px) 100vw, 50vw"
                       className="w-full h-full object-cover"
                     />
@@ -1776,7 +1776,7 @@ export default function App() {
                   <p className="text-sm text-dp-ink font-medium py-2">
                     {lang === 'bn'
                       ? 'ধন্যবাদ! আপনার যোগাযোগ নম্বর বা ইমেইল তালিকাভুক্ত করা হয়েছে।'
-                      : 'Thank you — you are on the DP Studio seasonal release list.'}
+                      : 'Thank you — you are on the DP Fashion seasonal release list.'}
                   </p>
                 ) : (
                   <form

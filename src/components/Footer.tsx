@@ -175,7 +175,7 @@ export function Footer({ lang, cms, onNavigate, isAdmin }: FooterProps) {
         {/* Bottom Copyright & Legal Bar */}
         <div className="mt-12 pt-6 border-t border-dp-on-dark/12 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-dp-on-dark/55">
           <p>
-            © {new Date().getFullYear()} {cms.brandNameEn || 'DP Studio'} (New Digital Point) ·{' '}
+            © {new Date().getFullYear()} {cms.brandNameEn || 'DP Fashion'} (New Digital Point) ·{' '}
             {lang === 'bn' ? 'সর্বস্বত্ব সংরক্ষিত' : 'All Rights Reserved'}
           </p>
           <div className="flex flex-wrap items-center gap-5">

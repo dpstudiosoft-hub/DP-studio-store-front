@@ -22,9 +22,9 @@ test('buildRouteSeo generates canonical, product ogType, and noindex for private
   assert.equal(productSeo.robots, 'index, follow');
   assert.equal(productSeo.ogType, 'product');
   assert.equal(productSeo.canonicalUrl, `https://shop.dpstudio.example/product/${prod.slug}`);
-  assert.ok(productSeo.title.includes('DP Studio'));
+  assert.ok(productSeo.title.includes('DP Fashion'));
   assert.equal(
-    productSeo.title.match(/DP Studio/gi)?.length,
+    productSeo.title.match(/DP Fashion/gi)?.length,
     1,
     'brand suffix should not be duplicated when seoTitle already includes it'
   );
@@ -129,7 +129,7 @@ test('auditCatalogSeo flags missing product SEO metadata and computes readiness 
       {
         ...DEFAULT_PRODUCTS[0],
         seoTitle: 'Noor-e-Zar Georgette Three Piece',
-        seoDescription: 'Factory-direct embroidered georgette three-piece from DP Studio Bangladesh.',
+        seoDescription: 'Factory-direct embroidered georgette three-piece from DP Fashion Bangladesh.',
         descriptionEn: 'Hand-finished unstitched three-piece ensemble with gold embroidery.',
         tags: ['three-piece', 'georgette'],
       },

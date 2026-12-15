@@ -115,7 +115,7 @@ export function buildRouteSeo(params: {
     ? 'noindex, nofollow'
     : 'index, follow';
 
-  const brandName = cms.brandNameEn || 'DP Studio';
+  const brandName = cms.brandNameEn || 'DP Fashion';
   const defaultOgImage = resolveAbsoluteAssetUrl(
     cms.heroImageUrl || '/src/assets/images/dp_hero_editorial_1796980745036.jpg',
     cleanOrigin
@@ -299,7 +299,7 @@ export function buildJsonLdGraphs(params: {
   route: SeoRoute;
 }): Record<string, unknown>[] {
   const cleanOrigin = normalizeOrigin(params.origin);
-  const brandName = params.cms.brandNameEn || 'DP Studio';
+  const brandName = params.cms.brandNameEn || 'DP Fashion';
   const sameAs = [
     params.cms.socialLinks?.facebookUrl,
     params.cms.socialLinks?.instagramUrl,

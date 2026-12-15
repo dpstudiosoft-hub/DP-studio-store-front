@@ -313,7 +313,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
           <section className="space-y-8">
             <div className="space-y-3 border-b border-dp-ink/12 pb-6">
               <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
-                {lang === 'bn' ? 'আমাদের ফ্যাক্টরি ও ব্র্যান্ড' : 'The House of DP Studio'}
+                {lang === 'bn' ? 'আমাদের ফ্যাক্টরি ও ব্র্যান্ড' : 'The House of DP Fashion'}
               </div>
               <h1 className="font-display text-3xl md:text-5xl font-semibold text-dp-ink">
                 {cms.brandNameEn}
@@ -408,7 +408,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
           <section className="space-y-8">
             <div className="space-y-3 border-b border-dp-ink/12 pb-6">
               <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
-                {lang === 'bn' ? 'যোগাযোগ ও সহায়তা' : 'DP Studio Desk'}
+                {lang === 'bn' ? 'যোগাযোগ ও সহায়তা' : 'DP Fashion Desk'}
               </div>
               <h1 className="font-display text-3xl md:text-4xl font-semibold text-dp-ink">
                 {t(lang, 'contactTitle')}

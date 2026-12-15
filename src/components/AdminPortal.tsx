@@ -993,7 +993,7 @@ export function AdminPortal({
     setLoadingAdmins(true);
     try {
       const [roleRes, accountsRes] = await Promise.all([
-        authUser ? fetchCurrentAdminRole(authUser.uid) : Promise.resolve(null),
+        authUser ? fetchCurrentAdminRole(authUser.uid, authUser.email || undefined, authUser.emailVerified) : Promise.resolve(null),
         fetchAdminAccounts(),
       ]);
       setCurrentAdminRole(roleRes);
@@ -1389,7 +1389,7 @@ export function AdminPortal({
                 <span>{lang === 'bn' ? 'সেপারেটেড অ্যাডমিন CMS' : 'Dedicated Admin RBAC Gate'}</span>
               </div>
               <h1 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
-                {lang === 'bn' ? 'DP Studio অ্যাডমিন CMS' : 'DP Studio Admin CMS'}
+                {lang === 'bn' ? 'DP Fashion অ্যাডমিন CMS' : 'DP Fashion Admin CMS'}
               </h1>
               <p className="text-xs text-dp-ink-soft leading-relaxed">
                 {lang === 'bn'
@@ -1592,10 +1592,10 @@ export function AdminPortal({
       <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-dp-ink/12 no-print">
         <div className="space-y-1">
           <div className="text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
-            DP Studio · Digital Point Fashion CMS
+            DP Fashion · Digital Point Fashion CMS
           </div>
           <h1 className="font-display text-2xl md:text-3xl font-semibold text-dp-ink">
-            {lang === 'bn' ? 'অ্যাডমিন কন্ট্রোল সেন্টার' : 'DP Studio Admin'}{' '}
+            {lang === 'bn' ? 'অ্যাডমিন কন্ট্রোল সেন্টার' : 'DP Fashion Admin'}{' '}
             <span className="text-dp-ink-soft font-normal text-lg md:text-xl">({adminName})</span>
           </h1>
         </div>
@@ -1747,7 +1747,7 @@ export function AdminPortal({
         <div className="min-w-0 space-y-8">
           {loadingDash ? (
             <div className="py-16 text-center text-sm text-dp-ink-soft atelier-panel">
-              Loading DP Studio Admin CMS...
+              Loading DP Fashion Admin CMS...
             </div>
           ) : (
             <>
@@ -2278,7 +2278,7 @@ export function AdminPortal({
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
                           <label className="block text-xs text-dp-ink-soft mb-1.5">
-                            Brand Name (English: DP Studio)
+                            Brand Name (English: DP Fashion)
                           </label>
                           <input
                             value={cms.brandNameEn}

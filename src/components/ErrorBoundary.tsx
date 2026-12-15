@@ -46,7 +46,7 @@ export class ErrorBoundary extends React.Component<
             <div className="flex items-center gap-3 text-dp-accent-deep">
               <AlertTriangle className="w-6 h-6 shrink-0" />
               <h1 className="font-display text-2xl font-semibold">
-                DP Studio Atelier Notice
+                DP Fashion Atelier Notice
               </h1>
             </div>
             <p className="text-sm text-dp-ink-soft leading-relaxed">

@@ -43,7 +43,7 @@ export function MarqueeStrip({ lang }: MarqueeStripProps) {
   return (
     <div
       className="dp-marquee-wrap bg-dp-paper-muted border-y border-dp-ink/10 py-3.5 overflow-hidden select-none"
-      aria-label="DP Studio textile craft highlights"
+      aria-label="DP Fashion textile craft highlights"
     >
       <div className="dp-marquee-track">
         <div className="flex items-center">{renderSequence('a')}</div>

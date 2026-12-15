@@ -106,7 +106,7 @@ export function HeaderNav({
               type="button"
               onClick={() => handleLinkClick('/')}
               className="text-left focus-visible:outline-none rounded-full pr-1"
-              aria-label={cms.brandNameEn || 'DP Studio Home'}
+              aria-label={cms.brandNameEn || 'DP Fashion Home'}
             >
               <LogoSlot
                 logoImageUrl={cms.logoImageUrl}

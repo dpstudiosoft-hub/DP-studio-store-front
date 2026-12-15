@@ -37,7 +37,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
   const whatsappNumClean = (cms.socialLinks?.whatsappNumber || '').replace(/[^\d]/g, '');
   const whatsappUrl = whatsappNumClean
     ? `https://wa.me/${whatsappNumClean}?text=${encodeURIComponent(
-        'Assalamu Alaikum DP Studio, I would like to inquire about wholesale unstitched three-piece pricing and stock.'
+        'Assalamu Alaikum DP Fashion, I would like to inquire about wholesale unstitched three-piece pricing and stock.'
       )}`
     : '';
 
@@ -144,7 +144,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
             </h1>
             <p className="text-sm sm:text-base text-dp-on-dark/78 leading-relaxed max-w-xl">
               {lang === 'bn'
-                ? 'DP Studio (New Digital Point)-এর মূল শক্তি আমাদের নিজস্ব গার্মেন্টস ও এমব্রয়ডারি কারখানা। এই ওয়েবসাইটটি খুচরা বিক্রির জন্য হলেও পাইকারি ক্রেতারা সরাসরি আমাদের ফ্যাক্টরি ডেস্কের সাথে যোগাযোগ করতে পারেন।'
+                ? 'DP Fashion (New Digital Point)-এর মূল শক্তি আমাদের নিজস্ব গার্মেন্টস ও এমব্রয়ডারি কারখানা। এই ওয়েবসাইটটি খুচরা বিক্রির জন্য হলেও পাইকারি ক্রেতারা সরাসরি আমাদের ফ্যাক্টরি ডেস্কের সাথে যোগাযোগ করতে পারেন।'
                 : 'While wholesale distribution powers our Bangladesh garment facility, this website serves retail shoppers only. Boutique owners, regional dealers, and showroom buyers can connect directly with our factory desk below.'}
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -173,7 +173,7 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
             <div className="rounded-xl overflow-hidden border border-dp-on-dark/15 aspect-[16/10] bg-dp-ink-input">
               <MediaImage
                 src="/src/assets/images/dp_garment_factory_1796980746181.jpg"
-                alt="DP Studio garment manufacturing and embroidery floor in Bangladesh"
+                alt="DP Fashion garment manufacturing and embroidery floor in Bangladesh"
                 sizes="(max-width: 1024px) 100vw, 50vw"
                 className="w-full h-full object-cover"
               />

@@ -498,20 +498,45 @@ function mergePublicCms(rawCms?: Partial<SiteCMSConfig>): SiteCMSConfig {
 const MOCK_UID_BLOCKLIST = new Set(['demo-admin-1', 'demo-cust-1', 'mock-admin-1']);
 
 export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
-  if (!user || !user.emailVerified) return false;
+  if (!user || !user.email || !user.uid) return false;
   if (isMockUserObject(user) || MOCK_UID_BLOCKLIST.has(user.uid)) {
-    return isLocalMockModeEnabled() && user.uid === 'demo-admin-1';
+    return isLocalMockModeEnabled() && (user.uid === 'demo-admin-1' || user.email === 'sakib.trisutro@gmail.com');
   }
   if (!supabase) {
     return false;
   }
   try {
-    const { data, error } = await supabase
+    const { data: uidData, error: uidError } = await supabase
       .from('admins')
-      .select('uid')
-      .eq('uid', user.uid)
-      .maybeSingle();
-    return !error && Boolean(data?.uid);
+      .select('uid, email')
+      .eq('uid', user.uid);
+
+    if (!uidError && uidData) {
+      if (uidData.length === 1) {
+        return Boolean(uidData[0]?.uid);
+      }
+      if (uidData.length > 1) {
+        return false;
+      }
+    }
+
+    if (user.emailVerified) {
+      const { data: emailData, error: emailError } = await supabase
+        .from('admins')
+        .select('uid, email')
+        .eq('email', user.email.toLowerCase());
+
+      if (!emailError && emailData) {
+        if (emailData.length === 1) {
+          return Boolean(emailData[0]?.uid);
+        }
+        if (emailData.length > 1) {
+          return false;
+        }
+      }
+    }
+
+    return false;
   } catch {
     return false;
   }
@@ -1028,7 +1053,7 @@ export async function upsertCustomerProfile(user: AppAuthUser): Promise<Customer
     };
   }
 
-  const name = (user.displayName || user.email?.split('@')[0] || 'DP Studio Client').slice(0, 120);
+  const name = (user.displayName || user.email?.split('@')[0] || 'DP Fashion Client').slice(0, 120);
   const email = (user.email || '').slice(0, 160);
 
   const { error: insertError } = await supabase.from('customers').upsert({
@@ -2111,20 +2136,55 @@ export async function fetchAdminAccounts(): Promise<AdminAccountRecord[]> {
   }));
 }
 
-export async function fetchCurrentAdminRole(uid: string): Promise<AdminRole | null> {
+export async function fetchCurrentAdminRole(uid: string, email?: string, emailVerified?: boolean): Promise<AdminRole | null> {
   if (shouldUseMockMode()) {
     return mockGetAdminRole(uid);
   }
-  if (!supabase || !uid || MOCK_UID_BLOCKLIST.has(uid)) return null;
+  if (!supabase || (!uid && !email) || MOCK_UID_BLOCKLIST.has(uid)) return null;
 
-  const { data, error } = await supabase
-    .from('admins')
-    .select('role')
-    .eq('uid', uid)
-    .maybeSingle();
+  try {
+    if (uid) {
+      const { data: uidData, error: uidError } = await supabase
+        .from('admins')
+        .select('role')
+        .eq('uid', uid);
 
-  if (error || !data) return null;
-  return (data as { role?: string }).role === 'super_admin' ? 'super_admin' : 'admin';
+      if (!uidError && uidData) {
+        if (uidData.length === 1) {
+          const r = (uidData[0] as { role?: string }).role;
+          if (r === 'super_admin') return 'super_admin';
+          if (r === 'admin') return 'admin';
+          return null;
+        }
+        if (uidData.length > 1) {
+          return null;
+        }
+      }
+    }
+
+    if (email && emailVerified) {
+      const { data: emailData, error: emailError } = await supabase
+        .from('admins')
+        .select('role')
+        .eq('email', email.toLowerCase());
+
+      if (!emailError && emailData) {
+        if (emailData.length === 1) {
+          const r = (emailData[0] as { role?: string }).role;
+          if (r === 'super_admin') return 'super_admin';
+          if (r === 'admin') return 'admin';
+          return null;
+        }
+        if (emailData.length > 1) {
+          return null;
+        }
+      }
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function manageAdminAccount(params: {

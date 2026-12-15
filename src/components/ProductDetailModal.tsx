@@ -201,7 +201,7 @@ export function ProductDetailModal({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.16em] text-dp-ink-soft font-sans-ui">
                 <span className="text-dp-accent-deep font-semibold">
-                  {category ? (lang === 'bn' ? category.nameBn : category.nameEn) : 'DP Studio'}
+                  {category ? (lang === 'bn' ? category.nameBn : category.nameEn) : 'DP Fashion'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono-num">{variant?.sku || product.sku}</span>

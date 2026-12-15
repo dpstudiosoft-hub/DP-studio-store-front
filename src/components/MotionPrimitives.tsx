@@ -4,7 +4,7 @@ import { LogoSlot } from './LogoSlot';
 export const ATELIER_EASE = [0.16, 1, 0.3, 1] as const;
 
 /**
- * Compatibility adapter mapping legacy BrandLogoMark props onto the single-file DP Studio LogoSlot.
+ * Compatibility adapter mapping legacy BrandLogoMark props onto the single-file DP Fashion LogoSlot.
  */
 export function BrandLogoMark({
   logoImageUrl,

@@ -138,9 +138,9 @@ export const DEFAULT_CMS: SiteCMSConfig = {
   },
   pages: {
     aboutBn:
-      'DP Studio (New Digital Point) বাংলাদেশের নিজস্ব কারখানাভিত্তিক একটি ফ্যাশন ব্র্যান্ড। পাকিস্তানি নকশায় অনুপ্রাণিত প্রিমিয়াম জর্জেট, সুইস লন এবং কটন আনস্টিচড থ্রি-পিস নিজস্ব তত্ত্বাবধানে তৈরি করে আমরা সারা দেশে খুচরা ক্রেতা এবং পাইকারি ডিলারদের সরবরাহ করি।',
+      'DP Fashion (New Digital Point) বাংলাদেশের নিজস্ব কারখানাভিত্তিক একটি ফ্যাশন ব্র্যান্ড। পাকিস্তানি নকশায় অনুপ্রাণিত প্রিমিয়াম জর্জেট, সুইস লন এবং কটন আনস্টিচড থ্রি-পিস নিজস্ব তত্ত্বাবধানে তৈরি করে আমরা সারা দেশে খুচরা ক্রেতা এবং পাইকারি ডিলারদের সরবরাহ করি।',
     aboutEn:
-      'DP Studio (New Digital Point) is a Bangladesh-based fashion manufacturer with its own garment and embroidery facility. Specializing in Pakistani-inspired Unstitched Three Piece sets across Georgette, Lawn, and Cotton, we supply wholesale showrooms nationwide and offer direct retail packs through this official storefront.',
+      'DP Fashion (New Digital Point) is a Bangladesh-based fashion manufacturer with its own garment and embroidery facility. Specializing in Pakistani-inspired Unstitched Three Piece sets across Georgette, Lawn, and Cotton, we supply wholesale showrooms nationwide and offer direct retail packs through this official storefront.',
     shippingPolicyBn:
       'ঢাকা শহরের ভেতরে ২৪–৪৮ ঘণ্টার মধ্যে (৳ ৭০) এবং সারাদেশে ২–৪ কর্মদিবসের মধ্যে (৳ ১৩০) রিটেল হোম ডেলিভারি প্রদান করা হয়। ৳ ৫,০০০ বা তার বেশি রিটেল অর্ডারে সারাদেশে ডেলিভারি সম্পূর্ণ ফ্রি।',
     shippingPolicyEn:
@@ -152,11 +152,11 @@ export const DEFAULT_CMS: SiteCMSConfig = {
     contactEmail: 'hello@dpstudio.example',
     contactPhone: '+880 1700-000000',
     contactAddressBn: 'নিউ ডিজিটাল পয়েন্ট ফ্যাক্টরি ও রিটেল স্টুডিও, ঢাকা, বাংলাদেশ',
-    contactAddressEn: 'DP Studio Factory & Retail Desk, Dhaka, Bangladesh',
+    contactAddressEn: 'DP Fashion Factory & Retail Desk, Dhaka, Bangladesh',
     privacyBn:
-      'DP Studio আপনার ব্যক্তিগত তথ্য (নাম, ঠিকানা, ফোন ও অর্ডার বিবরণ) সম্পূর্ণ গোপনীয়তার সাথে সংরক্ষণ করে এবং শুধুমাত্র ডেলিভারি ও কাস্টমার সাপোর্টের কাজে ব্যবহার করে।',
+      'DP Fashion আপনার ব্যক্তিগত তথ্য (নাম, ঠিকানা, ফোন ও অর্ডার বিবরণ) সম্পূর্ণ গোপনীয়তার সাথে সংরক্ষণ করে এবং শুধুমাত্র ডেলিভারি ও কাস্টমার সাপোর্টের কাজে ব্যবহার করে।',
     privacyEn:
-      'DP Studio safeguards your personal details and uses order or inquiry information strictly for retail fulfillment, wholesale consultation, and customer support.',
+      'DP Fashion safeguards your personal details and uses order or inquiry information strictly for retail fulfillment, wholesale consultation, and customer support.',
     termsBn:
       'এই ওয়েবসাইটে প্রদর্শিত মূল্য শুধুমাত্র খুচরা (Retail) অর্ডারের জন্য প্রযোজ্য। পাইকারি বা বাল্ক অর্ডারের জন্য হোলসেল ইনকোয়ারি পেজের মাধ্যমে সরাসরি যোগাযোগ করুন।',
     termsEn:
@@ -165,7 +165,7 @@ export const DEFAULT_CMS: SiteCMSConfig = {
       {
         id: 'faq-1',
         questionBn: 'আনস্টিচড থ্রি-পিস সেটে কী কী থাকে এবং কাপড়ের পরিমাণ কত?',
-        questionEn: 'What pieces and fabric lengths are included in a DP Studio Three Piece set?',
+        questionEn: 'What pieces and fabric lengths are included in a DP Fashion Three Piece set?',
         answerBn:
           'প্রতিটি আনস্টিচড থ্রি-পিস সেটে থাকে ২.৫ গজ ডিজাইনার কামিজ কাপড়, ২.৫ গজ সালোয়ারের কাপড় এবং ২.৫ গজ ম্যাচিং ওড়না — কাস্টম ফিটিং সেলাইয়ের জন্য পর্যাপ্ত।',
         answerEn:
@@ -350,9 +350,9 @@ export const DEFAULT_PRODUCTS: Product[] = [
       'ডিপ চারকোল জর্জেটের ওপর নিখুঁত অ্যান্টিক-গোল্ড রেশম ও টোনাল থ্রেড এমব্রয়ডারি কাজ — নিজস্ব কারখানার মাল্টি-হেড এমব্রয়ডারি ফ্লোরে প্রস্তুত। সাথে রয়েছে ম্যাচিং সালোয়ার এবং ২.৫ গজের স্ক্যালপড ওড়না।',
     descriptionEn:
       'Deep charcoal georgette elevated with antique-gold resham embroidery stitched on our in-house multi-head looms, accompanied by dyed crepe-cotton trouser yardage and a bordered dupatta.',
-    seoTitle: 'Noor-e-Zar Charcoal Embroidered Georgette Three-Piece | DP Studio',
+    seoTitle: 'Noor-e-Zar Charcoal Embroidered Georgette Three-Piece | DP Fashion',
     seoDescription:
-      'Shop factory-direct Pakistani-inspired unstitched georgette three-piece ensembles from DP Studio Bangladesh.',
+      'Shop factory-direct Pakistani-inspired unstitched georgette three-piece ensembles from DP Fashion Bangladesh.',
     tags: ['three-piece', 'unstitched', 'georgette', 'embroidery'],
     fabric: 'Georgette',
     fabricBn: 'জর্জেট',
@@ -434,7 +434,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
       'নরম আইভরি কম্বড কটনের ওপর সূক্ষ্ম চিকনকারি ও শ্যাডো-থ্রেড এমব্রয়ডারি কাজ। বাংলাদেশের আবহাওয়ায় প্রতিদিনের অফিস বা পারিবারিক দাওয়াতের জন্য অত্যন্ত আরামদায়ক।',
     descriptionEn:
       'Breathable combed cotton canvas worked with crisp ivory chikankari motifs, solid cambric trouser fabric, and a whisper-light embroidered cotton dupatta.',
-    seoTitle: 'Gulbahar Ivory Cotton Chikankari Three-Piece | DP Studio',
+    seoTitle: 'Gulbahar Ivory Cotton Chikankari Three-Piece | DP Fashion',
     seoDescription:
       'Breathable Pakistani-inspired cotton chikankari unstitched three-piece at direct retail prices.',
     tags: ['three-piece', 'unstitched', 'cotton', 'chikankari'],
@@ -507,9 +507,9 @@ export const DEFAULT_PRODUCTS: Product[] = [
       'পাকিস্তানি প্রিন্টে অনুপ্রাণিত বোটানিক্যাল ডিজিটাল প্রিন্টেড সুইস লন থ্রি-পিস। রঙ পাকা ও প্রি-শ্রাঙ্ক ফিনিশিংয়ের নিশ্চয়তায় নিজস্ব ইউনিটে প্রস্তুত।',
     descriptionEn:
       'Feather-soft Swiss lawn finished with crisp Pakistani botanical print motifs, pre-shrunk colorfast dyeing, matching trouser fabric, and a breathable printed lawn dupatta.',
-    seoTitle: 'Zayra Botanical Printed Swiss Lawn Three-Piece | DP Studio',
+    seoTitle: 'Zayra Botanical Printed Swiss Lawn Three-Piece | DP Fashion',
     seoDescription:
-      'Shop breathable digital printed unstitched Swiss Lawn three-piece sets directly from DP Studio.',
+      'Shop breathable digital printed unstitched Swiss Lawn three-piece sets directly from DP Fashion.',
     tags: ['three-piece', 'unstitched', 'lawn', 'printed'],
     fabric: 'Lawn',
     fabricBn: 'লন',
@@ -580,7 +580,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
       'সন্ধ্যা ও বিয়ের দাওয়াতের জন্য তৈরি মাহিরা গোল্ড-জারি ফেস্টিভ সেট। ভারী নেকলাইন ও দামান এমব্রয়ডারির সাথে ম্যাচিং সিল্ক-টাচ সালোয়ার ও কারুকাজ করা ওড়না।',
     descriptionEn:
       'Evening-ready unstitched party georgette featuring dense metallic zari and micro-sequin borders paired with soft dyed trouser fabric and an embellished dupatta.',
-    seoTitle: 'Mahira Gold-Zari Festive Georgette Three-Piece | DP Studio',
+    seoTitle: 'Mahira Gold-Zari Festive Georgette Three-Piece | DP Fashion',
     seoDescription:
       'Pakistani-inspired festive gold zari georgette unstitched three-piece ensemble in Bangladesh.',
     tags: ['three-piece', 'unstitched', 'georgette', 'zari', 'festive'],
@@ -653,7 +653,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
       'সুইস লনের আরামের সাথে রেশম সুতার সূক্ষ্ম গলার কাজ ও কনট্রাস্ট প্রিন্টেড ওড়নার সমন্বয়। প্রাত্যহিক পরিধান থেকে ঘরোয়া অনুষ্ঠানে সমানভাবে মানানসই।',
     descriptionEn:
       'Combed Swiss lawn kameez finished with fine factory resham embroidery down the neckline, coordinated dyed trousers, and an airy contrast dupatta.',
-    seoTitle: 'Sadaf Resham Embroidered Lawn Three-Piece | DP Studio',
+    seoTitle: 'Sadaf Resham Embroidered Lawn Three-Piece | DP Fashion',
     seoDescription:
       'Factory-direct Pakistani-inspired embroidered Swiss lawn unstitched three-piece ensemble.',
     tags: ['three-piece', 'unstitched', 'lawn', 'embroidery'],
@@ -725,9 +725,9 @@ export const DEFAULT_PRODUCTS: Product[] = [
       'প্রতিদিনের পরিধানের জন্য নরম কম্বড কটনের ওপর জ্যামিতিক এমব্রয়ডারি প্যানেল ও ম্যাচিং কটন ওড়না। ধোয়ার পরেও কাপড়ের মসৃণতা অটুট থাকে।',
     descriptionEn:
       'Crisp everyday luxury crafted from pre-washed combed cotton with clean geometric front-panel embroidery and a matching cotton dupatta.',
-    seoTitle: 'Amani Combed Cotton Embroidered Three-Piece | DP Studio',
+    seoTitle: 'Amani Combed Cotton Embroidered Three-Piece | DP Fashion',
     seoDescription:
-      'Combed cotton unstitched embroidered three-piece crafted in DP Studio factory Bangladesh.',
+      'Combed cotton unstitched embroidered three-piece crafted in DP Fashion factory Bangladesh.',
     tags: ['three-piece', 'unstitched', 'cotton', 'embroidery'],
     fabric: 'Cotton',
     fabricBn: 'কটন',
@@ -797,9 +797,9 @@ export const DEFAULT_PRODUCTS: Product[] = [
       'উৎসবের সন্ধ্যার জন্য প্রিমিয়াম সিল্ক-ব্লেন্ড কামিজ ও সূক্ষ্ম জারি-বর্ডার যুক্ত স্ক্যালপড অরগানজা ওড়নার বিশেষ লিমিটেড-ব্যাচ কালেকশন।',
     descriptionEn:
       'Limited-batch celebratory ensemble combining lustrous silk-blend kameez yardage with rich metallic thread embroidery and a scalloped organza dupatta.',
-    seoTitle: 'Zarqa Silk & Organza Festive Three-Piece | DP Studio',
+    seoTitle: 'Zarqa Silk & Organza Festive Three-Piece | DP Fashion',
     seoDescription:
-      'Shop limited-batch festive silk & organza unstitched three-piece ensembles at DP Studio.',
+      'Shop limited-batch festive silk & organza unstitched three-piece ensembles at DP Fashion.',
     tags: ['three-piece', 'unstitched', 'silk', 'organza', 'zari', 'festive'],
     fabric: 'Silk & Organza',
     fabricBn: 'সিল্ক ও অরগানজা',
@@ -871,7 +871,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
       'পাকিস্তানি হেরিটেজ প্রিন্টে তৈরি হালকা ও আরামদায়ক সুইস লন থ্রি-পিস। সরাসরি নিজস্ব কারখানা থেকে সাশ্রয়ী রিটেল মূল্যে।',
     descriptionEn:
       'Everyday heritage-print Swiss lawn three-piece woven and printed in-house for colorfast comfort and effortless drape.',
-    seoTitle: 'Meher Heritage Printed Lawn Three-Piece | DP Studio',
+    seoTitle: 'Meher Heritage Printed Lawn Three-Piece | DP Fashion',
     seoDescription:
       'Factory-direct everyday Pakistani-inspired printed Swiss lawn unstitched three-piece.',
     tags: ['three-piece', 'unstitched', 'lawn', 'printed'],
@@ -958,7 +958,7 @@ export const DEFAULT_PROMO_PAGES: PromoPage[] = [
     ],
     heroImageUrl: '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg',
     promoVideoCaptionBn: 'ডিপি স্টুডিও ফ্যাক্টরি-ডাইরেক্ট জর্জেট প্রিভিউ',
-    promoVideoCaptionEn: 'DP Studio Factory-Direct Georgette Preview',
+    promoVideoCaptionEn: 'DP Fashion Factory-Direct Georgette Preview',
     isPublished: true,
   },
 ];

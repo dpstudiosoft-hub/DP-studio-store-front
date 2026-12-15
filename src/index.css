@@ -20,11 +20,11 @@
 
 /*
  * Default Theme: "jade-mist" (Logo-Inspired Soft Mist Silk + Deep Petrol Teal + Botanical Jade)
- * Derived from DP Studio's cerulean blue & emerald green logo colors, softened for eye-soothing readability.
+ * Derived from DP Fashion's cerulean blue & emerald green logo colors, softened for eye-soothing readability.
  */
 :root,
 [data-palette="jade-mist"] {
-  /* Core 60 / 30 / 10 DP Studio Brand Tokens */
+  /* Core 60 / 30 / 10 DP Fashion Brand Tokens */
   --dp-paper: #F2F6F5;
   --dp-paper-elevated: #FAFDFC;
   --dp-paper-muted: #E3ECE9;
@@ -97,7 +97,7 @@
 
 /*
  * Alternate Logo-Inspired Theme: "cerulean-amber" (Slate Pearl + Deep Cerulean Slate + Soft Honey Amber)
- * Derived from DP Studio's cerulean blue & saffron amber logo colors.
+ * Derived from DP Fashion's cerulean blue & saffron amber logo colors.
  */
 [data-palette="cerulean-amber"] {
   --dp-paper: #F4F6F8;

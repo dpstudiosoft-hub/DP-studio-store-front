@@ -136,7 +136,7 @@ export function buildMockAgentAResponse(
         pattern: 'Floral Embroidery',
         material: 'Georgette',
         style: 'Pakistani Unstitched 3-Piece',
-        seoTags: ['georgette', 'three piece', 'dp studio', 'unstitched'],
+        seoTags: ['georgette', 'three piece', 'dp fashion', 'unstitched'],
         suggestedPriceBDT: 4650,
       },
     };

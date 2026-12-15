@@ -105,7 +105,7 @@ test('mockPlaceOrder throws when requested quantity exceeds stock', () => {
 
 test('mockStore protects core categories, saves promo codes, versions CMS, and tracks wishlist + analytics', () => {
   const initial = resetMockStore();
-  assert.throws(() => mockDeleteCategory('cat-georgette'), /Core DP Studio categories/i);
+  assert.throws(() => mockDeleteCategory('cat-georgette'), /Core DP Fashion categories/i);
 
   const customCat = mockSaveCategory({
     slug: 'bridal-three-piece',
