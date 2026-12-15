@@ -64,11 +64,11 @@ export const DEFAULT_CMS: SiteCMSConfig = {
   },
   paymentConfig: {
     codEnabled: true,
-    bkashEnabled: true,
+    bkashEnabled: false,
     bkashNumber: '',
-    nagadEnabled: true,
+    nagadEnabled: false,
     nagadNumber: '',
-    rocketEnabled: true,
+    rocketEnabled: false,
     rocketNumber: '',
     cardEnabled: false,
     methods: {
@@ -84,7 +84,7 @@ export const DEFAULT_CMS: SiteCMSConfig = {
         environmentMode: 'live',
       },
       bkash: {
-        enabled: true,
+        enabled: false,
         displayNameBn: 'বিকাশ (bKash)',
         displayNameEn: 'bKash Mobile Payment',
         accountNumber: '',
@@ -97,7 +97,7 @@ export const DEFAULT_CMS: SiteCMSConfig = {
         environmentMode: 'test',
       },
       nagad: {
-        enabled: true,
+        enabled: false,
         displayNameBn: 'নগদ (Nagad)',
         displayNameEn: 'Nagad Mobile Payment',
         accountNumber: '',
@@ -110,7 +110,7 @@ export const DEFAULT_CMS: SiteCMSConfig = {
         environmentMode: 'test',
       },
       rocket: {
-        enabled: true,
+        enabled: false,
         displayNameBn: 'রকেট (Rocket)',
         displayNameEn: 'Rocket (DBBL)',
         accountNumber: '',
