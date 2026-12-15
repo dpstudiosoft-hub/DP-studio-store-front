@@ -327,7 +327,7 @@ export function AdminPortal({
         fetchAdminCustomersPage({ page: 1, limit: 20, authToken: token }),
         fetchAdminTicketsPage({ page: 1, limit: 20, authToken: token }),
         fetchAdminAnalyticsReport({ fromIso: monthStartIso, toIso: todayEndIso, authToken: token }),
-        fetchCurrentAdminRole(authUser.uid).catch(() => null),
+        fetchCurrentAdminRole(authUser.uid, authUser.email || undefined, authUser.emailVerified).catch(() => null),
         fetchAdminAccounts().catch(() => [] as AdminAccountRecord[]),
         fetchAdminEmailLogs(25).catch(() => [] as EmailLogRecord[]),
       ]);
@@ -1344,7 +1344,7 @@ export function AdminPortal({
 
         ctx.fillStyle = canvasAccent;
         ctx.font = '600 18px sans-serif';
-        ctx.fillText('DP STUDIO · DIGITAL POINT FASHION', 36, canvas.height - 96);
+        ctx.fillText('DP FASHION · DIGITAL POINT FASHION', 36, canvas.height - 96);
 
         ctx.fillStyle = canvasLight;
         ctx.font = '600 28px serif';
@@ -1469,7 +1469,7 @@ export function AdminPortal({
                       required
                       value={adminEmailInput}
                       onChange={(e) => setAdminEmailInput(e.target.value)}
-                      placeholder="admin@dpstudio.com.bd"
+                      placeholder="admin@dpfashion.com"
                       className="atelier-input text-xs py-2"
                     />
                     <input

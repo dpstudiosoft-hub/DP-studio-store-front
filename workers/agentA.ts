@@ -102,7 +102,7 @@ export async function handleAgentA(
   if (body.action === 'test_connection') {
     const res = await generateWithFallback(ai, activeModel, {
       model: activeModel,
-      contents: 'Respond with one concise sentence confirming DP Studio Admin Agent A connectivity.',
+      contents: 'Respond with one concise sentence confirming DP Fashion Admin Agent A connectivity.',
     });
     return Response.json(
       {
@@ -123,7 +123,7 @@ export async function handleAgentA(
 
     const res = await generateWithFallback(ai, activeModel, {
       model: activeModel,
-      contents: `Generate bilingual Bangla and English luxury fashion e-commerce SEO metadata and product copy for DP Studio (New Digital Point, factory-direct Pakistani-inspired unstitched three-piece retailer in Bangladesh). Topic: "${topic}". Category: "${categoryName}".`,
+      contents: `Generate bilingual Bangla and English luxury fashion e-commerce SEO metadata and product copy for DP Fashion (New Digital Point, factory-direct Pakistani-inspired unstitched three-piece retailer in Bangladesh). Topic: "${topic}". Category: "${categoryName}".`,
       config: {
         responseMimeType: 'application/json',
         responseSchema: {
@@ -167,7 +167,7 @@ export async function handleAgentA(
       }
     }
     parts.push({
-      text: `Analyze this Pakistani-inspired three-piece fashion product for DP Studio Bangladesh. Category hint: ${body.categoryHint || 'Three Piece'}. Price hint BDT: ${body.priceHint || 3600}. Image URL: ${body.imageUrl || 'uploaded image'}. Return structured bilingual draft fields.`,
+      text: `Analyze this Pakistani-inspired three-piece fashion product for DP Fashion Bangladesh. Category hint: ${body.categoryHint || 'Three Piece'}. Price hint BDT: ${body.priceHint || 3600}. Image URL: ${body.imageUrl || 'uploaded image'}. Return structured bilingual draft fields.`,
     });
 
     const res = await generateWithFallback(ai, activeModel, {
@@ -236,7 +236,7 @@ export async function handleAgentA(
 
   const res = await generateWithFallback(ai, activeModel, {
     model: activeModel,
-    contents: `You are DP Studio's Admin Operations Agent A. Map the admin instruction to a single structured operation.
+    contents: `You are DP Fashion's Admin Operations Agent A. Map the admin instruction to a single structured operation.
 Catalog:
 ${catalogList}
 

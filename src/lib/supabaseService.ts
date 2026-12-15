@@ -500,7 +500,7 @@ const MOCK_UID_BLOCKLIST = new Set(['demo-admin-1', 'demo-cust-1', 'mock-admin-1
 export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
   if (!user || !user.email || !user.uid) return false;
   if (isMockUserObject(user) || MOCK_UID_BLOCKLIST.has(user.uid)) {
-    return isLocalMockModeEnabled() && (user.uid === 'demo-admin-1' || user.email === 'sakib.trisutro@gmail.com');
+    return isLocalMockModeEnabled() && user.uid === 'demo-admin-1';
   }
   if (!supabase) {
     return false;
@@ -508,12 +508,13 @@ export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
   try {
     const { data: uidData, error: uidError } = await supabase
       .from('admins')
-      .select('uid, email')
+      .select('uid, email, role')
       .eq('uid', user.uid);
 
     if (!uidError && uidData) {
       if (uidData.length === 1) {
-        return Boolean(uidData[0]?.uid);
+        const r = (uidData[0] as { role?: string }).role;
+        return r === 'super_admin' || r === 'admin';
       }
       if (uidData.length > 1) {
         return false;
@@ -523,12 +524,13 @@ export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
     if (user.emailVerified) {
       const { data: emailData, error: emailError } = await supabase
         .from('admins')
-        .select('uid, email')
+        .select('uid, email, role')
         .eq('email', user.email.toLowerCase());
 
       if (!emailError && emailData) {
         if (emailData.length === 1) {
-          return Boolean(emailData[0]?.uid);
+          const r = (emailData[0] as { role?: string }).role;
+          return r === 'super_admin' || r === 'admin';
         }
         if (emailData.length > 1) {
           return false;
@@ -2081,7 +2083,7 @@ export async function downloadOrderInvoicePdf(params: {
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
-  link.download = `DP-Studio-Invoice-${cleanNum}.pdf`;
+  link.download = `DP-Fashion-Invoice-${cleanNum}.pdf`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

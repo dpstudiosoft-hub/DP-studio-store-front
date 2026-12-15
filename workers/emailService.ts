@@ -44,32 +44,32 @@ export function renderOrderEmailTemplate(params: {
 
   const headingMap: Record<EmailTemplateKey, { subject: string; headline: string; intro: string }> = {
     order_placed: {
-      subject: `Order Received — ${order.orderNumber} | DP Studio`,
-      headline: 'Thank you for your retail order at DP Studio',
+      subject: `Order Received — ${order.orderNumber} | DP Fashion`,
+      headline: 'Thank you for your retail order at DP Fashion',
       intro: 'We have received your retail order and reserved your three-piece selection in our studio.',
     },
     payment_confirmed: {
-      subject: `Payment Confirmed — ${order.orderNumber} | DP Studio`,
+      subject: `Payment Confirmed — ${order.orderNumber} | DP Fashion`,
       headline: 'Your online payment is confirmed',
       intro: `Payment for order ${order.orderNumber} has been verified (${order.paymentTxId || order.paymentReference || 'Gateway verified'}).`,
     },
     order_confirmed: {
-      subject: `Order Confirmed — ${order.orderNumber} | DP Studio`,
+      subject: `Order Confirmed — ${order.orderNumber} | DP Fashion`,
       headline: 'Your order is confirmed for dispatch preparation',
       intro: 'Our factory dispatch desk has verified and confirmed your order.',
     },
     order_shipped: {
-      subject: `Order Shipped — ${order.orderNumber} | DP Studio`,
-      headline: 'Your DP Studio parcel is on the way',
+      subject: `Order Shipped — ${order.orderNumber} | DP Fashion`,
+      headline: 'Your DP Fashion parcel is on the way',
       intro: `Your order is dispatched toward ${order.city}. Please keep your phone reachable for the courier.`,
     },
     order_delivered: {
-      subject: `Order Delivered — ${order.orderNumber} | DP Studio`,
+      subject: `Order Delivered — ${order.orderNumber} | DP Fashion`,
       headline: 'Your order has been delivered',
-      intro: 'We hope you love your DP Studio three-piece ensemble. Uncut items are eligible for our 3-day exchange policy.',
+      intro: 'We hope you love your DP Fashion three-piece ensemble. Uncut items are eligible for our 3-day exchange policy.',
     },
     order_cancelled: {
-      subject: `Order Cancelled — ${order.orderNumber} | DP Studio`,
+      subject: `Order Cancelled — ${order.orderNumber} | DP Fashion`,
       headline: 'Order cancellation notice',
       intro: `Order ${order.orderNumber} has been marked as cancelled. Please contact our support desk if you have any questions.`,
     },
@@ -95,7 +95,7 @@ export function renderOrderEmailTemplate(params: {
   <body style="margin:0;padding:24px;background:#F7F7F4;font-family:Georgia,serif;color:#25282C;">
     <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid rgba(198,161,91,0.35);border-radius:10px;overflow:hidden;">
       <div style="background:#25282C;padding:20px 24px;color:#C6A15B;">
-        <div style="font-size:20px;font-weight:bold;letter-spacing:2px;">DP STUDIO</div>
+        <div style="font-size:20px;font-weight:bold;letter-spacing:2px;">DP FASHION</div>
         <div style="font-size:12px;color:#F7F7F4;margin-top:4px;">New Digital Point · Order ${escapeEmailHtml(order.orderNumber)}</div>
       </div>
       <div style="padding:24px;font-family:sans-serif;font-size:14px;line-height:1.6;">
@@ -212,7 +212,8 @@ export async function dispatchTransactionalEmail(params: {
     order: params.order,
     appUrl: params.appUrl || params.env.APP_URL,
   });
-  const fromAddress = (params.env.EMAIL_FROM || 'orders@dpstudio.example').trim();
+  const fromAddress = (params.env.EMAIL_FROM || 'orders@dpfashion.com').trim();
+  const senderName = (params.env.EMAIL_SENDER_NAME || 'DP Fashion').trim();
   const maxRetries = Math.max(0, Math.min(3, params.retries ?? 2));
   let attempts = 0;
   let lastError = '';
@@ -231,7 +232,7 @@ export async function dispatchTransactionalEmail(params: {
               Authorization: `Bearer ${params.env.RESEND_API_KEY!.trim()}`,
             },
             body: JSON.stringify({
-              from: `DP Studio <${fromAddress}>`,
+              from: `${senderName} <${fromAddress}>`,
               to: [recipient],
               subject,
               html,

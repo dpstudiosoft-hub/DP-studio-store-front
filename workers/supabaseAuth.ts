@@ -31,6 +31,7 @@ export interface WorkerEnv {
   POSTMARK_SERVER_TOKEN?: string;
   EMAIL_WEBHOOK_URL?: string;
   EMAIL_FROM?: string;
+  EMAIL_SENDER_NAME?: string;
   RATE_LIMITER?: WorkerRateLimiterBinding;
   ASSETS?: { fetch: (request: Request | string) => Promise<Response> };
 }
@@ -252,14 +253,41 @@ export async function verifyAdminRole(
   }
   if (!hasSupabaseServiceRole(env)) return null;
 
-  const rows = await supabaseRestSelect(
+  const uidRows = await supabaseRestSelect(
     'admins',
-    `select=uid,role&uid=eq.${encodeURIComponent(user.uid)}&limit=1`,
+    `select=uid,role&uid=eq.${encodeURIComponent(user.uid)}&limit=2`,
     env
   ).catch(() => []);
-  if (!rows.length) return null;
-  const role = String(rows[0].role || 'admin');
-  return role === 'super_admin' ? 'super_admin' : 'admin';
+
+  if (uidRows.length === 1) {
+    const rawRole = String(uidRows[0]?.role || '');
+    if (rawRole === 'super_admin') return 'super_admin';
+    if (rawRole === 'admin') return 'admin';
+    return null;
+  }
+  if (uidRows.length > 1) {
+    return null;
+  }
+
+  if (user.email && user.emailVerified) {
+    const emailRows = await supabaseRestSelect(
+      'admins',
+      `select=uid,role&email=eq.${encodeURIComponent(user.email.toLowerCase())}&limit=2`,
+      env
+    ).catch(() => []);
+
+    if (emailRows.length === 1) {
+      const rawRole = String(emailRows[0]?.role || '');
+      if (rawRole === 'super_admin') return 'super_admin';
+      if (rawRole === 'admin') return 'admin';
+      return null;
+    }
+    if (emailRows.length > 1) {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 export async function verifyAdminAccess(

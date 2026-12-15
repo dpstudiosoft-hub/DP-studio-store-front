@@ -1359,7 +1359,7 @@ export default function App() {
                         letterSpacing="2.2px"
                       >
                         <textPath href="#dpStampCircle">
-                          DP STUDIO • OWN FACTORY • 3-PIECE •
+                          DP FASHION • OWN FACTORY • 3-PIECE •
                         </textPath>
                       </text>
                     </svg>
@@ -1832,7 +1832,7 @@ export default function App() {
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-12">
             <div className="space-y-2 border-b border-dp-ink/12 pb-6">
               <p className="text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
-                DP STUDIO · {lang === 'bn' ? 'থ্রি-পিস কালেকশন' : 'Unstitched Three Piece'}
+                DP FASHION · {lang === 'bn' ? 'থ্রি-পিস কালেকশন' : 'Unstitched Three Piece'}
               </p>
               <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'সকল ফ্যাব্রিক ও কারুকাজ কালেকশন' : 'Collections Directory'}
@@ -1930,7 +1930,7 @@ export default function App() {
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 border-b border-dp-ink/12 pb-6">
               <div className="space-y-1.5">
                 <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                  DP STUDIO · {lang === 'bn' ? 'রিটেল থ্রি-পিস ক্যাটালগ' : 'Retail Three-Piece Catalog'}
+                  DP FASHION · {lang === 'bn' ? 'রিটেল থ্রি-পিস ক্যাটালগ' : 'Retail Three-Piece Catalog'}
                 </div>
                 <div className="flex items-baseline gap-3">
                   <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
@@ -2261,7 +2261,7 @@ export default function App() {
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-dp-ink/12 pb-5">
               <div className="space-y-1">
                 <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                  DP STUDIO · {t(lang, 'navWishlist')}
+                  DP FASHION · {t(lang, 'navWishlist')}
                 </div>
                 <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
                   {t(lang, 'wishlistTitle')} ({wishlistProducts.length})
@@ -2382,7 +2382,7 @@ export default function App() {
           {route === 'not_found' && (
             <section className="max-w-3xl mx-auto px-6 py-24 text-center space-y-6">
               <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
-                DP STUDIO · 404
+                DP FASHION · 404
               </div>
               <h1 className="font-display text-3xl sm:text-5xl font-semibold text-dp-ink">
                 {lang === 'bn' ? 'পৃষ্ঠাটি খুঁজে পাওয়া যায়নি' : 'Page Not Found'}

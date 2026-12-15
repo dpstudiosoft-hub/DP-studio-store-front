@@ -972,7 +972,7 @@ async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): Promise<
     status: 200,
     headers: {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="DP-Studio-Invoice-${verifiedOrder.orderNumber}.pdf"`,
+      'Content-Disposition': `attachment; filename="DP-Fashion-Invoice-${verifiedOrder.orderNumber}.pdf"`,
       'Cache-Control': 'private, no-store',
     },
   });

@@ -48,7 +48,7 @@ export function buildOrderInvoicePdfBytes(
     contactAddress?: string;
   }
 ): Uint8Array {
-  const brandName = sanitizePdfAscii(brand?.brandName || 'DP Studio');
+  const brandName = sanitizePdfAscii(brand?.brandName || 'DP Fashion');
   const invoiceNumber = sanitizePdfAscii(order.invoiceNumber || `INV-${order.orderNumber}`);
   const orderDate = sanitizePdfAscii(
     order.createdAt ? new Date(order.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)
@@ -197,13 +197,13 @@ export function buildOrderInvoicePdfBytes(
   const footerLine = [
     brandName,
     brand?.contactPhone || '+880 1700-000000',
-    brand?.contactEmail || 'hello@dpstudio.example',
+    brand?.contactEmail || 'hello@dpfashion.example',
   ]
     .filter(Boolean)
     .join('  |  ');
   drawRule(66, 0.5, [0.85, 0.82, 0.75]);
   drawText(footerLine, 44, 52, { size: 8, r: 0.4, g: 0.38, b: 0.35 });
-  drawText('Thank you for choosing DP Studio — New Digital Point.', 44, 39, {
+  drawText('Thank you for choosing DP Fashion — New Digital Point.', 44, 39, {
     size: 8.5,
     r: 0.56,
     g: 0.43,

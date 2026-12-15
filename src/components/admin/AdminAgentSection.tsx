@@ -493,7 +493,7 @@ export function AdminAgentSection({
               />
               <a
                 href={videoUrl}
-                download="dp-studio-promo-reel.webm"
+                download="dp-fashion-promo-reel.webm"
                 className="inline-block text-xs text-dp-accent-deep hover:text-dp-ink underline"
               >
                 Download Promo Reel (.webm)

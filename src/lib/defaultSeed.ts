@@ -149,7 +149,7 @@ export const DEFAULT_CMS: SiteCMSConfig = {
       'ডেলিভারি গ্রহণের ৩ দিনের মধ্যে অব্যবহৃত, না-কাটা (Uncut) এবং অক্ষত ট্যাগসহ আনস্টিচড থ্রি-পিস ডিফেক্ট বা কালার mismatch সংক্রান্ত কারণে এক্সচেঞ্জ করা যাবে।',
     returnsPolicyEn:
       'Uncut, unwashed unstitched three-piece sets with original tags intact are eligible for exchange or return within 3 days of receipt in case of manufacturing defects or shade mismatch.',
-    contactEmail: 'hello@dpstudio.example',
+    contactEmail: 'hello@dpfashion.example',
     contactPhone: '+880 1700-000000',
     contactAddressBn: 'নিউ ডিজিটাল পয়েন্ট ফ্যাক্টরি ও রিটেল স্টুডিও, ঢাকা, বাংলাদেশ',
     contactAddressEn: 'DP Fashion Factory & Retail Desk, Dhaka, Bangladesh',

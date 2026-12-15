@@ -15,7 +15,7 @@ test('buildMockAgentAResponse supports test_connection, generate_seo, and price/
   });
   assert.equal(seo.ok, true);
   assert.ok(seo.seoPack?.seoTitle.includes('Royal Silk Three-Piece'));
-  assert.ok(seo.seoPack?.tags.includes('dpstudio'));
+  assert.ok(seo.seoPack?.tags.includes('dpfashion'));
 
   const priceCmd = buildMockAgentAResponse({
     action: 'cms_command',

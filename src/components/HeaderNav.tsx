@@ -110,7 +110,7 @@ export function HeaderNav({
             >
               <LogoSlot
                 logoImageUrl={cms.logoImageUrl}
-                brandName={cms.logoText || 'DP STUDIO'}
+                brandName={cms.logoText || 'DP FASHION'}
                 subline="New Digital Point"
                 surface="paper"
                 size="sm"
@@ -226,7 +226,7 @@ export function HeaderNav({
           <div className="px-6 py-5 flex items-center justify-between border-b border-dp-on-dark/12">
             <LogoSlot
               logoImageUrl={cms.logoImageUrl}
-              brandName={cms.logoText || 'DP STUDIO'}
+              brandName={cms.logoText || 'DP FASHION'}
               subline="New Digital Point"
               surface="ink"
               size="sm"

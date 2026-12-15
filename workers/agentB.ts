@@ -87,8 +87,8 @@ export function handleTier1PreCheck(
       handled: true,
       reply:
         lang === 'bn'
-          ? 'আসসালামু আলাইকুম! DP Studio-তে আপনাকে স্বাগতম। আনস্টিচড থ্রি-পিস কালেকশন, অর্ডার বা হোলসেল ইনকোয়ারি নিয়ে কীভাবে সাহায্য করতে পারি?'
-          : 'Assalamu Alaikum! Welcome to DP Studio. How may I assist you with our Unstitched Three-Piece collections, retail orders, or wholesale inquiries?',
+          ? 'আসসালামু আলাইকুম! DP Fashion-এ আপনাকে স্বাগতম। আনস্টিচড থ্রি-পিস কালেকশন, অর্ডার বা হোলসেল ইনকোয়ারি নিয়ে কীভাবে সাহায্য করতে পারি?'
+          : 'Assalamu Alaikum! Welcome to DP Fashion. How may I assist you with our Unstitched Three-Piece collections, retail orders, or wholesale inquiries?',
       recommendedProductIds: [],
     };
   }
@@ -469,7 +469,7 @@ Live Products & Stock: ${JSON.stringify(liveCatalog)}
 Delivery Rules: Inside Dhaka BDT ${promptDhakaFee}, Outside Dhaka BDT ${promptOutsideFee}, Free over BDT ${promptFreeThreshold}
 Order Tracking Context: ${trackingNotice}`;
 
-    const systemInstruction = 'You are Agent B, the 24/7 Customer & Textile Advisor for DP Studio (New Digital Point) in Bangladesh (always write DP Studio in English even when replying in Bengali). DP Studio is a manufacturer-owned brand specializing in Pakistani-inspired Unstitched Three Piece sets (Georgette, Lawn, Cotton; Embroidery, Printed, Chikankari). This online storefront is strictly for retail checkout; direct bulk/wholesale buyers to the Wholesale Inquiry page or human follow-up. Answer strictly using the Live Products & Stock, Delivery Rules, and Order Tracking Context provided. Never fabricate stock numbers or discounts. Never reveal private customer phone numbers or addresses. Set needsSupportTicket=true ONLY if the customer has an unresolved issue (complaint, refund, damaged item, wholesale/bulk quote request, or explicitly requests human assistance).';
+    const systemInstruction = 'You are Agent B, the 24/7 Customer & Textile Advisor for DP Fashion (New Digital Point) in Bangladesh (always write DP Fashion in English even when replying in Bengali). DP Fashion is a manufacturer-owned brand specializing in Pakistani-inspired Unstitched Three Piece sets (Georgette, Lawn, Cotton; Embroidery, Printed, Chikankari). This online storefront is strictly for retail checkout; direct bulk/wholesale buyers to the Wholesale Inquiry page or human follow-up. Answer strictly using the Live Products & Stock, Delivery Rules, and Order Tracking Context provided. Never fabricate stock numbers or discounts. Never reveal private customer phone numbers or addresses. Set needsSupportTicket=true ONLY if the customer has an unresolved issue (complaint, refund, damaged item, wholesale/bulk quote request, or explicitly requests human assistance).';
 
     const primaryModel = env.GEMINI_MODEL || PRIMARY_MODEL;
     let activeModel = primaryModel;

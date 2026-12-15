@@ -411,7 +411,7 @@ export async function handleAdminMutationOrQuery(
     }
     if (existing.is_core) {
       return Response.json(
-        { error: 'Core DP Studio categories cannot be deleted.' },
+        { error: 'Core DP Fashion categories cannot be deleted.' },
         { status: 400 }
       );
     }

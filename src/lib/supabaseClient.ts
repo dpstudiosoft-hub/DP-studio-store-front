@@ -29,7 +29,7 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
-export const supabase: SupabaseClient | null = isSupabaseConfigured()
+export let supabase: SupabaseClient | null = isSupabaseConfigured()
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
@@ -38,6 +38,10 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured()
       },
     })
   : null;
+
+export function setTestSupabaseClient(client: SupabaseClient | null): void {
+  supabase = client;
+}
 
 export function toAppAuthUser(user: User, accessToken?: string): AppAuthUser {
   const meta = (user.user_metadata || {}) as Record<string, unknown>;

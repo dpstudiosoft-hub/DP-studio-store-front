@@ -13,7 +13,7 @@ export interface LogoSlotProps {
 /**
  * Single-file modular Logo Slot for DP Fashion (New Digital Point).
  * Faithful vector rendering of the faceted "dp" mark with floating pixel accents,
- * paired with "DP STUDIO" editorial serif typography.
+ * paired with "DP FASHION" editorial serif typography.
  * Keeping the logo in one dedicated file allows effortless swapping later.
  */
 export function LogoSlot({

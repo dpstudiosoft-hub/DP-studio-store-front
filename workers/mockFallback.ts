@@ -156,15 +156,15 @@ export function buildMockAgentAResponse(
       mock: true,
       model,
       seoPack: {
-        titleBn: `DP Studio ${topic} — ফ্যাক্টরি এডিশন`,
-        titleEn: `${topic} — DP Studio Edition`,
+        titleBn: `DP Fashion ${topic} — ফ্যাক্টরি এডিশন`,
+        titleEn: `${topic} — DP Fashion Edition`,
         subtitleBn: `${catName} কালেকশনের নিখুঁত কারুকাজ ও আধুনিক আভিজাত্য`,
         subtitleEn: `Factory-direct ${catName} craftsmanship with tailored drape`,
-        descriptionBn: `DP Studio-এর "${topic}" তৈরি হয়েছে নিজস্ব কারখানার বাছাইকৃত কাপড় ও সূক্ষ্ম নকশায়।`,
-        descriptionEn: `Designed for modern occasions in Bangladesh, "${topic}" blends factory-direct quality with Pakistani-inspired unstitched artistry from DP Studio.`,
-        seoTitle: `${topic} | DP Studio Bangladesh`,
-        seoDescription: `Shop ${topic} from DP Studio's ${catName} collection with nationwide retail delivery across Bangladesh.`,
-        tags: cleanSlugWords.length > 0 ? [...cleanSlugWords, 'dpstudio'] : ['dpstudio', 'threepiece', 'unstitched'],
+        descriptionBn: `DP Fashion-এর "${topic}" তৈরি হয়েছে নিজস্ব কারখানার বাছাইকৃত কাপড় ও সূক্ষ্ম নকশায়।`,
+        descriptionEn: `Designed for modern occasions in Bangladesh, "${topic}" blends factory-direct quality with Pakistani-inspired unstitched artistry from DP Fashion.`,
+        seoTitle: `${topic} | DP Fashion Bangladesh`,
+        seoDescription: `Shop ${topic} from DP Fashion's ${catName} collection with nationwide retail delivery across Bangladesh.`,
+        tags: cleanSlugWords.length > 0 ? [...cleanSlugWords, 'dpfashion'] : ['dpfashion', 'threepiece', 'unstitched'],
       },
     };
   }
@@ -431,7 +431,7 @@ export function buildMockAgentBResponse(
     reply =
       lang === 'bn'
         ? `আপনার বিষয়টি গুরুত্বসহকারে গ্রহণ করা হয়েছে এবং আমাদের টিমের জন্য একটি টিকিট (${ticketId}) তৈরি করা হয়েছে। হোলসেল বা বাল্ক অনুসন্ধানের জন্য আমাদের হোলসেল পেজ থেকেও সরাসরি যোগাযোগ করতে পারেন।`
-        : `Thank you for reaching out. We have opened ticket ${ticketId} for our DP Studio team to follow up promptly. For boutique/bulk wholesale orders, you can also submit details on our Wholesale Inquiry page.`;
+        : `Thank you for reaching out. We have opened ticket ${ticketId} for our DP Fashion team to follow up promptly. For boutique/bulk wholesale orders, you can also submit details on our Wholesale Inquiry page.`;
   } else if (/(delivery|shipping|charge|cod|bkash|nagad|ডেলিভারি|চার্জ|বিকাশ)/i.test(q)) {
     reply =
       lang === 'bn'
@@ -440,8 +440,8 @@ export function buildMockAgentBResponse(
   } else {
     reply =
       lang === 'bn'
-        ? `DP Studio-তে আপনার পছন্দের জন্য এই আনস্টিচড থ্রি-পিসগুলো বর্তমানে স্টকে রয়েছে:\n${lines}\n\nঢাকায় ডেলিভারি ৳ ${dhakaFee} এবং ৳ ${freeThreshold.toLocaleString()}+ অর্ডারে ফ্রি ডেলিভারি।`
-        : `Here are matching Unstitched Three-Piece sets currently in stock at DP Studio:\n${lines}\n\nInside Dhaka delivery is BDT ${dhakaFee} (free over BDT ${freeThreshold.toLocaleString()}).`;
+        ? `DP Fashion-এ আপনার পছন্দের জন্য এই আনস্টিচড থ্রি-পিসগুলো বর্তমানে স্টকে রয়েছে:\n${lines}\n\nঢাকায় ডেলিভারি ৳ ${dhakaFee} এবং ৳ ${freeThreshold.toLocaleString()}+ অর্ডারে ফ্রি ডেলিভারি।`
+        : `Here are matching Unstitched Three-Piece sets currently in stock at DP Fashion:\n${lines}\n\nInside Dhaka delivery is BDT ${dhakaFee} (free over BDT ${freeThreshold.toLocaleString()}).`;
   }
 
   return {

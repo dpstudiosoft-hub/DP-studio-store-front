@@ -26,7 +26,7 @@ export function Footer({ lang, cms, onNavigate, isAdmin }: FooterProps) {
             >
               <LogoSlot
                 logoImageUrl={cms.logoImageUrl}
-                brandName={cms.logoText || 'DP STUDIO'}
+                brandName={cms.logoText || 'DP FASHION'}
                 subline="New Digital Point"
                 surface="ink"
                 size="md"

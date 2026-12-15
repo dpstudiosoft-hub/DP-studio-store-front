@@ -358,7 +358,7 @@ function readPersistedState(): MockDatabaseState {
         const parsed = JSON.parse(raw) as Partial<MockDatabaseState>;
         const defaults = createInitialMockDatabase();
         const loadedCms = parsed.cms || defaults.cms;
-        if (loadedCms.brandNameEn === 'DP Fashion' || loadedCms.logoText === 'DP STUDIO' || !loadedCms.logoImageUrl || loadedCms.logoImageUrl === '') {
+        if (!loadedCms.brandNameEn || loadedCms.brandNameEn.includes('DP') || !loadedCms.logoImageUrl || loadedCms.logoImageUrl === '') {
           loadedCms.brandNameEn = 'DP Fashion';
           loadedCms.brandNameBn = 'DP Fashion';
           loadedCms.logoText = 'DP FASHION';

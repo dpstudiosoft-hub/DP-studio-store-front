@@ -22,7 +22,7 @@ export function BrandLogoMark({
   return (
     <LogoSlot
       logoImageUrl={logoImageUrl}
-      brandName={brandName || 'DP STUDIO'}
+      brandName={brandName || 'DP FASHION'}
       surface={surface}
       size={size}
       showSubline={size === 'lg' || size === 'xl'}
