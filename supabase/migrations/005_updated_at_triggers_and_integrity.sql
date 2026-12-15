@@ -39,7 +39,7 @@ begin
       tbl
     );
   end loop;
-end $$;
+end; $;
 
 -- Additional domain constraints
 do $$
@@ -73,4 +73,4 @@ begin
       add constraint order_tracking_item_count_chk
       check (item_count >= 1);
   end if;
-end $$;
+end; $;
