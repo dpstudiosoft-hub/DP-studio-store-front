@@ -71,6 +71,23 @@ export function handleTier1PreCheck(
     dhakaDeliveryFee?: number;
     outsideDhakaDeliveryFee?: number;
     freeShippingThreshold?: number;
+  },
+  paymentConfig?: {
+    codEnabled?: boolean;
+    bkashEnabled?: boolean;
+    bkashNumber?: string;
+    nagadEnabled?: boolean;
+    nagadNumber?: string;
+    rocketEnabled?: boolean;
+    rocketNumber?: string;
+    cardEnabled?: boolean;
+    methods?: Record<string, {
+      enabled?: boolean;
+      accountNumber?: string;
+      apiConnectionStatus?: string;
+      displayNameBn?: string;
+      displayNameEn?: string;
+    }>;
   }
 ): { handled: boolean; reply?: string; recommendedProductIds?: string[] } {
   // Skip Tier 1 and go to LLM whenever product search, stock check, pricing, or order status/confirmation is needed
@@ -121,10 +138,42 @@ export function handleTier1PreCheck(
     };
   }
 
-  // Payment claims must reflect the live CMS configuration. Never advertise an
-  // unconfigured wallet or card gateway from a static Tier 1 response.
+  // Payment claims must reflect live CMS settings, not a hard-coded list.
   if (/bkash|nagad|rocket|cod|cash|card|payment|বিকাশ|নগদ|রকেট|ক্যাশ|পেমেন্ট/.test(normalizedMessage)) {
-    return { handled: false };
+    if (!paymentConfig) return { handled: false };
+
+    const methods: string[] = [];
+    const settings = paymentConfig.methods || {};
+    const cod = settings.cod;
+    if (paymentConfig.codEnabled === true && cod?.enabled !== false) {
+      methods.push(lang === 'bn' ? (cod?.displayNameBn || 'ক্যাশ অন ডেলিভারি (COD)') : (cod?.displayNameEn || 'Cash on Delivery (COD)'));
+    }
+    const walletMethods = [
+      { key: 'bkash', enabled: paymentConfig.bkashEnabled, number: paymentConfig.bkashNumber, bn: 'বিকাশ', en: 'bKash' },
+      { key: 'nagad', enabled: paymentConfig.nagadEnabled, number: paymentConfig.nagadNumber, bn: 'নগদ', en: 'Nagad' },
+      { key: 'rocket', enabled: paymentConfig.rocketEnabled, number: paymentConfig.rocketNumber, bn: 'রকেট', en: 'Rocket' },
+    ];
+    for (const wallet of walletMethods) {
+      const setting = settings[wallet.key];
+      const accountNumber = setting?.accountNumber || wallet.number || '';
+      if (wallet.enabled === true && setting?.enabled !== false && accountNumber.trim()) {
+        methods.push(lang === 'bn' ? (setting?.displayNameBn || wallet.bn) : (setting?.displayNameEn || wallet.en));
+      }
+    }
+    const card = settings.card;
+    if (paymentConfig.cardEnabled === true && card?.enabled === true && card.apiConnectionStatus === 'configured') {
+      methods.push(lang === 'bn' ? (card.displayNameBn || 'কার্ড পেমেন্ট') : (card.displayNameEn || 'Card payment'));
+    }
+
+    const reply = methods.length
+      ? (lang === 'bn'
+          ? `বর্তমানে আমরা এই পেমেন্ট পদ্ধতিগুলো গ্রহণ করছি: ${methods.join('، ')}।`
+          : `Currently available payment methods: ${methods.join(', ')}.`)
+      : (lang === 'bn'
+          ? 'দুঃখিত, বর্তমানে কোনো পেমেন্ট পদ্ধতি কনফিগার করা নেই। অর্ডার করার আগে আমাদের টিমের সঙ্গে যোগাযোগ করুন।'
+          : 'Sorry, no payment method is currently configured. Please contact our team before placing an order.');
+
+    return { handled: true, reply, recommendedProductIds: [] };
   }
 
   return { handled: false };
@@ -334,7 +383,7 @@ export async function handleAgentB(
     };
   }
 
-  const tier1Result = handleTier1PreCheck(normalized, lang, tier1Fees);
+  const tier1Result = handleTier1PreCheck(normalized, lang, tier1Fees, preCatalog?.cmsData?.paymentConfig as Parameters<typeof handleTier1PreCheck>[3]);
   if (tier1Result.handled) {
     return Response.json({
       ok: true,
