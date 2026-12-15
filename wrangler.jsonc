@@ -49,6 +49,8 @@
     "ALLOWED_ORIGINS": "https://dpfashion.com",
     "STAGING_HOSTNAMES": "",
     "EMAIL_FROM": "no-reply@mail.trisutro.bond",
-    "EMAIL_SENDER_NAME": "DP Fashion"
+    "EMAIL_SENDER_NAME": "DP Fashion",
+    "SUPABASE_URL": "https://tyeebvrgypbjcuivyezz.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_fXeib1YdArzr5DjEOXwtmw_jFrdJJzq"
   }
 }
