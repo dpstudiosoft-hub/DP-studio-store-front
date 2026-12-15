@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { buildSafeAuthRedirectUrl } from './domainConfig';
 
 export interface AppAuthUser {
   uid: string;
@@ -92,13 +93,22 @@ export function toAppAuthUser(user: User, accessToken?: string): AppAuthUser {
   };
 }
 
+function getSafeClientRedirectUrl(redirectPath: string): string | undefined {
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const configuredAppUrl =
+    typeof metaEnv.VITE_APP_URL === 'string' ? metaEnv.VITE_APP_URL : undefined;
+  return buildSafeAuthRedirectUrl({
+    redirectPath,
+    currentOrigin,
+    configuredAppUrl,
+  });
+}
+
 export async function signInWithSupabaseGoogle(redirectPath = '/'): Promise<void> {
   if (!supabase) {
     throw new Error('Supabase Auth is not configured in this environment.');
   }
-  const cleanPath = redirectPath.startsWith('/') ? redirectPath : `/${redirectPath}`;
-  const redirectTo =
-    typeof window !== 'undefined' ? `${window.location.origin}${cleanPath}` : undefined;
+  const redirectTo = getSafeClientRedirectUrl(redirectPath);
 
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
@@ -126,27 +136,81 @@ export async function signInWithSupabaseEmailPassword(
 export async function signUpWithSupabaseEmailPassword(
   email: string,
   password: string,
-  fullName?: string
+  fullName?: string,
+  redirectPath = '/account'
 ): Promise<{ needsEmailConfirmation: boolean; user: AppAuthUser | null }> {
   if (!supabase) {
     throw new Error('Supabase Auth is not configured in this environment.');
   }
+  const emailRedirectTo = getSafeClientRedirectUrl(redirectPath);
+  const cleanName = fullName?.trim().slice(0, 120);
+  const options: {
+    emailRedirectTo?: string;
+    data?: { full_name: string };
+  } = {};
+  if (emailRedirectTo) options.emailRedirectTo = emailRedirectTo;
+  if (cleanName) options.data = { full_name: cleanName };
+
   const { data, error } = await supabase.auth.signUp({
     email: email.trim(),
     password,
-    options: fullName?.trim()
-      ? {
-          data: {
-            full_name: fullName.trim().slice(0, 120),
-          },
-        }
-      : undefined,
+    options: Object.keys(options).length > 0 ? options : undefined,
   });
   if (error) throw new Error(error.message);
   return {
     needsEmailConfirmation: !data.session,
     user: data.user ? toAppAuthUser(data.user, data.session?.access_token) : null,
   };
+}
+
+export async function requestSupabasePasswordReset(
+  email: string,
+  redirectPath = '/account'
+): Promise<void> {
+  if (!supabase) {
+    throw new Error('Supabase Auth is not configured in this environment.');
+  }
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  const redirectTo = getSafeClientRedirectUrl(redirectPath);
+  const { error } = await supabase.auth.resetPasswordForEmail(
+    cleanEmail,
+    redirectTo ? { redirectTo } : undefined
+  );
+  if (error) throw new Error(error.message);
+}
+
+export async function updateSupabasePassword(newPassword: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Supabase Auth is not configured in this environment.');
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('New password must be at least 6 characters.');
+  }
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) throw new Error(error.message);
+}
+
+export async function resendSupabaseSignupConfirmation(
+  email: string,
+  redirectPath = '/account'
+): Promise<void> {
+  if (!supabase) {
+    throw new Error('Supabase Auth is not configured in this environment.');
+  }
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  const emailRedirectTo = getSafeClientRedirectUrl(redirectPath);
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: cleanEmail,
+    options: emailRedirectTo ? { emailRedirectTo } : undefined,
+  });
+  if (error) throw new Error(error.message);
 }
 
 export async function signOutSupabase(): Promise<void> {

@@ -385,6 +385,7 @@ export default function App() {
   const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [adminName, setAdminName] = useState<string | null>(null);
+  const [passwordRecoveryActive, setPasswordRecoveryActive] = useState(false);
 
   useEffect(() => {
     try {
@@ -567,13 +568,17 @@ export default function App() {
         }
       });
 
-      const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'PASSWORD_RECOVERY') {
+          setPasswordRecoveryActive(true);
+        }
         if (session?.user) {
           hasLiveSupabaseUser = true;
           if (mockAllowed) setMockSessionRole('none');
           void syncSignedInUser(toAppAuthUser(session.user, session.access_token));
         } else {
           hasLiveSupabaseUser = false;
+          setPasswordRecoveryActive(false);
           void syncSignedInUser(mockAllowed ? getMockSessionUser() : null);
         }
       });
@@ -602,6 +607,7 @@ export default function App() {
     setCustomerOrders([]);
     setIsAdminUser(false);
     setAdminName(null);
+    setPasswordRecoveryActive(false);
     setWishlistIds(readGuestWishlist());
   }, []);
 
@@ -663,6 +669,10 @@ export default function App() {
         ? 'category'
         : route;
 
+    const metaEnv = (import.meta as { env?: Record<string, unknown> }).env ?? {};
+    const stagingHostnames =
+      typeof metaEnv.VITE_STAGING_HOSTNAMES === 'string' ? metaEnv.VITE_STAGING_HOSTNAMES : '';
+
     const seo = buildRouteSeo({
       route: seoRoute,
       lang,
@@ -672,6 +682,7 @@ export default function App() {
       activeProduct,
       activePromo: route === 'promo' ? promoPages[0] || null : null,
       activeCategory: activeCategoryForSeo,
+      stagingHostnames,
     });
 
     document.title = seo.title;
@@ -2358,6 +2369,8 @@ export default function App() {
               authUser={authUser}
               customerOrders={customerOrders}
               wishlistProducts={wishlistProducts}
+              passwordRecoveryActive={passwordRecoveryActive}
+              onClearPasswordRecovery={() => setPasswordRecoveryActive(false)}
               onOpenProduct={handleOpenProduct}
               onToggleWishlist={handleToggleWishlist}
               onProfileUpdated={(updated) => setCustomer(updated)}
@@ -2371,6 +2384,20 @@ export default function App() {
               authUser={authUser}
               isAdmin={isAdminUser}
               adminName={adminName}
+              passwordRecoveryActive={passwordRecoveryActive}
+              onClearPasswordRecovery={() => setPasswordRecoveryActive(false)}
+              onRefreshAuthState={async () => {
+                if (supabase) {
+                  const { data } = await supabase.auth.getSession();
+                  if (data.session?.user) {
+                    await syncSignedInUser(
+                      toAppAuthUser(data.session.user, data.session.access_token)
+                    );
+                    return;
+                  }
+                }
+                await syncSignedInUser(authUser);
+              }}
               onAdminLogout={handleLogout}
               onStorefrontDataChanged={handleStorefrontDataChanged}
               onPreviewCmsDraft={(draft) => {

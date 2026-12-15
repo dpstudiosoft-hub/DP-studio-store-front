@@ -49,12 +49,12 @@ import {
   type ProductVariant,
   type PromoCode,
 } from '../src/lib/commerce';
+import { DEFAULT_CATEGORIES, DEFAULT_PRODUCTS, DEFAULT_PROMO_CODES, DEFAULT_PROMO_PAGES } from '../src/lib/defaultSeed';
 import {
-  DEFAULT_CATEGORIES,
-  DEFAULT_PRODUCTS,
-  DEFAULT_PROMO_CODES,
-  DEFAULT_PROMO_PAGES,
-} from '../src/lib/defaultSeed';
+  parseOriginAllowlist,
+  resolveCanonicalAppOrigin,
+  resolveConfiguredSenderEmail,
+} from '../src/lib/domainConfig';
 import { buildRobotsTxt, buildXmlSitemap } from '../src/lib/seo';
 
 const NO_STORE_HEADERS = {
@@ -80,10 +80,7 @@ const workerAnalyticsBuffer: BufferedAnalyticsEvent[] = [];
 
 function resolveCorsHeaders(request: Request, env: WorkerEnv): Record<string, string> {
   const origin = request.headers.get('Origin');
-  const allowedList = (env.ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const allowedList = parseOriginAllowlist(env.ALLOWED_ORIGINS || env.ALLOWED_ORIGIN);
 
   const reqOrigin = new URL(request.url).origin;
   const allowOrigin =
@@ -807,7 +804,7 @@ async function handleOrderPlace(
     placedOrder.invoiceNumber = `INV-${placedOrder.orderNumber}`;
   }
 
-  const appOrigin = (env.APP_URL || new URL(request.url).origin).replace(/\/+$/, '');
+  const appOrigin = resolveCanonicalAppOrigin(request.url, env.APP_URL);
 
   if (placedOrder.customerEmail && !rpcRes.data.duplicate) {
     const emailTask = dispatchTransactionalEmail({
@@ -1468,8 +1465,11 @@ export async function handleWorkerRequest(
     'local';
 
   if (url.pathname === '/robots.txt' && request.method === 'GET') {
+    const stagingHosts = [env.STAGING_HOSTNAMES, env.APPROVED_PREVIEW_HOSTS]
+      .filter(Boolean)
+      .join(',');
     return attachCors(
-      new Response(buildRobotsTxt(url.origin), {
+      new Response(buildRobotsTxt(url.origin, stagingHosts), {
         status: 200,
         headers: {
           'Content-Type': 'text/plain; charset=utf-8',
@@ -1546,9 +1546,10 @@ export async function handleWorkerRequest(
         geminiModel: env.GEMINI_MODEL || 'gemini-4-hydrogen',
         sslcommerz: getSslCommerzConfigStatus(env),
         emailConfigured: Boolean(
-          (env.RESEND_API_KEY || '').trim() ||
-            (env.POSTMARK_SERVER_TOKEN || '').trim() ||
-            (env.EMAIL_WEBHOOK_URL || '').trim()
+          resolveConfiguredSenderEmail(env.EMAIL_FROM) &&
+            ((env.RESEND_API_KEY || '').trim() ||
+              (env.POSTMARK_SERVER_TOKEN || '').trim() ||
+              (env.EMAIL_WEBHOOK_URL || '').trim())
         ),
       }),
       cors
@@ -1726,6 +1727,23 @@ export async function handleWorkerRequest(
 
   if (url.pathname === '/api/analytics/summary' && request.method === 'GET') {
     return attachCors(await handleAnalyticsSummary(request, env), cors);
+  }
+
+  if (url.pathname === '/api/admin/bootstrap-super-admin') {
+    const rl = await checkDistributedRateLimit({
+      ip,
+      bucket: 'admin-bootstrap',
+      max: 10,
+      windowSeconds: 60,
+      env,
+      ctx,
+    });
+    if (!rl.allowed) {
+      return attachCors(
+        rateLimitExceededResponse(rl, 'Too many bootstrap attempts.', NO_STORE_HEADERS),
+        cors
+      );
+    }
   }
 
   if (url.pathname.startsWith('/api/admin/')) {

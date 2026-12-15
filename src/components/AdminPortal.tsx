@@ -53,11 +53,14 @@ import {
   type TrackingConfig,
 } from '../lib/commerce';
 import {
+  requestSupabasePasswordReset,
   signInWithSupabaseEmailPassword,
   signInWithSupabaseGoogle,
+  updateSupabasePassword,
   type AppAuthUser,
 } from '../lib/supabaseClient';
 import {
+  claimInitialSuperAdmin,
   deleteCategoryInSupabase,
   deleteProductInSupabase,
   deletePromoCodeInSupabase,
@@ -66,6 +69,7 @@ import {
   fetchAdminAccounts,
   fetchAdminAnalyticsReport,
   fetchAdminBootstrapData,
+  fetchAdminBootstrapStatus,
   fetchAdminCustomersPage,
   fetchAdminEmailLogs,
   fetchAdminOrdersPage,
@@ -83,6 +87,7 @@ import {
   savePromoPageInSupabase,
   updateOrderStatusInSupabase,
   updateSupportTicketStatusInSupabase,
+  type AdminBootstrapStatus,
 } from '../lib/supabaseService';
 // TODO: REMOVE BEFORE PRODUCTION
 import {
@@ -116,6 +121,9 @@ interface AdminPortalProps {
   authUser: AppAuthUser | null;
   isAdmin: boolean;
   adminName: string | null;
+  passwordRecoveryActive?: boolean;
+  onClearPasswordRecovery?: () => void;
+  onRefreshAuthState?: () => Promise<void> | void;
   onAdminLogout: () => Promise<void> | void;
   onStorefrontDataChanged: () => void;
   onPreviewCmsDraft?: (draft: SiteCMSConfig) => void;
@@ -167,15 +175,23 @@ export function AdminPortal({
   authUser,
   isAdmin,
   adminName,
+  passwordRecoveryActive = false,
+  onClearPasswordRecovery,
+  onRefreshAuthState,
   onAdminLogout,
   onStorefrontDataChanged,
   onPreviewCmsDraft,
 }: AdminPortalProps) {
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [showEmailLogin, setShowEmailLogin] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [adminEmailInput, setAdminEmailInput] = useState('');
   const [adminPasswordInput, setAdminPasswordInput] = useState('');
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+  const [bootstrapStatus, setBootstrapStatus] = useState<AdminBootstrapStatus | null>(null);
+  const [bootstrappingAdmin, setBootstrappingAdmin] = useState(false);
 
   // Dashboard state
   const [activeTab, setActiveTab] = useState<AdminTab>('orders');
@@ -434,7 +450,16 @@ export function AdminPortal({
 
   useEffect(() => {
     if (authUser && isAdmin) {
+      setBootstrapStatus(null);
       void loadDashboard();
+    } else if (authUser && !isAdmin && !isMockUserObject(authUser)) {
+      void authUser
+        .getIdToken()
+        .then((token) => fetchAdminBootstrapStatus(token))
+        .then((status) => setBootstrapStatus(status))
+        .catch(() => setBootstrapStatus(null));
+    } else {
+      setBootstrapStatus(null);
     }
   }, [authUser?.uid, isAdmin]);
 
@@ -446,6 +471,7 @@ export function AdminPortal({
 
   async function handleGoogleAdminSignIn() {
     setAuthError('');
+    setAuthNotice('');
     setAuthLoading(true);
     try {
       await signInWithSupabaseGoogle('/admin');
@@ -459,13 +485,66 @@ export function AdminPortal({
   async function handleEmailAdminSignIn(e: FormEvent) {
     e.preventDefault();
     setAuthError('');
+    setAuthNotice('');
     setAuthLoading(true);
     try {
-      await signInWithSupabaseEmailPassword(adminEmailInput, adminPasswordInput);
+      if (showForgotPassword) {
+        await requestSupabasePasswordReset(adminEmailInput, '/admin');
+        setAuthNotice(
+          lang === 'bn'
+            ? 'অ্যাডমিন পাসওয়ার্ড রিসেট লিংক ইমেইলে পাঠানো হয়েছে।'
+            : 'Password reset email sent. Follow the link to set your admin password.'
+        );
+        setShowForgotPassword(false);
+      } else {
+        await signInWithSupabaseEmailPassword(adminEmailInput, adminPasswordInput);
+      }
     } catch (err: unknown) {
       setAuthError(parseError(err));
     } finally {
       setAuthLoading(false);
+    }
+  }
+
+  async function handleCompleteAdminPasswordRecovery(e: FormEvent) {
+    e.preventDefault();
+    setAuthError('');
+    setAuthNotice('');
+    setAuthLoading(true);
+    try {
+      await updateSupabasePassword(newRecoveryPassword);
+      setNewRecoveryPassword('');
+      setAuthNotice(
+        lang === 'bn'
+          ? 'অ্যাডমিন পাসওয়ার্ড আপডেট হয়েছে।'
+          : 'Admin password updated successfully.'
+      );
+      onClearPasswordRecovery?.();
+    } catch (err: unknown) {
+      setAuthError(parseError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleClaimInitialSuperAdmin() {
+    if (!authUser) return;
+    setAuthError('');
+    setAuthNotice('');
+    setBootstrappingAdmin(true);
+    try {
+      const token = await authUser.getIdToken();
+      await claimInitialSuperAdmin(token);
+      setAuthNotice(
+        lang === 'bn'
+          ? 'প্রাথমিক সুপার অ্যাডমিন অ্যাকাউন্ট সক্রিয় হয়েছে।'
+          : 'Primary Super Admin role initialized cleanly.'
+      );
+      await onRefreshAuthState?.();
+    } catch (err: unknown) {
+      setAuthError(parseError(err));
+    } finally {
+      setBootstrappingAdmin(false);
     }
   }
 
@@ -1403,19 +1482,87 @@ export function AdminPortal({
                 {authError}
               </div>
             )}
+            {authNotice && (
+              <div className="p-3.5 rounded-lg bg-dp-accent/15 border border-dp-accent/45 text-xs text-dp-ink">
+                {authNotice}
+              </div>
+            )}
+
+            {passwordRecoveryActive && authUser && (
+              <form
+                onSubmit={handleCompleteAdminPasswordRecovery}
+                className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/40 space-y-3"
+              >
+                <div className="text-xs font-semibold text-dp-ink">
+                  {lang === 'bn' ? 'নতুন অ্যাডমিন পাসওয়ার্ড সেট করুন' : 'Set New Admin Password'}
+                </div>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newRecoveryPassword}
+                  onChange={(e) => setNewRecoveryPassword(e.target.value)}
+                  placeholder="New password (min 6 chars)"
+                  className="atelier-input text-xs py-2"
+                />
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="atelier-btn-primary w-full py-2 text-xs disabled:opacity-50"
+                >
+                  {authLoading ? '...' : 'Update Password'}
+                </button>
+              </form>
+            )}
 
             {authUser && !isAdmin ? (
               <div className="space-y-4">
-                <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1.5">
-                  <div className="flex items-center gap-2 font-semibold text-red-900">
-                    <ShieldAlert className="w-4 h-4" />
-                    <span>{lang === 'bn' ? 'অ্যাডমিন অনুমতি নেই' : 'Administrator Access Denied'}</span>
+                {bootstrapStatus?.eligible ? (
+                  <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/50 text-xs text-dp-ink space-y-3">
+                    <div className="flex items-center gap-2 font-semibold text-dp-accent-deep">
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Initialize Primary Super Admin</span>
+                    </div>
+                    <p className="leading-relaxed text-dp-ink-soft">
+                      Verified account <span className="font-mono-num text-dp-ink">{authUser.email}</span>{' '}
+                      is authorized to initialize the locked primary Super Admin role for{' '}
+                      <span className="font-mono-num text-dp-ink">{authUser.uid}</span>.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={bootstrappingAdmin}
+                      onClick={handleClaimInitialSuperAdmin}
+                      className="atelier-btn-primary w-full py-2.5 text-xs disabled:opacity-50"
+                    >
+                      {bootstrappingAdmin
+                        ? 'Initializing Super Admin...'
+                        : 'Activate Primary Super Admin'}
+                    </button>
                   </div>
-                  <p className="leading-relaxed">
-                    Signed in as <span className="font-mono-num">{authUser.email}</span>, which
-                    does not hold an admin role in Supabase.
-                  </p>
-                </div>
+                ) : (
+                  <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1.5">
+                    <div className="flex items-center gap-2 font-semibold text-red-900">
+                      <ShieldAlert className="w-4 h-4" />
+                      <span>{lang === 'bn' ? 'অ্যাডমিন অনুমতি নেই' : 'Administrator Access Denied'}</span>
+                    </div>
+                    <p className="leading-relaxed">
+                      Signed in as <span className="font-mono-num">{authUser.email}</span> (UID:{' '}
+                      <span className="font-mono-num">{authUser.uid}</span>), which does not hold
+                      an admin role in Supabase.
+                    </p>
+                    {!authUser.emailVerified && (
+                      <p className="leading-relaxed text-red-900 font-medium">
+                        Your email address is not yet confirmed. Open the verification email link first.
+                      </p>
+                    )}
+                    {bootstrapStatus && bootstrapStatus.bootstrapped && (
+                      <p className="leading-relaxed text-red-900">
+                        An initial Super Admin already exists. Ask a Super Admin to grant access to
+                        your UID in Admin Roles &amp; RBAC.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={onAdminLogout}
@@ -1446,6 +1593,7 @@ export function AdminPortal({
                   type="button"
                   onClick={() => {
                     setAuthError('');
+                    setAuthNotice('');
                     setShowEmailLogin((prev) => !prev);
                   }}
                   className="atelier-btn-secondary w-full py-2.5 text-xs"
@@ -1472,15 +1620,17 @@ export function AdminPortal({
                       placeholder="admin@dpfashion.com"
                       className="atelier-input text-xs py-2"
                     />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={adminPasswordInput}
-                      onChange={(e) => setAdminPasswordInput(e.target.value)}
-                      placeholder="Password"
-                      className="atelier-input text-xs py-2"
-                    />
+                    {!showForgotPassword && (
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={adminPasswordInput}
+                        onChange={(e) => setAdminPasswordInput(e.target.value)}
+                        placeholder="Password"
+                        className="atelier-input text-xs py-2"
+                      />
+                    )}
                     <button
                       type="submit"
                       disabled={authLoading}
@@ -1488,9 +1638,24 @@ export function AdminPortal({
                     >
                       {authLoading
                         ? '...'
-                        : lang === 'bn'
-                          ? 'অ্যাডমিন সাইন-ইন'
-                          : 'Sign In as Admin'}
+                        : showForgotPassword
+                          ? 'Send Password Reset Email'
+                          : lang === 'bn'
+                            ? 'অ্যাডমিন সাইন-ইন'
+                            : 'Sign In as Admin'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthError('');
+                        setAuthNotice('');
+                        setShowForgotPassword((v) => !v);
+                      }}
+                      className="text-[11px] text-dp-ink-soft hover:text-dp-ink underline"
+                    >
+                      {showForgotPassword
+                        ? 'Back to Admin Sign-In'
+                        : 'Forgot Admin Password?'}
                     </button>
                   </form>
                 )}

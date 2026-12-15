@@ -26,9 +26,9 @@ interface AdminRolesSectionProps {
   onRefreshAdmins: () => Promise<void>;
 }
 
-const SQL_BOOTSTRAP_SNIPPET = `-- Run in Supabase Dashboard → SQL Editor after creating the first user in Authentication → Users
-SELECT id, email FROM auth.users ORDER BY created_at DESC LIMIT 10;
-SELECT public.initialize_first_super_admin('<TARGET_AUTH_USER_UUID>'::uuid);`;
+const SQL_BOOTSTRAP_SNIPPET = `-- Run in Supabase Dashboard → SQL Editor only if initializing manually via SQL
+SELECT id, email, email_confirmed_at FROM auth.users ORDER BY created_at DESC LIMIT 10;
+SELECT public.initialize_first_super_admin('<TARGET_AUTH_USER_UUID>'::uuid, '<INITIAL_SUPER_ADMIN_EMAIL>');`;
 
 export function AdminRolesSection({
   lang,
@@ -96,7 +96,7 @@ export function AdminRolesSection({
             <span className="font-mono-num text-dp-ink font-medium">
               {currentUserEmail || currentUserUid}
             </span>{' '}
-            · Role:{' '}
+            · UID: <span className="font-mono-num text-dp-ink">{currentUserUid}</span> · Role:{' '}
             <span className="font-mono-num uppercase text-dp-accent-deep font-semibold">
               {currentRole || 'admin'}
             </span>

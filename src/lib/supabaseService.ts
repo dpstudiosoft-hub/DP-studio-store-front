@@ -2189,6 +2189,61 @@ export async function fetchCurrentAdminRole(uid: string, email?: string, emailVe
   }
 }
 
+export interface AdminBootstrapStatus {
+  ok: boolean;
+  bootstrapped: boolean;
+  eligible: boolean;
+  emailConfigured: boolean;
+  emailVerified: boolean;
+}
+
+export async function fetchAdminBootstrapStatus(
+  authToken?: string
+): Promise<AdminBootstrapStatus | null> {
+  if (shouldUseMockMode()) return null;
+  const token = authToken || (await getActiveBearerToken());
+  if (!token) return null;
+  const res = await fetchJsonWithTimeout<AdminBootstrapStatus>(
+    '/api/admin/bootstrap-super-admin',
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    8000
+  ).catch(() => null);
+  return res?.ok ? res.data : null;
+}
+
+export async function claimInitialSuperAdmin(authToken?: string): Promise<{
+  uid: string;
+  email: string;
+  role: AdminRole;
+}> {
+  const token = authToken || (await getActiveBearerToken());
+  if (!token) {
+    throw new Error('Authentication required before initializing Super Admin.');
+  }
+  const res = await fetchJsonWithTimeout<{
+    ok?: boolean;
+    admin?: { uid: string; email: string; role: AdminRole };
+    error?: string;
+  }>(
+    '/api/admin/bootstrap-super-admin',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    },
+    10000
+  );
+  if (!res.ok || !res.data.admin) {
+    throw new Error(res.data.error || 'Unable to initialize primary Super Admin account.');
+  }
+  return res.data.admin;
+}
+
 export async function manageAdminAccount(params: {
   targetUid: string;
   targetEmail: string;

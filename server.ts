@@ -39,7 +39,9 @@ function buildServerWorkerEnv(): WorkerEnv {
     EMAIL_WEBHOOK_URL: process.env.EMAIL_WEBHOOK_URL,
     EMAIL_FROM: process.env.EMAIL_FROM,
     EMAIL_SENDER_NAME: process.env.EMAIL_SENDER_NAME,
+    INITIAL_SUPER_ADMIN_EMAIL: process.env.INITIAL_SUPER_ADMIN_EMAIL,
     APPROVED_PREVIEW_HOSTS: process.env.APPROVED_PREVIEW_HOSTS,
+    STAGING_HOSTNAMES: process.env.STAGING_HOSTNAMES || process.env.VITE_STAGING_HOSTNAMES,
     // TODO: REMOVE BEFORE PRODUCTION
     ENABLE_MOCK_FALLBACK: isProd ? 'false' : process.env.ENABLE_MOCK_FALLBACK || 'true',
   };

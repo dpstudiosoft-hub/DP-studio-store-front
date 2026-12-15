@@ -14,10 +14,12 @@ import {
 } from '../src/lib/commerce';
 import { purgeStorefrontCaches } from './cacheHelper';
 import { dispatchTransactionalEmail, type EmailTemplateKey } from './emailService';
+import { resolveCanonicalAppOrigin } from '../src/lib/domainConfig';
 import { handleAdminMediaUpload } from './mediaPipeline';
 import { buildOrderInvoicePdfBytes } from './pdfInvoice';
 import {
   hasSupabaseServiceRole,
+  isMockAuthUser,
   logWorkerEvent,
   resolveRequestMockHostname,
   supabaseRestDelete,
@@ -104,6 +106,129 @@ function makeId(prefix: string, raw?: string): string {
   return clean ? `${prefix}-${clean}-${suffix}` : `${prefix}-${Date.now()}-${suffix}`;
 }
 
+async function handleAdminBootstrapRoute(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response> {
+  const reqHost = resolveRequestMockHostname(request, env);
+  const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
+  if (!authUser || isMockAuthUser(authUser)) {
+    return Response.json(
+      { error: 'Valid Supabase authentication is required.' },
+      { status: 401, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (!hasSupabaseServiceRole(env)) {
+    return Response.json(
+      { error: 'Initial Super Admin bootstrap requires SUPABASE_SERVICE_ROLE_KEY on the server.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const expectedEmail = (env.INITIAL_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+  const emailConfigured = Boolean(expectedEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(expectedEmail));
+  const callerEmail = (authUser.email || '').trim().toLowerCase();
+
+  let existingAdmins: Array<Record<string, unknown>> = [];
+  try {
+    existingAdmins = await supabaseRestSelect('admins', 'select=uid,role&limit=2', env);
+  } catch {
+    return Response.json(
+      { error: 'Administrator registry is temporarily unavailable.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const bootstrapped = existingAdmins.length > 0;
+  const emailMatches = emailConfigured && callerEmail !== '' && callerEmail === expectedEmail;
+  const eligible = !bootstrapped && emailMatches && Boolean(authUser.emailVerified);
+
+  if (request.method === 'GET') {
+    return Response.json(
+      {
+        ok: true,
+        bootstrapped,
+        eligible,
+        emailConfigured,
+        emailVerified: Boolean(authUser.emailVerified),
+      },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (request.method !== 'POST') {
+    return Response.json({ error: 'Method not allowed.' }, { status: 405, headers: NO_STORE_HEADERS });
+  }
+
+  if (!emailConfigured) {
+    return Response.json(
+      { error: 'INITIAL_SUPER_ADMIN_EMAIL is not configured on the server.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (!authUser.emailVerified) {
+    return Response.json(
+      { error: 'Please verify your email address before claiming Super Admin access.' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (!emailMatches) {
+    logWorkerEvent('warn', 'admin_bootstrap_unauthorized_attempt', {
+      uid: authUser.uid,
+    });
+    return Response.json(
+      { error: 'This account is not authorized to initialize the primary Super Admin.' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (bootstrapped) {
+    return Response.json(
+      {
+        error:
+          'Initial Super Admin has already been initialized. An existing Super Admin must grant additional admin roles.',
+      },
+      { status: 409, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const rpcRes = await supabaseServiceRpc<Record<string, unknown>>(
+    'initialize_first_super_admin',
+    {
+      p_uid: authUser.uid,
+      p_expected_email: expectedEmail,
+    },
+    env,
+    10000
+  );
+
+  if (!rpcRes.ok) {
+    const errMsg = rpcRes.error || 'Failed to initialize primary Super Admin.';
+    const status = errMsg.toLowerCase().includes('already') ? 409 : 400;
+    return Response.json({ error: errMsg }, { status, headers: NO_STORE_HEADERS });
+  }
+
+  logWorkerEvent('info', 'admin_super_admin_bootstrapped', {
+    uid: authUser.uid,
+    role: 'super_admin',
+  });
+
+  return Response.json(
+    {
+      ok: true,
+      admin: {
+        uid: authUser.uid,
+        email: expectedEmail,
+        role: 'super_admin',
+      },
+    },
+    { status: 201, headers: NO_STORE_HEADERS }
+  );
+}
+
 export async function handleAdminMutationOrQuery(
   request: Request,
   env: WorkerEnv,
@@ -111,6 +236,10 @@ export async function handleAdminMutationOrQuery(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const pathname = url.pathname;
+
+  if (pathname === '/api/admin/bootstrap-super-admin') {
+    return handleAdminBootstrapRoute(request, env);
+  }
 
   // Match only new Admin mutation/media/email/invoice routes; existing GET endpoints remain in workers/index.ts
   const isNewAdminRoute =
@@ -896,7 +1025,7 @@ export async function handleAdminMutationOrQuery(
       const emailTask = dispatchTransactionalEmail({
         template: templateToSend,
         order: orderObj,
-        appUrl: env.APP_URL || url.origin,
+        appUrl: resolveCanonicalAppOrigin(request.url, env.APP_URL),
         env,
       });
       if (ctx?.waitUntil) ctx.waitUntil(emailTask);

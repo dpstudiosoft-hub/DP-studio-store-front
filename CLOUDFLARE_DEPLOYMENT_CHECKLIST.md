@@ -23,21 +23,22 @@ Inspect `wrangler.jsonc` prior to running `npx wrangler deploy`:
   - Excludes static assets via negative patterns (`!/assets/*`, `!/src/assets/*`, `!/*.js`, `!/*.mjs`, `!/*.css`, `!/*.jpg`, `!/*.jpeg`, `!/*.png`, `!/*.webp`, `!/*.gif`, `!/*.avif`, `!/*.svg`, `!/*.ico`, `!/*.woff`, `!/*.woff2`, `!/*.ttf`, `!/*.eot`, `!/*.map`) without excluding `.html`, `.txt`, or `.xml`.
   - **Do NOT re-add** `/api/*`, `/robots.txt`, or `/sitemap.xml` while `"/*"` is present — Wrangler's `validateStaticRoutingRules` rejects narrower positive routes covered by `"/*"` (`rule '/*' makes it redundant`).
 - [x] `ratelimits` binding `RATE_LIMITER` (`namespace_id: "1001"`, `limit: 120`, `period: 60`)
-- [ ] `vars` *(verify before custom-domain cutover)*:
+- [x] `vars`:
   - `ENVIRONMENT`: `"production"`
   - `ENABLE_MOCK_FALLBACK`: `"false"`
-  - `APP_URL`: Update from placeholder `https://dpfashion.com` to your verified production origin (e.g. `https://www.yourdomain.com`)
-  - `EMAIL_FROM`: Update from placeholder `orders@dpfashion.com` to your verified Resend sender address (`orders@yourdomain.com`)
+  - `APP_URL`: `"https://dpfashion.com"` (preserved canonical storefront URL; never set to `trisutro.bond`)
+  - `STAGING_HOSTNAMES`: `""` (empty in `wrangler.jsonc`; `*.workers.dev` and `*.pages.dev` remain automatically `noindex` via `isPreviewOrStagingOrigin`)
+  - `EMAIL_FROM`: `"no-reply@mail.trisutro.bond"` (verified Resend sending subdomain)
   - `EMAIL_SENDER_NAME`: `"DP Fashion"`
-  - Optional `ALLOWED_ORIGINS`: comma-separated apex + `www` production origins
+  - `ALLOWED_ORIGINS`: `"https://dpfashion.com,https://www.dpfashion.com"`
 
 ---
 
 ## 2. Cloudflare Rate Limiter, Turnstile & Bun Lockfile Notes
 
 - [ ] Confirm in **Cloudflare Dashboard -> Workers & Pages -> `dp-studio-store-front` -> Settings -> Bindings** that Rate Limiting binding `RATE_LIMITER` (`namespace_id: 1001`) is active.
-- [ ] *Important:* In `ENVIRONMENT=production`, protected endpoints (`/api/orders/place`, `/api/orders/track`, `/api/orders/invoice`, `/api/agent-a`, `/api/agent-b`, `/api/support/ticket`, `/api/analytics/event`) **fail closed with HTTP 503** if `RATE_LIMITER` is unbound.
-- [ ] Configure **Cloudflare Turnstile** widget (`VITE_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`) and whitelist both your custom domain and staging hostname (`dp-studio-store-front.dpstudio-soft.workers.dev`) in Turnstile settings.
+- [ ] *Important:* In `ENVIRONMENT=production`, protected endpoints (`/api/orders/place`, `/api/orders/track`, `/api/orders/invoice`, `/api/agent-a`, `/api/agent-b`, `/api/support/ticket`, `/api/analytics/event`, `/api/admin/bootstrap-super-admin`) **fail closed with HTTP 503** if `RATE_LIMITER` is unbound.
+- [ ] Configure **Cloudflare Turnstile** widget (`VITE_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`) and whitelist `dpfashion.com`, `www.dpfashion.com`, and `dp-studio-store-front.dpstudio-soft.workers.dev` in Turnstile settings.
 - [ ] **Cloudflare Builds `bun install` Warning Note:** `bun.lock` records `hasInstallScript: true` for `esbuild`. Cloudflare Builds blocks untrusted `postinstall` scripts by default (`Blocked postinstall` warning). Do **not** add `trustedDependencies` blindly; `vite build` uses prebuilt `@esbuild/linux-x64` binaries without running fallback `postinstall` scripts.
 
 ---
@@ -54,7 +55,7 @@ npm run build
 npx wrangler deploy --dry-run --outdir /tmp/wrangler-dry-run && rm -rf /tmp/wrangler-dry-run
 ```
 
-### Stage 2 — Staging Deployment (`workers.dev`)
+### Stage 2 — Worker Secrets & Staging Verification (`workers.dev`)
 ```bash
 npx wrangler login
 
@@ -62,6 +63,7 @@ npx wrangler login
 npx wrangler secret put SUPABASE_URL
 npx wrangler secret put SUPABASE_ANON_KEY
 npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+npx wrangler secret put INITIAL_SUPER_ADMIN_EMAIL
 npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put TURNSTILE_SECRET_KEY
 npx wrangler secret put RESEND_API_KEY
@@ -80,7 +82,7 @@ Then verify on `https://dp-studio-store-front.dpstudio-soft.workers.dev/`:
 - Unknown path returns real HTTP `404` HTML
 - `/assets/*.js` & `/assets/*.css` serve with `Content-Type` matching assets (not SSR HTML)
 
-### Stage 3 — Production Cutover Checklist
-- [ ] Bind custom domain in **Cloudflare -> Workers & Pages -> `dp-studio-store-front` -> Settings -> Domains & Routes** with Cloudflare Proxy enabled and Full (Strict) SSL.
-- [ ] Set `APP_URL`, `ALLOWED_ORIGINS`, `EMAIL_FROM`, `VITE_SUPABASE_*`, `VITE_TURNSTILE_SITE_KEY`, `VITE_ENVIRONMENT=production`, `VITE_ENABLE_MOCK_FALLBACK=false` and rebuild `dist/` before deploying.
-- [ ] Verify custom domain `GET /robots.txt` returns `Sitemap: https://<domain>/sitemap.xml`, `GET /sitemap.xml` returns catalog URLs, SSLCommerz live/sandbox `SSLCZ_SANDBOX` matches intent, and temporary `META_TEST_EVENT_CODE` is deleted.
+### Stage 3 — Production Cutover (`https://dpfashion.com`)
+- [ ] Bind `dpfashion.com` and `www.dpfashion.com` in **Cloudflare -> Workers & Pages -> `dp-studio-store-front` -> Settings -> Domains & Routes** with Cloudflare Proxy enabled and Full (Strict) SSL.
+- [ ] Confirm `APP_URL="https://dpfashion.com"`, `ALLOWED_ORIGINS="https://dpfashion.com,https://www.dpfashion.com"`, `STAGING_HOSTNAMES=""`, `EMAIL_FROM="no-reply@mail.trisutro.bond"`, `EMAIL_SENDER_NAME="DP Fashion"`, `VITE_SUPABASE_*`, `VITE_TURNSTILE_SITE_KEY`, `VITE_STAGING_HOSTNAMES=""`, `VITE_ENVIRONMENT=production`, `VITE_ENABLE_MOCK_FALLBACK=false` and rebuild `dist/` before deploying.
+- [ ] Verify `https://dpfashion.com/robots.txt` returns `Sitemap: https://dpfashion.com/sitemap.xml`, `https://dpfashion.com/sitemap.xml` returns catalog URLs, SSLCommerz live/sandbox `SSLCZ_SANDBOX` matches intent, and temporary `META_TEST_EVENT_CODE` is deleted.

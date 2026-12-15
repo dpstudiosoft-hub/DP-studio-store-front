@@ -45,8 +45,10 @@
   "vars": {
     "ENVIRONMENT": "production",
     "ENABLE_MOCK_FALLBACK": "false",
-    "APP_URL": "https://dpfashion.com",
-    "EMAIL_FROM": "orders@dpfashion.com",
+    "APP_URL": "https://<DPFASHION_STAGING_DOMAIN>",
+    "ALLOWED_ORIGINS": "",
+    "STAGING_HOSTNAMES": "<DPFASHION_STAGING_DOMAIN>",
+    "EMAIL_FROM": "orders@<DPFASHION_PRODUCTION_DOMAIN>",
     "EMAIL_SENDER_NAME": "DP Fashion"
   }
 }

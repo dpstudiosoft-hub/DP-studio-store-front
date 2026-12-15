@@ -12,6 +12,7 @@ export interface WorkerEnv {
   ENVIRONMENT?: string;
   ENABLE_MOCK_FALLBACK?: string;
   APPROVED_PREVIEW_HOSTS?: string;
+  STAGING_HOSTNAMES?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
@@ -32,6 +33,7 @@ export interface WorkerEnv {
   EMAIL_WEBHOOK_URL?: string;
   EMAIL_FROM?: string;
   EMAIL_SENDER_NAME?: string;
+  INITIAL_SUPER_ADMIN_EMAIL?: string;
   RATE_LIMITER?: WorkerRateLimiterBinding;
   ASSETS?: { fetch: (request: Request | string) => Promise<Response> };
 }

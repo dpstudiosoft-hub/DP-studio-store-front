@@ -1,3 +1,7 @@
+import {
+  resolveCanonicalAppOrigin,
+  resolveConfiguredSenderEmail,
+} from '../src/lib/domainConfig';
 import type { Order } from '../src/lib/commerce';
 import {
   fetchWithTimeout,
@@ -138,6 +142,20 @@ Track your order: ${trackUrl}
   return { subject: meta.subject, html, text };
 }
 
+export function formatResendFromHeader(
+  senderName?: string,
+  emailFrom?: string
+): string | null {
+  const fromAddress = resolveConfiguredSenderEmail(emailFrom);
+  if (!fromAddress) return null;
+  const cleanName = (senderName || 'DP Fashion')
+    .replace(/[\r\n<>"]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const displayName = cleanName || 'DP Fashion';
+  return `${displayName} <${fromAddress}>`;
+}
+
 function detectConfiguredProvider(env: WorkerEnv): 'resend' | 'postmark' | 'webhook' | 'unconfigured' {
   if ((env.RESEND_API_KEY || '').trim()) return 'resend';
   if ((env.POSTMARK_SERVER_TOKEN || '').trim()) return 'postmark';
@@ -207,13 +225,31 @@ export async function dispatchTransactionalEmail(params: {
     return result;
   }
 
+  const safeAppUrl = resolveCanonicalAppOrigin(params.appUrl || '', params.env.APP_URL);
   const { subject, html, text } = renderOrderEmailTemplate({
     template: params.template,
     order: params.order,
-    appUrl: params.appUrl || params.env.APP_URL,
+    appUrl: safeAppUrl,
   });
-  const fromAddress = (params.env.EMAIL_FROM || 'orders@dpfashion.com').trim();
-  const senderName = (params.env.EMAIL_SENDER_NAME || 'DP Fashion').trim();
+  const fromHeader = formatResendFromHeader(params.env.EMAIL_SENDER_NAME, params.env.EMAIL_FROM);
+  const fromAddress = resolveConfiguredSenderEmail(params.env.EMAIL_FROM);
+  if (!fromAddress || !fromHeader) {
+    const result: EmailDispatchResult = {
+      delivered: false,
+      status: 'not_configured',
+      provider: 'unconfigured_sender',
+      attempts: 1,
+      error: 'EMAIL_FROM is not configured with a verified non-placeholder sender address.',
+    };
+    await logEmailAttempt({
+      orderNumber: params.order.orderNumber,
+      template: params.template,
+      recipient,
+      result,
+      env: params.env,
+    });
+    return result;
+  }
   const maxRetries = Math.max(0, Math.min(3, params.retries ?? 2));
   let attempts = 0;
   let lastError = '';
@@ -232,7 +268,7 @@ export async function dispatchTransactionalEmail(params: {
               Authorization: `Bearer ${params.env.RESEND_API_KEY!.trim()}`,
             },
             body: JSON.stringify({
-              from: `${senderName} <${fromAddress}>`,
+              from: fromHeader,
               to: [recipient],
               subject,
               html,

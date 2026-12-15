@@ -1,4 +1,8 @@
 import type { Order } from '../src/lib/commerce';
+import {
+  resolveCanonicalAppOrigin,
+  resolveGuestCheckoutFallbackEmail,
+} from '../src/lib/domainConfig';
 import { dispatchTransactionalEmail } from './emailService';
 import { dispatchVerifiedPurchaseCapiEvent } from './metaCapi';
 import {
@@ -69,7 +73,7 @@ export async function initiateSslCommerzSession(params: {
     product_category: 'Fashion Apparel',
     product_profile: 'physical-goods',
     cus_name: order.customerName || 'Guest Customer',
-    cus_email: order.customerEmail || 'guest@dpfashion.com',
+    cus_email: order.customerEmail || resolveGuestCheckoutFallbackEmail(origin, env.APP_URL),
     cus_add1: order.address || 'Dhaka',
     cus_city: order.city || 'Dhaka',
     cus_country: 'Bangladesh',
@@ -211,7 +215,7 @@ export async function handleSslCommerzCallback(
   action: 'success' | 'fail' | 'cancel' | 'ipn',
   env: WorkerEnv
 ): Promise<Response> {
-  const appOrigin = (env.APP_URL || new URL(request.url).origin).replace(/\/+$/, '');
+  const appOrigin = resolveCanonicalAppOrigin(request.url, env.APP_URL);
   if (!hasSupabaseServiceRole(env)) {
     return action === 'ipn'
       ? Response.json({ error: 'Database service credentials unavailable.' }, { status: 503 })

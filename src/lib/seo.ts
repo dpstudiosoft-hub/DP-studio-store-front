@@ -64,6 +64,8 @@ export interface CatalogSeoAuditResult {
   }>;
 }
 
+import { parseHostnameList } from './domainConfig';
+
 const NOINDEX_ROUTES = new Set<SeoRoute>(['admin', 'account', 'wishlist', 'not_found']);
 
 function normalizeOrigin(origin: string): string {
@@ -82,11 +84,15 @@ function normalizeOrigin(origin: string): string {
   }
 }
 
-export function isPreviewOrStagingOrigin(origin: string): boolean {
+export function isPreviewOrStagingOrigin(
+  origin: string,
+  stagingHostnamesCsv?: string
+): boolean {
   const clean = normalizeOrigin(origin);
   if (!clean) return false;
   try {
     const host = new URL(clean).hostname.toLowerCase();
+    const customStagingHosts = parseHostnameList(stagingHostnamesCsv);
     return (
       host === 'localhost' ||
       host === '127.0.0.1' ||
@@ -94,7 +100,8 @@ export function isPreviewOrStagingOrigin(origin: string): boolean {
       host.endsWith('.workers.dev') ||
       host.endsWith('.run.app') ||
       host.startsWith('staging.') ||
-      host.startsWith('preview.')
+      host.startsWith('preview.') ||
+      customStagingHosts.has(host)
     );
   } catch {
     return false;
@@ -125,12 +132,23 @@ export function buildRouteSeo(params: {
   activeProduct?: Product | null;
   activePromo?: PromoPage | null;
   activeCategory?: Category | null;
+  stagingHostnames?: string;
 }): RouteSeoMetadata {
-  const { route, lang, origin, pathname, cms, activeProduct, activePromo, activeCategory } = params;
+  const {
+    route,
+    lang,
+    origin,
+    pathname,
+    cms,
+    activeProduct,
+    activePromo,
+    activeCategory,
+    stagingHostnames,
+  } = params;
   const cleanOrigin = normalizeOrigin(origin);
   const cleanPath = normalizePathname(pathname);
   const canonicalUrl = cleanOrigin ? `${cleanOrigin}${cleanPath}` : cleanPath;
-  const isStagingOrigin = isPreviewOrStagingOrigin(cleanOrigin);
+  const isStagingOrigin = isPreviewOrStagingOrigin(cleanOrigin, stagingHostnames);
   const robots: 'index, follow' | 'noindex, nofollow' =
     isStagingOrigin || NOINDEX_ROUTES.has(route) ? 'noindex, nofollow' : 'index, follow';
 
@@ -465,9 +483,9 @@ export function buildJsonLdGraphs(params: {
   return graphs;
 }
 
-export function buildRobotsTxt(origin?: string): string {
+export function buildRobotsTxt(origin?: string, stagingHostnamesCsv?: string): string {
   const cleanOrigin = origin ? normalizeOrigin(origin) : '';
-  if (cleanOrigin && isPreviewOrStagingOrigin(cleanOrigin)) {
+  if (cleanOrigin && isPreviewOrStagingOrigin(cleanOrigin, stagingHostnamesCsv)) {
     return 'User-agent: *\nDisallow: /\n';
   }
   const lines = [

@@ -2169,6 +2169,9 @@ test('wrangler.jsonc run_worker_first avoids redundant positive routes, bypasses
   assert.equal(parsed.assets?.not_found_handling, 'single-page-application');
   assert.equal(parsed.vars?.ENVIRONMENT, 'production');
   assert.equal(parsed.vars?.ENABLE_MOCK_FALLBACK, 'false');
+  assert.ok(!String(parsed.vars?.APP_URL || '').includes('dpfashion.com'), 'APP_URL should use explicit placeholder or verified domain, not hardcoded dpfashion.com');
+  assert.ok(!String(parsed.vars?.EMAIL_FROM || '').includes('dpfashion.com'), 'EMAIL_FROM should use explicit placeholder or verified domain, not hardcoded dpfashion.com');
+  assert.ok('STAGING_HOSTNAMES' in (parsed.vars || {}), 'Expected STAGING_HOSTNAMES var for custom staging subdomain safety');
   assert.ok(parsed.ratelimits?.some((r) => r.name === 'RATE_LIMITER'));
 
   const rules = parsed.assets?.run_worker_first || [];
@@ -2193,3 +2196,65 @@ test('wrangler.jsonc run_worker_first avoids redundant positive routes, bypasses
   };
   assert.ok(pkg.devDependencies?.wrangler, 'Expected wrangler pinned in devDependencies');
 });
+
+test('centralized domainConfig falls back safely on placeholders, enforces custom STAGING_HOSTNAMES noindex/robots, and blocks unverified placeholder EMAIL_FROM', async () => {
+  const {
+    isPlaceholderConfigValue,
+    parseOriginAllowlist,
+    resolveCanonicalAppOrigin,
+    resolveConfiguredSenderEmail,
+  } = await import('../src/lib/domainConfig');
+
+  assert.equal(isPlaceholderConfigValue('https://<DPFASHION_STAGING_DOMAIN>'), true);
+  assert.equal(isPlaceholderConfigValue('orders@<DPFASHION_PRODUCTION_DOMAIN>'), true);
+  assert.equal(isPlaceholderConfigValue('https://stage.owner-controlled.net'), false);
+
+  assert.equal(
+    resolveCanonicalAppOrigin(
+      'https://dp-studio-store-front.dpstudio-soft.workers.dev/api/orders/place',
+      'https://<DPFASHION_STAGING_DOMAIN>'
+    ),
+    'https://dp-studio-store-front.dpstudio-soft.workers.dev'
+  );
+  assert.equal(
+    resolveCanonicalAppOrigin(
+      'https://dp-studio-store-front.dpstudio-soft.workers.dev/api/orders/place',
+      'https://shop.owner-controlled.net'
+    ),
+    'https://shop.owner-controlled.net'
+  );
+
+  assert.deepEqual(
+    parseOriginAllowlist('https://<DPFASHION_PRODUCTION_DOMAIN>, https://shop.owner-controlled.net/'),
+    ['https://shop.owner-controlled.net']
+  );
+
+  assert.equal(resolveConfiguredSenderEmail('orders@<DPFASHION_PRODUCTION_DOMAIN>'), null);
+  assert.equal(resolveConfiguredSenderEmail('orders@shop.owner-controlled.net'), 'orders@shop.owner-controlled.net');
+
+  // Custom staging subdomain under an owner-controlled domain gets Disallow: / + noindex, nofollow
+  assert.equal(
+    buildRobotsTxt('https://dp-stage.owner-controlled.net', 'dp-stage.owner-controlled.net'),
+    'User-agent: *\nDisallow: /\n'
+  );
+  // Placeholder <DPFASHION_STAGING_DOMAIN> does not break normal production robots
+  assert.ok(
+    buildRobotsTxt('https://shop.owner-controlled.net', '<DPFASHION_STAGING_DOMAIN>').includes(
+      'Sitemap: https://shop.owner-controlled.net/sitemap.xml'
+    )
+  );
+
+  const ord = sampleOrder();
+  const placeholderSenderRes = await dispatchTransactionalEmail({
+    template: 'order_placed',
+    order: ord,
+    env: makeEnv({
+      RESEND_API_KEY: 're_live_mock_key',
+      EMAIL_FROM: 'orders@<DPFASHION_PRODUCTION_DOMAIN>',
+    }),
+  });
+  assert.equal(placeholderSenderRes.delivered, false);
+  assert.equal(placeholderSenderRes.status, 'not_configured');
+  assert.equal(placeholderSenderRes.provider, 'unconfigured_sender');
+});
+

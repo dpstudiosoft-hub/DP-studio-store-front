@@ -242,6 +242,7 @@ export function injectSeoIntoHtml(params: {
   pathname: string;
   snap: StorefrontSeoSnapshot;
   lang?: 'bn' | 'en';
+  stagingHostnames?: string;
 }): { html: string; statusCode: 200 | 404 } {
   const ctx = resolvePathToSeoContext(params.pathname, params.snap);
   const seo = buildRouteSeo({
@@ -253,6 +254,7 @@ export function injectSeoIntoHtml(params: {
     activeProduct: ctx.activeProduct,
     activePromo: ctx.activePromo,
     activeCategory: ctx.activeCategory,
+    stagingHostnames: params.stagingHostnames,
   });
 
   const graphs = buildJsonLdGraphs({
@@ -337,10 +339,14 @@ export async function renderDynamicSeoHtml(params: {
   const url = new URL(params.request.url);
   const reqHost = resolveRequestMockHostname(params.request, params.env);
   const snap = await loadSeoSnapshot(params.env, reqHost);
+  const stagingHostnames = [params.env.STAGING_HOSTNAMES, params.env.APPROVED_PREVIEW_HOSTS]
+    .filter(Boolean)
+    .join(',');
   return injectSeoIntoHtml({
     templateHtml: params.templateHtml,
     origin: url.origin,
     pathname: url.pathname,
     snap,
+    stagingHostnames,
   });
 }

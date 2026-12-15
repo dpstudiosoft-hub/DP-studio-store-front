@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import { parseOriginAllowlist } from '../src/lib/domainConfig';
 import {
   isMockAuthUser,
   isMockFallbackAllowed,
@@ -283,10 +284,7 @@ export async function handleAgentB(
   const reqOrigin = new URL(request.url).origin;
   const originHeader = request.headers.get('Origin');
   if (env.ENVIRONMENT === 'production' && originHeader) {
-    const allowedOrigins = (env.ALLOWED_ORIGINS || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const allowedOrigins = parseOriginAllowlist(env.ALLOWED_ORIGINS || env.ALLOWED_ORIGIN);
     if (originHeader !== reqOrigin && !allowedOrigins.includes(originHeader)) {
       return Response.json(
         { error: 'Cross-origin access is not permitted for concierge.' },
