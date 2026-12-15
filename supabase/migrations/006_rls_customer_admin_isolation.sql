@@ -241,4 +241,4 @@ begin
       on storage.objects for delete
       using (bucket_id = 'fuglu-media' and public.is_dp_admin());
   end if;
-end; $;
+end; $$;

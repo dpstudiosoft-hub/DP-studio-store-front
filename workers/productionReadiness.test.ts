@@ -2047,4 +2047,149 @@ test('Worker document route handler injects per-route SSR SEO HTML, HTTP 404, st
   }
 });
 
+test('SQL migrations 001–008 have balanced $$ dollar-quoting, zero $; DO-block typos, and required Phase 2 DDL symbols', () => {
+  const migrationsDir = path.resolve(process.cwd(), 'supabase/migrations');
+  const files = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  assert.equal(files.length, 8, 'Expected 8 ordered SQL migration files');
 
+  const combinedSql = files
+    .map((file) => {
+      const content = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+      const uncommented = content.replace(/--[^\n]*/g, '');
+      const dollarPairs = uncommented.match(/\$\$/g) || [];
+      assert.equal(
+        dollarPairs.length % 2,
+        0,
+        `${file} has unbalanced $$ dollar-quote delimiters (${dollarPairs.length})`
+      );
+      assert.ok(
+        !/^\s*(?:end\s*;)?\s*\$;\s*$/im.test(uncommented),
+        `${file} contains invalid single-$ DO-block closing delimiter ($; instead of $$;)`
+      );
+      return content;
+    })
+    .join('\n');
+
+  for (const requiredSymbol of [
+    'is_dp_admin',
+    'is_dp_super_admin',
+    'initialize_first_super_admin',
+    'manage_admin_account',
+    'place_order_atomic',
+    'save_product_atomic',
+    'payment_transactions',
+    'email_logs',
+    'media_assets',
+    'sync_order_tracking_from_orders',
+  ]) {
+    assert.ok(combinedSql.includes(requiredSymbol), `Missing required SQL symbol: ${requiredSymbol}`);
+  }
+});
+
+test('Admin mutation/invoice routes return HTTP 400 cleanly on malformed URL percent-encoding', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    if (u.pathname === '/auth/v1/user') {
+      return Response.json({ id: 'uid-admin', email: 'sakib.trisutro@gmail.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+    }
+    if (u.pathname === '/rest/v1/admins') {
+      return Response.json([{ uid: 'uid-admin', role: 'super_admin' }]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const env = makeEnv();
+    for (const [method, url] of [
+      ['GET', 'https://dpfashion.com/api/admin/orders/%E0%A4/invoice'],
+      ['DELETE', 'https://dpfashion.com/api/admin/categories/%E0%A4'],
+      ['DELETE', 'https://dpfashion.com/api/admin/products/%E0%A4'],
+      ['DELETE', 'https://dpfashion.com/api/admin/promo-codes/%E0%A4'],
+      ['DELETE', 'https://dpfashion.com/api/admin/promo-pages/%E0%A4'],
+    ] as const) {
+      const res = await handleWorkerRequest(
+        new Request(url, {
+          method,
+          headers: { Authorization: 'Bearer valid-admin-jwt' },
+        }),
+        env
+      );
+      assert.equal(res.status, 400, `Expected HTTP 400 for malformed ${method} ${url}, got ${res.status}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Meta Pixel Purchase client tracking event_id aligns with Server Meta CAPI deduplication key', () => {
+  const checkoutSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CheckoutModal.tsx'),
+    'utf8'
+  );
+  const metaTrackingSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/lib/metaTracking.ts'),
+    'utf8'
+  );
+  const metaCapiSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'workers/metaCapi.ts'),
+    'utf8'
+  );
+
+  assert.ok(
+    !checkoutSource.includes('dp-purchase-'),
+    'CheckoutModal should not override Meta Purchase event_id with mismatched dp-purchase- prefix'
+  );
+  assert.ok(metaTrackingSource.includes('fc-purchase-${params.orderNumber}'));
+  assert.ok(metaCapiSource.includes('fc-purchase-${orderNumber}'));
+});
+
+test('wrangler.jsonc run_worker_first avoids redundant positive routes, bypasses static assets, and pins wrangler', () => {
+  const rawWrangler = fs.readFileSync(path.resolve(process.cwd(), 'wrangler.jsonc'), 'utf8');
+  const parsed = JSON.parse(rawWrangler) as {
+    name?: string;
+    main?: string;
+    assets?: {
+      directory?: string;
+      binding?: string;
+      not_found_handling?: string;
+      run_worker_first?: string[];
+    };
+    ratelimits?: Array<{ name?: string; namespace_id?: string }>;
+    vars?: Record<string, string>;
+  };
+
+  assert.equal(parsed.name, 'dp-studio-store-front');
+  assert.equal(parsed.main, 'workers/index.ts');
+  assert.equal(parsed.assets?.directory, './dist');
+  assert.equal(parsed.assets?.binding, 'ASSETS');
+  assert.equal(parsed.assets?.not_found_handling, 'single-page-application');
+  assert.equal(parsed.vars?.ENVIRONMENT, 'production');
+  assert.equal(parsed.vars?.ENABLE_MOCK_FALLBACK, 'false');
+  assert.ok(parsed.ratelimits?.some((r) => r.name === 'RATE_LIMITER'));
+
+  const rules = parsed.assets?.run_worker_first || [];
+  assert.ok(rules.includes('/*'), 'Expected /* in assets.run_worker_first');
+
+  const positiveRules = rules.filter((r) => r.startsWith('/'));
+  assert.deepEqual(
+    positiveRules,
+    ['/*'],
+    'Redundant narrower positive routes alongside /* must be removed to satisfy Wrangler validateStaticRoutingRules'
+  );
+
+  for (const requiredExclusion of ['!/assets/*', '!/src/assets/*', '!/*.js', '!/*.css', '!/*.map']) {
+    assert.ok(rules.includes(requiredExclusion), `Expected static asset exclusion ${requiredExclusion}`);
+  }
+  assert.ok(!rules.includes('!/*.html'), 'HTML routes must invoke Worker for Edge SSR SEO');
+  assert.ok(!rules.includes('!/*.txt'), '/robots.txt must invoke Worker for dynamic staging Disallow: /');
+  assert.ok(!rules.includes('!/*.xml'), '/sitemap.xml must invoke Worker for dynamic catalog URLs');
+
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+    devDependencies?: Record<string, string>;
+  };
+  assert.ok(pkg.devDependencies?.wrangler, 'Expected wrangler pinned in devDependencies');
+});

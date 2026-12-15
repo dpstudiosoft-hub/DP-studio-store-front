@@ -9,16 +9,18 @@
 
 ## 1. Exact SQL Migration Execution Order
 
+*(Phase 2 Note: Fixed single-dollar `$;` PL/pgSQL `DO $$` closing delimiter syntax errors in migrations `001`, `002`, `004`, `005`, and `006` so all `001`–`008` files use balanced `$$;` delimiters.)*
+
 Run each file sequentially in **Supabase Dashboard -> SQL Editor** (`001` through `008`) if not already applied on the target project:
 
 | Order | File | Purpose | Notes / Compatibility |
 |---|---|---|---|
-| 1 | `supabase/migrations/001_initial_schema.sql` | Core tables (`admins`, `categories`, `products`, `product_stock`, `promo_pages`, `customers`, `orders`, `order_tracking`, `support_tickets`, `site_settings`), `is_dp_admin()`, `is_dp_super_admin()`, `is_fuglu_admin()`, `place_order_atomic` | Base schema & Realtime on `product_stock` |
-| 2 | `supabase/migrations/002_fuglu_master_enhancements.sql` | Subcategories (`parent_id`, `level`), product color/work/fabric specs, `promo_codes`, `site_analytics_events`, `wishlists`, `cmsVersions` support | Expands storefront & CMS features |
+| 1 | `supabase/migrations/001_initial_schema.sql` | Core tables (`admins`, `categories`, `products`, `product_stock`, `promo_pages`, `customers`, `orders`, `order_tracking`, `support_tickets`, `site_settings`), `is_dp_admin()`, `is_dp_super_admin()`, `is_fuglu_admin()`, `place_order_atomic` | Base schema & Realtime on `product_stock` (`$$;` syntax fixed) |
+| 2 | `supabase/migrations/002_fuglu_master_enhancements.sql` | Subcategories (`parent_id`, `level`), product color/work/fabric specs, `promo_codes`, `site_analytics_events`, `wishlists`, `cmsVersions` support | Expands storefront & CMS features (`$$;` syntax fixed) |
 | 3 | `supabase/migrations/003_security_and_scalability_hardening.sql` | `initialize_first_super_admin(uuid)`, `manage_admin_account(...)`, locked `place_order_atomic` (server-authoritative totals/promo), analytics RPCs | Critical security RPC layer |
-| 4 | `supabase/migrations/004_fk_constraints_and_indexes.sql` | Foreign keys (`support_tickets`, `promo_pages`, `wishlists`), `product_stock` unique `(product_id, variant_id)`, lookup indexes | Data integrity & query performance |
-| 5 | `supabase/migrations/005_updated_at_triggers_and_integrity.sql` | `updated_at` triggers and DB constraints | Automatic audit timestamps |
-| 6 | `supabase/migrations/006_rls_customer_admin_isolation.sql` | Strict RLS separating anon, customer (`auth.uid()`), and admin (`public.is_dp_admin()`); storage policies for `fuglu-media` | Protects PII & `admin_integrations` |
+| 4 | `supabase/migrations/004_fk_constraints_and_indexes.sql` | Foreign keys (`support_tickets`, `promo_pages`, `wishlists`), `product_stock` unique `(product_id, variant_id)`, lookup indexes | Data integrity & query performance (`$$;` syntax fixed) |
+| 5 | `supabase/migrations/005_updated_at_triggers_and_integrity.sql` | `updated_at` triggers and DB constraints | Automatic audit timestamps (`$$;` syntax fixed) |
+| 6 | `supabase/migrations/006_rls_customer_admin_isolation.sql` | Strict RLS separating anon, customer (`auth.uid()`), and admin (`public.is_dp_admin()`); storage policies for `fuglu-media` | Protects PII & `admin_integrations` (`$$;` syntax fixed) |
 | 7 | `supabase/migrations/007_atomic_product_inventory_rpc.sql` | `save_product_atomic(p_product, p_variants)` transactional upsert + orphan variant cleanup | Prevents partial catalog/stock drift |
 | 8 | `supabase/migrations/008_production_readiness.sql` | `payment_transactions`, `email_logs`, `media_assets`, `orders` payment gateway columns, `awaiting_gateway` status, `sync_order_tracking_from_orders` trigger | Required for SSLCommerz, Resend logs & media audit |
 

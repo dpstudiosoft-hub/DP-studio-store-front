@@ -305,7 +305,6 @@ export function CheckoutModal({
         eventName: 'Purchase',
         valueBDT: order.totalBDT,
         orderNumber: order.orderNumber,
-        eventIdOverride: `dp-purchase-${order.orderNumber}`,
         contentIds: order.items.map((i) => i.productId),
         contentName: order.items.map((i) => i.titleEn).join(', '),
         userEmail: email,

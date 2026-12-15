@@ -14,7 +14,7 @@ begin
     alter table public.product_stock
       add constraint product_stock_product_variant_uniq unique (product_id, variant_id);
   end if;
-end; $;
+end; $$;
 
 -- 2. Bind promo_pages.product_id to public.products(id) ON DELETE RESTRICT
 do $$
@@ -35,7 +35,7 @@ begin
         on update cascade on delete restrict;
     end if;
   end if;
-end; $;
+end; $$;
 
 create index if not exists idx_promo_pages_product on public.promo_pages(product_id);
 create index if not exists idx_promo_pages_published on public.promo_pages(is_published);
@@ -58,7 +58,7 @@ begin
       foreign key (order_number) references public.orders(order_number)
       on update cascade on delete cascade;
   end if;
-end; $;
+end; $$;
 
 -- 4. High-value operational & storefront indexes
 create index if not exists idx_products_cat_active_created

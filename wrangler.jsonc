@@ -13,21 +13,23 @@
     "run_worker_first": [
       "/*",
       "!/assets/*",
-      "!/src/*",
+      "!/src/assets/*",
       "!/*.js",
+      "!/*.mjs",
       "!/*.css",
       "!/*.jpg",
       "!/*.jpeg",
       "!/*.png",
       "!/*.webp",
+      "!/*.gif",
+      "!/*.avif",
       "!/*.svg",
       "!/*.ico",
       "!/*.woff",
       "!/*.woff2",
-      "!/*.map",
-      "/api/*",
-      "/robots.txt",
-      "/sitemap.xml"
+      "!/*.ttf",
+      "!/*.eot",
+      "!/*.map"
     ]
   },
   "ratelimits": [
@@ -44,6 +46,7 @@
     "ENVIRONMENT": "production",
     "ENABLE_MOCK_FALLBACK": "false",
     "APP_URL": "https://dpfashion.com",
-    "EMAIL_FROM": "orders@dpfashion.com"
+    "EMAIL_FROM": "orders@dpfashion.com",
+    "EMAIL_SENDER_NAME": "DP Fashion"
   }
 }

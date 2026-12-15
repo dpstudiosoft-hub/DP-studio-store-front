@@ -1,65 +1,49 @@
-# DP Fashion — Production Environment & Secrets Checklist
+# DP Fashion — Environment Variable & Secret Inventory
 
-Complete this checklist across **Cloudflare Workers Secrets**, **Cloudflare Workers Vars / `wrangler.jsonc`**, and **Frontend Build Env (`VITE_*`)** before going live. Never place backend secrets into `VITE_*` variables or Git commits.
-
----
-
-## 1. Frontend Build Variables (Public Client Bundle Only)
-
-Configure in Cloudflare Pages / Vite build environment (or `.env` locally for local verification):
-
-| Variable | Required Value (Production) | Purpose |
-|---|---|---|
-| `VITE_ENVIRONMENT` | `production` | Locks out client-side demo/mock login buttons and mock fallback |
-| `VITE_ENABLE_MOCK_FALLBACK` | `false` | Disables `mockStore.ts` fallback |
-| `VITE_APPROVED_PREVIEW_HOSTS` | *(empty in production)* | Preview host override list (only for non-production staging) |
-| `VITE_SUPABASE_URL` | `https://tyeebvrgypbjcuivyezz.supabase.co` | Public Supabase project endpoint |
-| `VITE_SUPABASE_ANON_KEY` | `<your-supabase-anon-key>` | Public Supabase anonymous key (safe for browser with RLS active) |
-| `VITE_TURNSTILE_SITE_KEY` | `<your-turnstile-site-key>` | Public Cloudflare Turnstile widget site key for checkout/contact protection |
-| `VITE_META_PIXEL_ID` | `<optional-numeric-pixel-id>` | Default Meta Pixel ID (can also be managed in Admin Integrations) |
-| `VITE_GTM_CONTAINER_ID` | `<optional-GTM-XXXX>` | Default Google Tag Manager container ID (can also be managed in Admin Integrations) |
+Configure secrets strictly inside **Cloudflare Workers Secrets**, public runtime vars inside **`wrangler.jsonc` (`vars`)**, and public frontend build flags inside **Vite build environment (`VITE_*`)**. Never place backend secrets into `VITE_*` variables or Git commits.
 
 ---
 
-## 2. Cloudflare Worker Non-Secret Runtime Variables (`wrangler.jsonc` -> `vars`)
+## 1. Complete Variable & Secret Inventory
 
-| Variable | Required Production Setting | Notes |
-|---|---|---|
-| `ENVIRONMENT` | `"production"` | Enforces strict security guards, HTTPS checks, and mock rejection |
-| `ENABLE_MOCK_FALLBACK` | `"false"` | Must remain `"false"` in production |
-| `APP_URL` | `"https://<your-verified-domain>"` | Canonical store URL for SSLCommerz redirects, email links, and CSRF origin checks |
-| `ALLOWED_ORIGINS` | `"https://<your-verified-domain>,https://www.<your-verified-domain>"` | Strict CORS allowlist (comma-separated); leave out wildcard `*` |
-| `EMAIL_FROM` | `"orders@<your-verified-domain>"` | Verified sender address configured in Resend |
-| `EMAIL_SENDER_NAME` | `"DP Fashion"` | Display name on outgoing customer order emails |
-| `GEMINI_MODEL` | `"gemini-4-hydrogen"` *(optional override)* | Defaults to `gemini-4-hydrogen` with automatic `gemini-3.5-flash-lite` fallback |
-| `SSLCZ_SANDBOX` | `"true"` (testing) / `"false"` (live) | Switches SSLCommerz between sandbox and live gateway endpoints |
+| Variable Name | Purpose | Required | Runtime | Scope | Provider | Where Configured | Verification Method |
+|---|---|---|---|---|---|---|---|
+| `VITE_ENVIRONMENT` | Enables/locks client preview/mock UI gates (`production` disables mock) | Yes | Frontend (build) | Public | Cloudflare / Vite | Build env / `.env` | `grep` built bundle confirms production behavior |
+| `VITE_ENABLE_MOCK_FALLBACK` | Client mock store toggle (must be `false` in production) | Yes | Frontend (build) | Public | Cloudflare / Vite | Build env / `.env` | Unit tests (`mockSecurity.test.ts`) + login screen check |
+| `VITE_APPROVED_PREVIEW_HOSTS` | Optional staging host override allowlist | Optional | Frontend (build) | Public | Cloudflare / Vite | Preview build env only | Empty in production |
+| `VITE_SUPABASE_URL` | Supabase REST/Auth endpoint (`https://tyeebvrgypbjcuivyezz.supabase.co`) | Yes | Frontend (build) | Public | Supabase | Build env / `.env` | Network panel `/auth/v1/*` requests |
+| `VITE_SUPABASE_ANON_KEY` | Supabase public anonymous key enforced by RLS | Yes | Frontend (build) | Public | Supabase | Build env / `.env` | Supabase Auth sign-in succeeds |
+| `VITE_TURNSTILE_SITE_KEY` | Cloudflare Turnstile widget site key | Yes (prod) | Frontend (build) | Public | Cloudflare | Build env / `.env` | Checkout/contact Turnstile widget renders |
+| `VITE_META_PIXEL_ID` | Default Meta Pixel ID fallback | Optional | Frontend (build) | Public | Meta | Build env / Admin Integrations | Consent-gated pixel loads |
+| `VITE_GTM_CONTAINER_ID` | Default GTM container fallback | Optional | Frontend (build) | Public | Google | Build env / Admin Integrations | Consent-gated `gtm.js` loads |
+| `ENVIRONMENT` | Enforces fail-closed prod rate limiter, HTTPS checks & zero mock fallback | Yes | Worker (runtime) | Non-secret var | Cloudflare Worker | `wrangler.jsonc` `vars` | `productionReadiness.test.ts` & staging header/503 checks |
+| `ENABLE_MOCK_FALLBACK` | Disables Worker mock seeds when `"false"` | Yes | Worker (runtime) | Non-secret var | Cloudflare Worker | `wrangler.jsonc` `vars` | Must equal `"false"` in `wrangler.jsonc` |
+| `APP_URL` | Canonical origin for SSLCommerz redirects, emails & origin fallback | Yes | Worker (runtime) | Non-secret var | Cloudflare Worker | `wrangler.jsonc` `vars` | Update to live domain before cutover |
+| `ALLOWED_ORIGINS` | Comma-separated strict CORS allowlist (apex + `www`) | Recommended | Worker (runtime) | Non-secret var | Cloudflare Worker | `wrangler.jsonc` `vars` | Cross-origin preflight test |
+| `EMAIL_FROM` | Verified Resend transactional sender email (`orders@...`) | Yes | Worker (runtime) | Non-secret var | Resend | `wrangler.jsonc` `vars` | `/api/health` + Resend domain DNS check |
+| `EMAIL_SENDER_NAME` | Email From display name (`DP Fashion`) | Optional | Worker (runtime) | Non-secret var | Resend | `wrangler.jsonc` `vars` | Outgoing confirmation email header |
+| `GEMINI_MODEL` | Override Gemini model (defaults to `gemini-4-hydrogen`) | Optional | Worker (runtime) | Non-secret var | Google Gemini | `wrangler.jsonc` `vars` | `GET /api/health` (`geminiModel`) |
+| `SSLCZ_SANDBOX` | `"true"` for SSLCommerz sandbox, `"false"` for live gateway | Yes | Worker (runtime) | Non-secret var | SSLCommerz | `wrangler.jsonc` `vars` / Dashboard | `GET /api/health` (`sslcommerz.sandbox`) |
+| `APPROVED_PREVIEW_HOSTS` | Server preview host allowlist (never set custom prod domain here) | Optional | Worker (runtime) | Var / Secret | Cloudflare Worker | Staging preview only | Leave unset in production |
+| `SUPABASE_URL` | Server-side Supabase REST/Auth URL | Yes | Worker (runtime) | Secret | Supabase | `wrangler secret put` | `/api/storefront` live catalog read |
+| `SUPABASE_ANON_KEY` | Server-side Supabase anon key for JWT verification | Yes | Worker (runtime) | Secret | Supabase | `wrangler secret put` | `/api/admin/*` JWT auth verification |
+| `SUPABASE_SERVICE_ROLE_KEY` | Privileged Supabase service-role key (RPCs, orders, CAPI, logs) | Yes | Worker (runtime) | **Secret** | Supabase | `wrangler secret put` | Checkout + CAPI DB validation |
+| `GEMINI_API_KEY` | Google AI Studio key for Agent A & Agent B | Yes | Worker (runtime) | **Secret** | Google Gemini | `wrangler secret put` | Agent A `test_connection` / Agent B chat |
+| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile server verification secret | Yes (prod) | Worker (runtime) | **Secret** | Cloudflare | `wrangler secret put` | Checkout fails closed without valid token |
+| `RESEND_API_KEY` | Resend transactional email API key | Yes | Worker (runtime) | **Secret** | Resend | `wrangler secret put` | `GET /api/health` (`emailConfigured: true`) |
+| `SSLCZ_STORE_ID` | SSLCommerz merchant store ID | Yes (card) | Worker (runtime) | **Secret** | SSLCommerz | `wrangler secret put` | `GET /api/health` (`sslcommerz.configured`) |
+| `SSLCZ_STORE_PASSWD` | SSLCommerz merchant store password | Yes (card) | Worker (runtime) | **Secret** | SSLCommerz | `wrangler secret put` | Server validation IPN check |
+| `META_PIXEL_ID` | Server-side Meta Dataset / Pixel ID | Yes (ads) | Worker (runtime) | Var / Secret | Meta | `wrangler secret put` | Server CAPI event relay |
+| `META_CAPI_ACCESS_TOKEN` | Meta System User / Conversions API token | Yes (ads) | Worker (runtime) | **Secret** | Meta | `wrangler secret put` | Meta Events Manager Test/Live feed |
+| `META_TEST_EVENT_CODE` | Temporary Meta test event code (**delete before live traffic**) | Temporary | Worker (runtime) | Secret | Meta | `wrangler secret put` | Verify `npx wrangler secret delete META_TEST_EVENT_CODE` |
+| `POSTMARK_SERVER_TOKEN` | Optional fallback email provider token | Optional | Worker (runtime) | **Secret** | Postmark | `wrangler secret put` | Leave unset when using Resend |
+| `EMAIL_WEBHOOK_URL` | Optional webhook fallback for transactional email | Optional | Worker (runtime) | **Secret** | Custom | `wrangler secret put` | Leave unset when using Resend |
 
 ---
 
-## 3. Cloudflare Worker Secrets (`npx wrangler secret put <NAME>`)
-
-Never put these values in `wrangler.jsonc`, `.env.example`, or frontend code:
-
-- [ ] `SUPABASE_URL` — `https://tyeebvrgypbjcuivyezz.supabase.co`
-- [ ] `SUPABASE_ANON_KEY` — Supabase public anon key
-- [ ] `SUPABASE_SERVICE_ROLE_KEY` — Supabase service role key (powers Worker REST/RPC mutations & CAPI order reads)
-- [ ] `GEMINI_API_KEY` — Google Gemini API key for Agent A (Admin) and Agent B (Customer Concierge)
-- [ ] `RESEND_API_KEY` — Resend API key for transactional order emails (`workers/emailService.ts`)
-- [ ] `TURNSTILE_SECRET_KEY` — Cloudflare Turnstile secret key verified on `/api/orders/place` and `/api/support/ticket`
-- [ ] `SSLCZ_STORE_ID` — SSLCommerz merchant store ID (required when online card/gateway is enabled)
-- [ ] `SSLCZ_STORE_PASSWD` — SSLCommerz merchant store password
-- [ ] `META_PIXEL_ID` — Meta Pixel ID for server-side Conversions API (`/api/tracking/meta-capi`)
-- [ ] `META_CAPI_ACCESS_TOKEN` — Meta System User / Conversions API access token
-
-### Temporary / Optional Secrets
-- [ ] `META_TEST_EVENT_CODE` — Set only while testing events in Meta Events Manager; **delete (`npx wrangler secret delete META_TEST_EVENT_CODE`) before live ad spend**.
-- [ ] `APPROVED_PREVIEW_HOSTS` — Staging host allowlist (never needed on custom production domain).
-- [ ] `POSTMARK_SERVER_TOKEN` / `EMAIL_WEBHOOK_URL` — Leave unset unless intentionally routing transactional email away from Resend.
-
----
-
-## 4. Environment Boundary Verification Checklist
+## 2. Environment Boundary & Lockfile Security Checklist
 
 - [ ] `.env` is ignored by `.gitignore` and never tracked in Git.
 - [ ] `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `RESEND_API_KEY`, `SSLCZ_STORE_PASSWD`, `TURNSTILE_SECRET_KEY`, and `META_CAPI_ACCESS_TOKEN` appear **zero** times in `src/` or `dist/`.
 - [ ] Client-side test hook `setTestSupabaseClient()` throws outside Node.js test environments and never runs in browser bundles.
+- [ ] Bun `postinstall` warning for `esbuild` on Cloudflare Builds is expected and non-blocking; do **not** add `trustedDependencies` blindly.

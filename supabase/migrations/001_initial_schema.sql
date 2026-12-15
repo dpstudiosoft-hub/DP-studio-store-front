@@ -232,7 +232,7 @@ alter table public.support_tickets enable row level security;
 alter table public.site_settings enable row level security;
 
 -- AI STUDIO NOTE:
--- Every PL/pgSQL DO block must end with `END;` before the closing `$;` delimiter.
+-- Every PL/pgSQL DO block must end with `END;` before the closing `$$;` delimiter.
 -- Audit all migration files for this syntax and validate PostgreSQL/Supabase catalog
 -- identifiers before asking the user to execute migrations.
 
@@ -257,7 +257,7 @@ if exists (select 1 from pg_publication where pubname = 'supabase_realtime') the
     end if;
   end if;
 end;
-$;
+$$;
 
 -- Ensure public storage bucket 'fuglu-media' exists (safe idempotent insert if storage schema is present)
 do $$
@@ -268,4 +268,4 @@ begin
     on conflict (id) do update set public = true;
   end if;
 end;
-$;
+$$;

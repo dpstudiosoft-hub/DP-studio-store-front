@@ -86,6 +86,14 @@ function buildSlug(raw: string | undefined, fallback: string): string {
   return clean || fallback;
 }
 
+function safeDecodeURIComponent(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 function makeId(prefix: string, raw?: string): string {
   const clean = (raw || '')
     .toLowerCase()
@@ -166,7 +174,14 @@ export async function handleAdminMutationOrQuery(
   // 3. Admin Commercial PDF Invoice Download
   if (pathname.startsWith('/api/admin/orders/') && pathname.endsWith('/invoice') && request.method === 'GET') {
     const seg = pathname.slice('/api/admin/orders/'.length, -'/invoice'.length);
-    const orderNumber = decodeURIComponent(seg).trim().toUpperCase();
+    const decodedSeg = safeDecodeURIComponent(seg);
+    if (decodedSeg === null) {
+      return Response.json(
+        { error: 'Malformed URL parameter encoding.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    const orderNumber = decodedSeg.trim().toUpperCase();
     if (!/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber)) {
       return Response.json(
         { error: 'Valid order number (e.g. DP-2026-10421) is required.' },
@@ -410,7 +425,11 @@ export async function handleAdminMutationOrQuery(
   }
 
   if (pathname.startsWith('/api/admin/categories/') && request.method === 'DELETE') {
-    const categoryId = decodeURIComponent(pathname.slice('/api/admin/categories/'.length)).trim();
+    const decodedCategoryId = safeDecodeURIComponent(pathname.slice('/api/admin/categories/'.length));
+    if (decodedCategoryId === null || !decodedCategoryId.trim()) {
+      return Response.json({ error: 'Valid category ID is required.' }, { status: 400, headers: NO_STORE_HEADERS });
+    }
+    const categoryId = decodedCategoryId.trim();
     const existing = await supabaseRestGetOne('categories', `id=eq.${encodeURIComponent(categoryId)}`, env);
     if (!existing) {
       return Response.json({ error: 'Category not found.' }, { status: 404 });
@@ -597,7 +616,11 @@ export async function handleAdminMutationOrQuery(
   }
 
   if (pathname.startsWith('/api/admin/products/') && request.method === 'DELETE') {
-    const productId = decodeURIComponent(pathname.slice('/api/admin/products/'.length)).trim();
+    const decodedProductId = safeDecodeURIComponent(pathname.slice('/api/admin/products/'.length));
+    if (decodedProductId === null || !decodedProductId.trim()) {
+      return Response.json({ error: 'Valid product ID is required.' }, { status: 400, headers: NO_STORE_HEADERS });
+    }
+    const productId = decodedProductId.trim();
     const linkedPromo = await supabaseRestSelect(
       'promo_pages',
       `select=id,title_en&product_id=eq.${encodeURIComponent(productId)}&limit=1`,
@@ -702,7 +725,11 @@ export async function handleAdminMutationOrQuery(
   }
 
   if (pathname.startsWith('/api/admin/promo-codes/') && request.method === 'DELETE') {
-    const id = decodeURIComponent(pathname.slice('/api/admin/promo-codes/'.length)).trim();
+    const decodedId = safeDecodeURIComponent(pathname.slice('/api/admin/promo-codes/'.length));
+    if (decodedId === null || !decodedId.trim()) {
+      return Response.json({ error: 'Valid promo code ID is required.' }, { status: 400, headers: NO_STORE_HEADERS });
+    }
+    const id = decodedId.trim();
     const res = await supabaseRestDelete({
       table: 'promo_codes',
       filterQuery: `id=eq.${encodeURIComponent(id)}`,
@@ -755,7 +782,11 @@ export async function handleAdminMutationOrQuery(
   }
 
   if (pathname.startsWith('/api/admin/promo-pages/') && request.method === 'DELETE') {
-    const promoId = decodeURIComponent(pathname.slice('/api/admin/promo-pages/'.length)).trim();
+    const decodedPromoId = safeDecodeURIComponent(pathname.slice('/api/admin/promo-pages/'.length));
+    if (decodedPromoId === null || !decodedPromoId.trim()) {
+      return Response.json({ error: 'Valid promo page ID is required.' }, { status: 400, headers: NO_STORE_HEADERS });
+    }
+    const promoId = decodedPromoId.trim();
     const res = await supabaseRestDelete({
       table: 'promo_pages',
       filterQuery: `id=eq.${encodeURIComponent(promoId)}`,
