@@ -121,16 +121,10 @@ export function handleTier1PreCheck(
     };
   }
 
-  // Payment methods
+  // Payment claims must reflect the live CMS configuration. Never advertise an
+  // unconfigured wallet or card gateway from a static Tier 1 response.
   if (/bkash|nagad|rocket|cod|cash|card|payment|বিকাশ|নগদ|রকেট|ক্যাশ|পেমেন্ট/.test(normalizedMessage)) {
-    return {
-      handled: true,
-      reply:
-        lang === 'bn'
-          ? 'আমরা ক্যাশ অন ডেলিভারি (COD), বিকাশ (bKash), নগদ (Nagad), রকেট (Rocket) এবং কার্ড পেমেন্ট গ্রহণ করি।'
-          : 'We accept Cash on Delivery (COD), bKash, Nagad, Rocket, and Card payments.',
-      recommendedProductIds: [],
-    };
+    return { handled: false };
   }
 
   return { handled: false };
