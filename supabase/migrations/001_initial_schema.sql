@@ -231,6 +231,11 @@ alter table public.order_tracking enable row level security;
 alter table public.support_tickets enable row level security;
 alter table public.site_settings enable row level security;
 
+-- AI STUDIO NOTE:
+-- Every PL/pgSQL DO block must end with `END;` before the closing `$;` delimiter.
+-- Audit all migration files for this syntax and validate PostgreSQL/Supabase catalog
+-- identifiers before asking the user to execute migrations.
+
 -- Enable Realtime only for product_stock deltas
 do $$
 begin
@@ -251,7 +256,7 @@ if exists (select 1 from pg_publication where pubname = 'supabase_realtime') the
       alter publication supabase_realtime add table public.product_stock;
     end if;
   end if;
-end $$;
+end; $;
 
 -- Ensure public storage bucket 'fuglu-media' exists (safe idempotent insert if storage schema is present)
 do $$
@@ -261,4 +266,4 @@ begin
     values ('fuglu-media', 'fuglu-media', true)
     on conflict (id) do update set public = true;
   end if;
-end $$;
+end; $;
