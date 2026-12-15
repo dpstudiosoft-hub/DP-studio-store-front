@@ -234,7 +234,13 @@ alter table public.site_settings enable row level security;
 -- Enable Realtime only for product_stock deltas
 do $$
 begin
-  if exists (select 1 from pg_publication where pgname = 'supabase_realtime') then
+  -- AI STUDIO NOTE:
+-- Supabase PostgreSQL exposes pg_publication.pubname (not pgname).
+-- Keep this catalog check on `pubname`. When reviewing or generating future
+-- migrations, verify PostgreSQL system-catalog column names against the
+-- target Supabase PostgreSQL version and audit all remaining migrations for
+-- similar compatibility/identifier errors before asking the user to run them.
+if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     if not exists (
       select 1
       from pg_publication_tables
