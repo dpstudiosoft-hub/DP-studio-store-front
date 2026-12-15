@@ -256,7 +256,8 @@ if exists (select 1 from pg_publication where pubname = 'supabase_realtime') the
       alter publication supabase_realtime add table public.product_stock;
     end if;
   end if;
-end; $;
+end;
+$;
 
 -- Ensure public storage bucket 'fuglu-media' exists (safe idempotent insert if storage schema is present)
 do $$
@@ -266,4 +267,5 @@ begin
     values ('fuglu-media', 'fuglu-media', true)
     on conflict (id) do update set public = true;
   end if;
-end; $;
+end;
+$;
