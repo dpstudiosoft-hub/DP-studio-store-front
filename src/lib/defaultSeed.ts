@@ -957,7 +957,7 @@ export const DEFAULT_PROMO_PAGES: PromoPage[] = [
       '2.5 yds Kameez · 2.5 yds Trouser · 2.5 yds Bordered Dupatta',
     ],
     heroImageUrl: '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg',
-    promoVideoCaptionBn: 'ডিপি স্টুডিও ফ্যাক্টরি-ডাইরেক্ট জর্জেট প্রিভিউ',
+    promoVideoCaptionBn: 'DP Fashion ফ্যাক্টরি-ডাইরেক্ট জর্জেট প্রিভিউ',
     promoVideoCaptionEn: 'DP Fashion Factory-Direct Georgette Preview',
     isPublished: true,
   },

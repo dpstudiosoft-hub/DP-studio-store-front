@@ -298,3 +298,20 @@ test('fetchCurrentAdminRole: handles email fallback with verified status and dup
     setTestSupabaseClient(null);
   }
 });
+
+test('setTestSupabaseClient: refuses execution when browser window context is present', () => {
+  const globalObj = globalThis as Record<string, unknown>;
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalObj, 'window');
+  const prevWindow = globalObj.window;
+  globalObj.window = {};
+  try {
+    assert.throws(() => setTestSupabaseClient(null), /restricted to Node\.js test environments/i);
+  } finally {
+    if (hadWindow) {
+      globalObj.window = prevWindow;
+    } else {
+      delete globalObj.window;
+    }
+  }
+});
+

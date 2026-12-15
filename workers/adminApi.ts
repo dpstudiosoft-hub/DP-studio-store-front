@@ -167,6 +167,12 @@ export async function handleAdminMutationOrQuery(
   if (pathname.startsWith('/api/admin/orders/') && pathname.endsWith('/invoice') && request.method === 'GET') {
     const seg = pathname.slice('/api/admin/orders/'.length, -'/invoice'.length);
     const orderNumber = decodeURIComponent(seg).trim().toUpperCase();
+    if (!/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber)) {
+      return Response.json(
+        { error: 'Valid order number (e.g. DP-2026-10421) is required.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
     const row = await supabaseRestGetOne(
       'orders',
       `order_number=eq.${encodeURIComponent(orderNumber)}`,
@@ -212,7 +218,7 @@ export async function handleAdminMutationOrQuery(
       headers: {
         ...NO_STORE_HEADERS,
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="Invoice-${order.orderNumber}.pdf"`,
+        'Content-Disposition': `attachment; filename="DP-Fashion-Invoice-${order.orderNumber}.pdf"`,
       },
     });
   }
@@ -242,7 +248,7 @@ export async function handleAdminMutationOrQuery(
       label:
         (body.versionMeta?.label || `Published Snapshot (${new Date().toLocaleTimeString()})`).slice(0, 140),
       savedAt: new Date().toISOString(),
-      savedBy: (body.versionMeta?.savedBy || auth.user.email || 'Admin Studio').slice(0, 120),
+      savedBy: (body.versionMeta?.savedBy || auth.user.email || 'DP Fashion Admin').slice(0, 120),
       cms: body.cms,
     };
     const nextHistory = [entry, ...prevHistory].slice(0, 15);
@@ -362,7 +368,7 @@ export async function handleAdminMutationOrQuery(
       name_en: (cat.nameEn || cat.nameBn || '').trim().slice(0, 140),
       description_bn: (cat.descriptionBn || '').trim().slice(0, 600),
       description_en: (cat.descriptionEn || '').trim().slice(0, 600),
-      image_url: cat.imageUrl || '/src/assets/images/fuglu_dress_ivory_1796247330709.jpg',
+      image_url: cat.imageUrl || '/src/assets/images/dp_festive_three_piece_1796980745547.jpg',
       sort_order: Number(cat.sortOrder) || 10,
       is_active: cat.isActive !== false,
       is_core: Boolean(cat.isCore),
@@ -475,7 +481,7 @@ export async function handleAdminMutationOrQuery(
               id: makeId('v', 'std'),
               labelBn: 'স্ট্যান্ডার্ড',
               labelEn: 'Standard',
-              sku: `${prod.sku || 'FC'}-STD`,
+              sku: `${prod.sku || 'DP'}-STD`,
               stock: 10,
             },
           ];
@@ -531,13 +537,13 @@ export async function handleAdminMutationOrQuery(
       sizes: Array.isArray(prod.sizes) ? prod.sizes.slice(0, 20) : [],
       colors: mergedColors,
       color_options: colorOptions,
-      sku: (prod.sku || `FC-${Date.now().toString().slice(-4)}`).trim().slice(0, 64),
+      sku: (prod.sku || `DP-${Date.now().toString().slice(-4)}`).trim().slice(0, 64),
       price_bdt: Math.max(1, Number(prod.priceBDT || 1)),
       compare_at_price_bdt: prod.compareAtPriceBDT ? Number(prod.compareAtPriceBDT) : null,
       images:
         Array.isArray(prod.images) && prod.images.length > 0
           ? prod.images.slice(0, 10)
-          : ['/src/assets/images/fuglu_dress_emerald_1796247328962.jpg'],
+          : ['/src/assets/images/dp_georgette_embroidery_1796980745198.jpg'],
       promo_video_url: prod.promoVideoUrl || null,
       variants,
       featured: prod.featured !== false,
@@ -730,7 +736,7 @@ export async function handleAdminMutationOrQuery(
       benefits_bn: Array.isArray(promo.benefitsBn) ? promo.benefitsBn.slice(0, 10) : [],
       benefits_en: Array.isArray(promo.benefitsEn) ? promo.benefitsEn.slice(0, 10) : [],
       hero_image_url:
-        promo.heroImageUrl || '/src/assets/images/fuglu_dress_emerald_1796247328962.jpg',
+        promo.heroImageUrl || '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg',
       promo_video_caption_bn: promo.promoVideoCaptionBn || '',
       promo_video_caption_en: promo.promoVideoCaptionEn || '',
       is_published: promo.isPublished !== false,

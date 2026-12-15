@@ -15,6 +15,8 @@ import {
   rateLimitExceededResponse,
   resetInMemoryRateLimitsForTest,
 } from './rateLimit';
+import { mapEventToTikTokStandardName, normalizeStapeRelayUrl } from '../src/lib/metaTracking';
+import { buildRobotsTxt } from '../src/lib/seo';
 import { injectSeoIntoHtml } from './seoHtml';
 import { initiateSslCommerzSession } from './sslcommerz';
 import type { WorkerEnv } from './supabaseAuth';
@@ -1636,3 +1638,413 @@ test('Atomic Product & Inventory Synchronization (save_product_atomic): successf
     globalThis.fetch = originalFetch;
   }
 });
+
+test('DP-prefixed customer and admin invoice PDF downloads succeed while malformed order numbers return 400', async () => {
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    if (u.pathname === '/auth/v1/user') {
+      const auth = new Headers(init?.headers).get('Authorization') || '';
+      if (auth === 'Bearer admin-jwt') {
+        return Response.json({ id: 'uid-admin', email: 'a@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      }
+      return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (u.pathname === '/rest/v1/admins') {
+      return Response.json([{ uid: 'uid-admin', role: 'super_admin' }]);
+    }
+    if (u.pathname === '/rest/v1/orders') {
+      return Response.json([
+        {
+          id: 'ord-dp-1',
+          order_number: 'DP-2026-10421',
+          invoice_number: 'INV-DP-2026-10421',
+          customer_uid: null,
+          customer_name: 'Farhana Kabir',
+          customer_phone: '01711223344',
+          address: 'House 12, Banani',
+          city: 'Dhaka',
+          shipping_zone: 'dhaka',
+          items: [
+            {
+              productId: 'prod-1',
+              variantId: 'v-101-std',
+              titleBn: 'নূর-এ-জার',
+              titleEn: 'Noor-e-Zar Three-Piece',
+              variantLabelBn: 'আনস্টিচড',
+              variantLabelEn: 'Unstitched',
+              imageUrl: '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg',
+              unitPriceBDT: 4850,
+              quantity: 1,
+            },
+          ],
+          subtotal_bdt: 4850,
+          discount_bdt: 0,
+          delivery_fee_bdt: 80,
+          total_bdt: 4930,
+          payment_method: 'cod',
+          payment_verification_status: 'pending_cod',
+          status: 'confirmed',
+          created_at: '2026-12-10T10:00:00Z',
+        },
+      ]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const env = makeEnv();
+
+    const customerDpRes = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/orders/invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderNumber: 'DP-2026-10421', phone: '01711223344' }),
+      }),
+      env
+    );
+    assert.equal(customerDpRes.status, 200);
+    assert.equal(customerDpRes.headers.get('Content-Type'), 'application/pdf');
+    assert.ok(
+      (customerDpRes.headers.get('Content-Disposition') || '').includes('DP-Fashion-Invoice-DP-2026-10421.pdf')
+    );
+
+    const badFormatCustomer = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/orders/invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderNumber: 'INVALID-123', phone: '01711223344' }),
+      }),
+      env
+    );
+    assert.equal(badFormatCustomer.status, 400);
+
+    const badFormatAdmin = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/admin/orders/BAD%20ID/invoice', {
+        headers: { Authorization: 'Bearer admin-jwt' },
+      }),
+      env
+    );
+    assert.equal(badFormatAdmin.status, 400);
+
+    const adminDpRes = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/admin/orders/DP-2026-10421/invoice', {
+        headers: { Authorization: 'Bearer admin-jwt' },
+      }),
+      env
+    );
+    assert.equal(adminDpRes.status, 200);
+    assert.ok(
+      (adminDpRes.headers.get('Content-Disposition') || '').includes('DP-Fashion-Invoice-DP-2026-10421.pdf')
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Agent A rejects SVG uploads, catches malformed Gemini JSON safely, blocks unknown product targets, and syncs stock to both product_stock and products.variants', async () => {
+  const originalFetch = globalThis.fetch;
+  let geminiRawResponse = '';
+  let patchedVariants: Array<Record<string, unknown>> | null = null;
+  let upsertedStockRow: Record<string, unknown> | null = null;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    if (u.pathname === '/auth/v1/user') {
+      return Response.json({ id: 'uid-admin', email: 'admin@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+    }
+    if (u.pathname === '/rest/v1/admins') {
+      return Response.json([{ uid: 'uid-admin', role: 'super_admin' }]);
+    }
+    if (u.hostname === 'generativelanguage.googleapis.com') {
+      return Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [{ text: geminiRawResponse }],
+            },
+          },
+        ],
+      });
+    }
+    if (u.pathname === '/rest/v1/products' && (!init?.method || init.method === 'GET')) {
+      return Response.json([
+        {
+          id: 'prod-1',
+          title_en: 'Noor-e-Zar Three-Piece',
+          title_bn: 'নূর-এ-জার',
+          price_bdt: 4850,
+          featured: true,
+          variants: [{ id: 'v-101-std', labelEn: 'Unstitched', stock: 10 }],
+        },
+      ]);
+    }
+    if (u.pathname === '/rest/v1/product_stock' && init?.method === 'POST') {
+      upsertedStockRow = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+      return Response.json([upsertedStockRow]);
+    }
+    if (u.pathname === '/rest/v1/products' && init?.method === 'PATCH') {
+      const patch = JSON.parse(String(init.body || '{}')) as { variants?: Array<Record<string, unknown>> };
+      patchedVariants = patch.variants || null;
+      return Response.json([{ id: 'prod-1' }]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const env = makeEnv({ GEMINI_API_KEY: 'gm-test-key' });
+
+    // 1. SVG base64 payload in analyze_product_image -> 400
+    const svgRes = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer admin-jwt' },
+        body: JSON.stringify({
+          action: 'analyze_product_image',
+          imageBase64: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+        }),
+      }),
+      env
+    );
+    assert.equal(svgRes.status, 400);
+
+    // 2. Malformed Gemini response -> controlled 502 (not uncaught 500)
+    geminiRawResponse = 'not valid json {';
+    const malformedRes = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer admin-jwt' },
+        body: JSON.stringify({ action: 'generate_seo', topic: 'Georgette Three Piece' }),
+      }),
+      env
+    );
+    assert.equal(malformedRes.status, 502);
+
+    // 3. Unknown targetProductId hallucinated by model -> executed: false
+    geminiRawResponse = JSON.stringify({
+      commandType: 'update_price',
+      targetProductId: 'prod-does-not-exist',
+      priceBDT: 1999,
+      message: 'Updated unknown product',
+    });
+    const hallucinatedRes = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer admin-jwt' },
+        body: JSON.stringify({ action: 'cms_command', instruction: 'Update fake product price' }),
+      }),
+      env
+    );
+    assert.equal(hallucinatedRes.status, 200);
+    const hallucinatedBody = (await hallucinatedRes.json()) as { executed: boolean };
+    assert.equal(hallucinatedBody.executed, false);
+
+    // 4. Valid update_stock -> syncs both product_stock AND products.variants
+    geminiRawResponse = '```json\n{"commandType":"update_stock","targetProductId":"prod-1","stock":24,"message":"Stock set to 24."}\n```';
+    const stockRes = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer admin-jwt' },
+        body: JSON.stringify({ action: 'cms_command', instruction: 'Set Noor-e-Zar stock to 24' }),
+      }),
+      env
+    );
+    assert.equal(stockRes.status, 200);
+    const stockBody = (await stockRes.json()) as { executed: boolean };
+    assert.equal(stockBody.executed, true);
+    assert.equal(upsertedStockRow?.['stock'], 24);
+    assert.equal(patchedVariants?.[0]?.['stock'], 24);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Preview and staging hostnames enforce noindex, nofollow and robots.txt Disallow: /', () => {
+  const baseTemplate = `<!doctype html><html><head><title>Default</title><meta name="description" content="d" /><meta name="robots" content="index, follow" /><meta property="og:title" content="t" /><meta property="og:description" content="d" /><meta property="og:type" content="website" /><meta name="twitter:title" content="t" /><meta name="twitter:description" content="d" /></head><body><div id="root"></div></body></html>`;
+  const snap = {
+    cms: DEFAULT_CMS,
+    tracking: DEFAULT_TRACKING,
+    categories: DEFAULT_CATEGORIES,
+    products: DEFAULT_PRODUCTS,
+    promoPages: DEFAULT_PROMO_PAGES,
+  };
+
+  for (const stagingOrigin of [
+    'https://dp-studio-store-front.dpstudio-soft.workers.dev',
+    'https://preview.dpfashion.pages.dev',
+    'http://localhost:3000',
+  ]) {
+    const htmlRes = injectSeoIntoHtml({
+      templateHtml: baseTemplate,
+      origin: stagingOrigin,
+      pathname: '/',
+      snap,
+    });
+    assert.ok(htmlRes.html.includes('content="noindex, nofollow"'), `Expected noindex on ${stagingOrigin}`);
+
+    const robots = buildRobotsTxt(stagingOrigin);
+    assert.equal(robots, 'User-agent: *\nDisallow: /\n');
+  }
+});
+
+test('Stape URL normalizer blocks unsafe origins and TikTok event mapping maps conversions accurately', () => {
+  assert.equal(normalizeStapeRelayUrl('https://sgtm.dpfashion.com/'), 'https://sgtm.dpfashion.com');
+  assert.equal(normalizeStapeRelayUrl('https://sgtm.dpfashion.com/collect'), 'https://sgtm.dpfashion.com/collect');
+  assert.equal(normalizeStapeRelayUrl('http://sgtm.dpfashion.com'), '');
+  assert.equal(normalizeStapeRelayUrl('https://localhost:8080/collect'), '');
+  assert.equal(normalizeStapeRelayUrl('https://127.0.0.1/collect'), '');
+  assert.equal(normalizeStapeRelayUrl('https://169.254.169.254/latest'), '');
+
+  assert.equal(mapEventToTikTokStandardName('Purchase'), 'CompletePayment');
+  assert.equal(mapEventToTikTokStandardName('Lead'), 'SubmitForm');
+  assert.equal(mapEventToTikTokStandardName('AddToCart'), 'AddToCart');
+  assert.equal(mapEventToTikTokStandardName('PageView'), null);
+});
+
+test('Worker document route handler injects per-route SSR SEO HTML, HTTP 404, staging noindex, and passes through static assets', async () => {
+  const originalFetch = globalThis.fetch;
+  const htmlShell = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    if (u.pathname === '/rest/v1/categories') {
+      return Response.json(
+        DEFAULT_CATEGORIES.map((c) => ({
+          id: c.id,
+          slug: c.slug,
+          parent_id: c.parentId ?? null,
+          level: c.level ?? 0,
+          name_bn: c.nameBn,
+          name_en: c.nameEn,
+          description_bn: c.descriptionBn,
+          description_en: c.descriptionEn,
+          image_url: c.imageUrl,
+          sort_order: c.sortOrder,
+          is_active: true,
+          is_core: Boolean(c.isCore),
+        }))
+      );
+    }
+    if (u.pathname === '/rest/v1/products') {
+      return Response.json(
+        DEFAULT_PRODUCTS.map((p) => ({
+          id: p.id,
+          category_id: p.categoryId,
+          subcategory_id: p.subcategoryId ?? null,
+          slug: p.slug,
+          title_bn: p.titleBn,
+          title_en: p.titleEn,
+          subtitle_bn: p.subtitleBn,
+          subtitle_en: p.subtitleEn,
+          description_bn: p.descriptionBn,
+          description_en: p.descriptionEn,
+          sku: p.sku,
+          price_bdt: p.priceBDT,
+          images: p.images,
+          variants: p.variants,
+          featured: p.featured,
+          is_active: true,
+          seo_title: p.seoTitle,
+          seo_description: p.seoDescription,
+          tags: p.tags,
+        }))
+      );
+    }
+    if (u.pathname === '/rest/v1/promo_pages') {
+      return Response.json([]);
+    }
+    if (u.pathname === '/rest/v1/site_settings') {
+      return Response.json([{ key: 'public', value: { cms: DEFAULT_CMS, tracking: DEFAULT_TRACKING } }]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  const prodEnv = makeEnv({
+    ALLOWED_ORIGINS: 'https://dpfashion.com',
+    APP_URL: 'https://dpfashion.com',
+    ASSETS: {
+      fetch: async (req: Request | string) => {
+        const u = new URL(typeof req === 'string' ? req : req.url);
+        if (u.pathname === '/assets/app.js') {
+          return new Response('console.log("dp-fashion")', {
+            status: 200,
+            headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
+          });
+        }
+        return new Response(htmlShell, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      },
+    },
+  });
+
+  try {
+    // 1. Homepage on custom domain -> 200, index, follow, canonical, JSON-LD
+    const homeRes = await handleWorkerRequest(new Request('https://dpfashion.com/'), prodEnv);
+    assert.equal(homeRes.status, 200);
+    const homeHtml = await homeRes.text();
+    assert.ok(homeHtml.includes('<link rel="canonical" href="https://dpfashion.com/" />'));
+    assert.ok(homeHtml.includes('<meta name="robots" content="index, follow" />'));
+    assert.ok(homeHtml.includes('<script id="dp-jsonld" type="application/ld+json">'));
+
+    // 2. Product detail route -> 200, product title + Product schema
+    const firstProd = DEFAULT_PRODUCTS[0];
+    const prodRes = await handleWorkerRequest(
+      new Request(`https://dpfashion.com/product/${firstProd.slug}`),
+      prodEnv
+    );
+    assert.equal(prodRes.status, 200);
+    const prodHtml = await prodRes.text();
+    assert.ok(prodHtml.includes(`https://dpfashion.com/product/${firstProd.slug}`));
+    assert.ok(prodHtml.includes('"@type":"Product"'));
+
+    // 3. Category route -> 200, CollectionPage schema
+    const catRes = await handleWorkerRequest(
+      new Request(`https://dpfashion.com/category/${DEFAULT_CATEGORIES[0].slug}`),
+      prodEnv
+    );
+    assert.equal(catRes.status, 200);
+    const catHtml = await catRes.text();
+    assert.ok(catHtml.includes('"@type":"CollectionPage"'));
+
+    // 4. Wholesale & collections routes -> 200
+    const wholesaleRes = await handleWorkerRequest(new Request('https://dpfashion.com/wholesale'), prodEnv);
+    assert.equal(wholesaleRes.status, 200);
+    const collectionsRes = await handleWorkerRequest(new Request('https://dpfashion.com/collections'), prodEnv);
+    assert.equal(collectionsRes.status, 200);
+
+    // 5. Unknown route & malformed percent encoding -> real HTTP 404 + noindex, nofollow
+    const missingRes = await handleWorkerRequest(new Request('https://dpfashion.com/non-existent-page'), prodEnv);
+    assert.equal(missingRes.status, 404);
+    const missingHtml = await missingRes.text();
+    assert.ok(missingHtml.includes('<meta name="robots" content="noindex, nofollow" />'));
+
+    const malformedUriRes = await handleWorkerRequest(new Request('https://dpfashion.com/product/%E0%A4'), prodEnv);
+    assert.equal(malformedUriRes.status, 404);
+
+    // 6. Private admin route -> noindex, nofollow + no-store
+    const adminRes = await handleWorkerRequest(new Request('https://dpfashion.com/admin'), prodEnv);
+    assert.equal(adminRes.status, 200);
+    assert.equal(adminRes.headers.get('Cache-Control'), 'no-store, no-cache, must-revalidate');
+    assert.ok((await adminRes.text()).includes('<meta name="robots" content="noindex, nofollow" />'));
+
+    // 7. Staging workers.dev host -> noindex, nofollow even on homepage
+    const stagingRes = await handleWorkerRequest(
+      new Request('https://dp-studio-store-front.dpstudio-soft.workers.dev/'),
+      prodEnv
+    );
+    assert.equal(stagingRes.status, 200);
+    assert.ok((await stagingRes.text()).includes('<meta name="robots" content="noindex, nofollow" />'));
+
+    // 8. Static JS asset bypasses HTML SSR injection cleanly
+    const jsRes = await handleWorkerRequest(new Request('https://dpfashion.com/assets/app.js'), prodEnv);
+    assert.equal(jsRes.status, 200);
+    assert.equal(await jsRes.text(), 'console.log("dp-fashion")');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+

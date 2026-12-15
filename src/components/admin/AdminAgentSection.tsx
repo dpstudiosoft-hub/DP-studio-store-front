@@ -260,7 +260,7 @@ export function AdminAgentSection({
               <input
                 value={agentInstruction}
                 onChange={(e) => setAgentInstruction(e.target.value)}
-                placeholder="e.g. 'Update price of Emerald Embroidered Georgette 3-Piece to 3850' or 'Set stock to 15'"
+                placeholder="e.g. 'Update price of Noor-e-Zar Charcoal Embroidered Georgette Three-Piece to 4650' or 'Set stock to 15'"
                 className="atelier-input flex-1 text-xs py-2.5"
               />
               <button

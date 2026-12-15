@@ -38,6 +38,7 @@ function buildServerWorkerEnv(): WorkerEnv {
     POSTMARK_SERVER_TOKEN: process.env.POSTMARK_SERVER_TOKEN,
     EMAIL_WEBHOOK_URL: process.env.EMAIL_WEBHOOK_URL,
     EMAIL_FROM: process.env.EMAIL_FROM,
+    EMAIL_SENDER_NAME: process.env.EMAIL_SENDER_NAME,
     APPROVED_PREVIEW_HOSTS: process.env.APPROVED_PREVIEW_HOSTS,
     // TODO: REMOVE BEFORE PRODUCTION
     ENABLE_MOCK_FALLBACK: isProd ? 'false' : process.env.ENABLE_MOCK_FALLBACK || 'true',
@@ -151,7 +152,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Fuglu Collection SPA + Worker Bridge running at http://localhost:${PORT}`);
+    console.log(`DP Fashion SPA + Worker Bridge running at http://localhost:${PORT}`);
   });
 }
 

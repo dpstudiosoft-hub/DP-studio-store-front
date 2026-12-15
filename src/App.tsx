@@ -1792,6 +1792,7 @@ export default function App() {
                     <input
                       type="text"
                       required
+                      minLength={5}
                       value={newsletterContact}
                       onChange={(e) => setNewsletterContact(e.target.value)}
                       placeholder={

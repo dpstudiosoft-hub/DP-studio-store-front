@@ -148,6 +148,14 @@ export async function loadSeoSnapshot(
   };
 }
 
+function safeDecodeURIComponent(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 export function resolvePathToSeoContext(
   pathname: string,
   snap: StorefrontSeoSnapshot
@@ -161,7 +169,10 @@ export function resolvePathToSeoContext(
   const clean = pathname.replace(/\/+$/, '') || '/';
 
   if (clean.startsWith('/product/')) {
-    const slug = decodeURIComponent(clean.slice('/product/'.length));
+    const slug = safeDecodeURIComponent(clean.slice('/product/'.length));
+    if (!slug) {
+      return { route: 'not_found', statusCode: 404 };
+    }
     const found = snap.products.find((p) => p.slug === slug && p.isActive !== false);
     if (!found) {
       return { route: 'not_found', statusCode: 404 };
@@ -170,7 +181,10 @@ export function resolvePathToSeoContext(
   }
 
   if (clean.startsWith('/category/')) {
-    const slug = decodeURIComponent(clean.slice('/category/'.length));
+    const slug = safeDecodeURIComponent(clean.slice('/category/'.length));
+    if (!slug) {
+      return { route: 'not_found', statusCode: 404 };
+    }
     const foundCat = snap.categories.find((c) => c.slug === slug && c.isActive !== false);
     if (!foundCat) {
       return { route: 'not_found', statusCode: 404 };
@@ -182,7 +196,10 @@ export function resolvePathToSeoContext(
     if (clean === '/promo') {
       return { route: 'promo', statusCode: 200, activePromo: snap.promoPages[0] || null };
     }
-    const slug = decodeURIComponent(clean.slice('/promo/'.length));
+    const slug = safeDecodeURIComponent(clean.slice('/promo/'.length));
+    if (!slug) {
+      return { route: 'not_found', statusCode: 404 };
+    }
     const foundPromo = snap.promoPages.find((p) => p.slug === slug && p.isPublished !== false);
     if (!foundPromo) {
       return { route: 'not_found', statusCode: 404 };
@@ -249,6 +266,10 @@ export function injectSeoIntoHtml(params: {
 
   let html = params.templateHtml;
 
+  const hasTitle = /<title>[\s\S]*?<\/title>/i.test(html);
+  const hasDesc = /<meta\s+name="description"[\s\S]*?>/i.test(html);
+  const hasRobots = /<meta\s+name="robots"[\s\S]*?>/i.test(html);
+
   // Replace existing title and meta tags safely
   html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlText(seo.title)}</title>`);
   html = html.replace(
@@ -289,6 +310,9 @@ export function injectSeoIntoHtml(params: {
   html = html.replace(/<script[^>]*id="dp-jsonld"[^>]*>[\s\S]*?<\/script>\s*/gi, '');
 
   const injectedHeadParts = [
+    !hasTitle ? `<title>${escapeHtmlText(seo.title)}</title>` : '',
+    !hasDesc ? `<meta name="description" content="${escapeHtmlAttr(seo.description)}" />` : '',
+    !hasRobots ? `<meta name="robots" content="${escapeHtmlAttr(seo.robots)}" />` : '',
     `<link rel="canonical" href="${escapeHtmlAttr(seo.canonicalUrl)}" />`,
     `<meta property="og:url" content="${escapeHtmlAttr(seo.canonicalUrl)}" />`,
     seo.ogImage ? `<meta property="og:image" content="${escapeHtmlAttr(seo.ogImage)}" />` : '',

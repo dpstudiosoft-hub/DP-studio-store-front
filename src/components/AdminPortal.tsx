@@ -503,7 +503,7 @@ export function AdminPortal({
           : undefined,
         {
           label: cmsSnapshotLabel.trim() || undefined,
-          savedBy: adminName || authUser?.email || 'Admin Studio',
+          savedBy: adminName || authUser?.email || 'DP Fashion Admin',
         }
       );
       setCmsVersions(nextVersions);
@@ -535,7 +535,7 @@ export function AdminPortal({
           : undefined,
         {
           label: `Restored from: ${ver.label}`,
-          savedBy: adminName || authUser?.email || 'Admin Studio',
+          savedBy: adminName || authUser?.email || 'DP Fashion Admin',
         }
       );
       setCmsVersions(nextVersions);

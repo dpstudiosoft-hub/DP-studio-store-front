@@ -82,6 +82,25 @@ function normalizeOrigin(origin: string): string {
   }
 }
 
+export function isPreviewOrStagingOrigin(origin: string): boolean {
+  const clean = normalizeOrigin(origin);
+  if (!clean) return false;
+  try {
+    const host = new URL(clean).hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.pages.dev') ||
+      host.endsWith('.workers.dev') ||
+      host.endsWith('.run.app') ||
+      host.startsWith('staging.') ||
+      host.startsWith('preview.')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function normalizePathname(pathname: string): string {
   const raw = (pathname || '/').trim().split('?')[0].split('#')[0];
   if (!raw) return '/';
@@ -111,9 +130,9 @@ export function buildRouteSeo(params: {
   const cleanOrigin = normalizeOrigin(origin);
   const cleanPath = normalizePathname(pathname);
   const canonicalUrl = cleanOrigin ? `${cleanOrigin}${cleanPath}` : cleanPath;
-  const robots: 'index, follow' | 'noindex, nofollow' = NOINDEX_ROUTES.has(route)
-    ? 'noindex, nofollow'
-    : 'index, follow';
+  const isStagingOrigin = isPreviewOrStagingOrigin(cleanOrigin);
+  const robots: 'index, follow' | 'noindex, nofollow' =
+    isStagingOrigin || NOINDEX_ROUTES.has(route) ? 'noindex, nofollow' : 'index, follow';
 
   const brandName = cms.brandNameEn || 'DP Fashion';
   const defaultOgImage = resolveAbsoluteAssetUrl(
@@ -141,7 +160,7 @@ export function buildRouteSeo(params: {
         productDesc ||
         `${activeProduct.titleEn} — Factory-direct Pakistani-inspired unstitched three-piece from ${brandName} in Bangladesh.`,
       canonicalUrl,
-      robots: 'index, follow',
+      robots: isStagingOrigin ? 'noindex, nofollow' : 'index, follow',
       ogType: 'product',
       ogImage: resolveAbsoluteAssetUrl(activeProduct.images[0], cleanOrigin) || defaultOgImage,
     };
@@ -157,7 +176,7 @@ export function buildRouteSeo(params: {
       title: promoFullTitle,
       description: pDesc || `${pTitle} — Retail campaign offer at ${brandName}.`,
       canonicalUrl,
-      robots: 'index, follow',
+      robots: isStagingOrigin ? 'noindex, nofollow' : 'index, follow',
       ogType: 'website',
       ogImage: resolveAbsoluteAssetUrl(activePromo.heroImageUrl, cleanOrigin) || defaultOgImage,
     };
@@ -176,7 +195,7 @@ export function buildRouteSeo(params: {
           ? `${brandName}-এর ${activeCategory.nameBn} কালেকশন দেখুন ও রিটেল অর্ডার করুন।`
           : `Shop curated ${activeCategory.nameEn} unstitched three-piece sets from ${brandName} with nationwide delivery in Bangladesh.`),
       canonicalUrl,
-      robots: 'index, follow',
+      robots: isStagingOrigin ? 'noindex, nofollow' : 'index, follow',
       ogType: 'website',
       ogImage: resolveAbsoluteAssetUrl(activeCategory.imageUrl, cleanOrigin) || defaultOgImage,
     };
@@ -230,7 +249,7 @@ export function buildRouteSeo(params: {
       description: `Manage retail orders and delivery details on ${brandName}.`,
     },
     admin: {
-      title: `Studio Console | ${brandName}`,
+      title: `Admin Console | ${brandName}`,
       description: `${brandName} internal store administration console.`,
     },
     about: {
@@ -448,6 +467,9 @@ export function buildJsonLdGraphs(params: {
 
 export function buildRobotsTxt(origin?: string): string {
   const cleanOrigin = origin ? normalizeOrigin(origin) : '';
+  if (cleanOrigin && isPreviewOrStagingOrigin(cleanOrigin)) {
+    return 'User-agent: *\nDisallow: /\n';
+  }
   const lines = [
     'User-agent: *',
     'Allow: /',

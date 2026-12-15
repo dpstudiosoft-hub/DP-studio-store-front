@@ -19,6 +19,33 @@ import { buildMockAgentAResponse } from './mockFallback';
 
 const PRIMARY_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const ALLOWED_AGENT_COMMANDS = new Set([
+  'answer_only',
+  'update_price',
+  'update_stock',
+  'toggle_featured',
+  'delete_product',
+]);
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+const MAX_BASE64_IMAGE_CHARS = 6_900_000;
+
+function parseAgentJson<T>(rawText: string | undefined): T | null {
+  let cleaned = (rawText || '').trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  }
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    return null;
+  }
+}
 
 function createAiClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({
@@ -154,7 +181,13 @@ export async function handleAgentA(
       },
     });
 
-    const seoPack = JSON.parse((res.text || '{}').trim());
+    const seoPack = parseAgentJson<Record<string, unknown>>(res.text);
+    if (!seoPack) {
+      return Response.json(
+        { error: 'Agent A returned an invalid SEO response format.' },
+        { status: 502 }
+      );
+    }
     return Response.json({ ok: true, model: activeModel, seoPack }, { status: 200 });
   }
 
@@ -162,9 +195,19 @@ export async function handleAgentA(
     const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
     if (body.imageBase64 && body.imageBase64.startsWith('data:image/')) {
       const match = /^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/.exec(body.imageBase64);
-      if (match) {
-        parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+      if (!match || !ALLOWED_IMAGE_MIME_TYPES.has(match[1].toLowerCase())) {
+        return Response.json(
+          { error: 'Only PNG, JPEG, WEBP, or GIF product images are supported.' },
+          { status: 400 }
+        );
       }
+      if (match[2].length > MAX_BASE64_IMAGE_CHARS) {
+        return Response.json(
+          { error: 'Product image exceeds maximum 5MB size limit.' },
+          { status: 400 }
+        );
+      }
+      parts.push({ inlineData: { mimeType: match[1].toLowerCase(), data: match[2] } });
     }
     parts.push({
       text: `Analyze this Pakistani-inspired three-piece fashion product for DP Fashion Bangladesh. Category hint: ${body.categoryHint || 'Three Piece'}. Price hint BDT: ${body.priceHint || 3600}. Image URL: ${body.imageUrl || 'uploaded image'}. Return structured bilingual draft fields.`,
@@ -197,7 +240,13 @@ export async function handleAgentA(
       },
     });
 
-    const analyzedProduct = JSON.parse((res.text || '{}').trim());
+    const analyzedProduct = parseAgentJson<Record<string, unknown>>(res.text);
+    if (!analyzedProduct) {
+      return Response.json(
+        { error: 'Agent A returned an invalid product analysis format.' },
+        { status: 502 }
+      );
+    }
     return Response.json({ ok: true, model: activeModel, analyzedProduct }, { status: 200 });
   }
 
@@ -260,14 +309,38 @@ Never execute destructive changes silently.`,
     },
   });
 
-  const plan = JSON.parse((res.text || '{}').trim()) as {
+  const plan = parseAgentJson<{
     commandType: string;
     targetProductId?: string;
     priceBDT?: number;
     stock?: number;
     featured?: boolean;
     message: string;
-  };
+  }>(res.text);
+
+  if (!plan || !ALLOWED_AGENT_COMMANDS.has(plan.commandType)) {
+    return Response.json(
+      { error: 'Agent A returned an unsupported or invalid command payload.' },
+      { status: 502 }
+    );
+  }
+
+  const targetRow = plan.targetProductId
+    ? productRows.find((r) => String(r.id) === plan.targetProductId)
+    : undefined;
+
+  if (plan.commandType !== 'answer_only' && (!plan.targetProductId || !targetRow)) {
+    return Response.json(
+      {
+        ok: true,
+        model: activeModel,
+        executed: false,
+        commandType: plan.commandType,
+        message: 'Target product ID could not be verified in the live catalog.',
+      },
+      { status: 200 }
+    );
+  }
 
   if (plan.commandType === 'delete_product' && !body.confirmHighRisk) {
     return Response.json(
@@ -283,7 +356,15 @@ Never execute destructive changes silently.`,
   }
 
   let executed = false;
-  if (plan.targetProductId && plan.commandType === 'update_price' && typeof plan.priceBDT === 'number' && plan.priceBDT > 0) {
+  if (
+    targetRow &&
+    plan.targetProductId &&
+    plan.commandType === 'update_price' &&
+    typeof plan.priceBDT === 'number' &&
+    Number.isFinite(plan.priceBDT) &&
+    plan.priceBDT >= 1 &&
+    plan.priceBDT <= 500000
+  ) {
     const up = await supabaseRestUpdate({
       table: 'products',
       filterQuery: `id=eq.${encodeURIComponent(plan.targetProductId)}`,
@@ -291,7 +372,12 @@ Never execute destructive changes silently.`,
       env,
     });
     executed = up.ok;
-  } else if (plan.targetProductId && plan.commandType === 'toggle_featured' && typeof plan.featured === 'boolean') {
+  } else if (
+    targetRow &&
+    plan.targetProductId &&
+    plan.commandType === 'toggle_featured' &&
+    typeof plan.featured === 'boolean'
+  ) {
     const up = await supabaseRestUpdate({
       table: 'products',
       filterQuery: `id=eq.${encodeURIComponent(plan.targetProductId)}`,
@@ -299,24 +385,47 @@ Never execute destructive changes silently.`,
       env,
     });
     executed = up.ok;
-  } else if (plan.targetProductId && plan.commandType === 'update_stock' && typeof plan.stock === 'number') {
-    const targetRow = productRows.find((r) => String(r.id) === plan.targetProductId);
-    const firstVar = Array.isArray(targetRow?.variants) ? (targetRow.variants[0] as { id?: string } | undefined) : undefined;
+  } else if (
+    targetRow &&
+    plan.targetProductId &&
+    plan.commandType === 'update_stock' &&
+    typeof plan.stock === 'number' &&
+    Number.isFinite(plan.stock) &&
+    plan.stock >= 0 &&
+    plan.stock <= 100000
+  ) {
+    const rawVariants = Array.isArray(targetRow.variants)
+      ? (targetRow.variants as Array<Record<string, unknown>>)
+      : [];
+    const firstVar = rawVariants[0] as { id?: string } | undefined;
     if (firstVar?.id) {
-      const up = await supabaseRestUpsert({
-        table: 'product_stock',
-        row: {
-          product_id: plan.targetProductId,
-          variant_id: firstVar.id,
-          stock: Math.max(0, Math.floor(plan.stock)),
-          updated_at: new Date().toISOString(),
-        },
-        onConflict: 'product_id,variant_id',
-        env,
-      });
-      executed = up.ok;
+      const nextStock = Math.max(0, Math.min(100000, Math.floor(plan.stock)));
+      const nowIso = new Date().toISOString();
+      const updatedVariants = rawVariants.map((v, idx) =>
+        idx === 0 ? { ...v, stock: nextStock } : v
+      );
+      const [stockUp, prodUp] = await Promise.all([
+        supabaseRestUpsert({
+          table: 'product_stock',
+          row: {
+            product_id: plan.targetProductId,
+            variant_id: firstVar.id,
+            stock: nextStock,
+            updated_at: nowIso,
+          },
+          onConflict: 'product_id,variant_id',
+          env,
+        }),
+        supabaseRestUpdate({
+          table: 'products',
+          filterQuery: `id=eq.${encodeURIComponent(plan.targetProductId)}`,
+          patch: { variants: updatedVariants, updated_at: nowIso },
+          env,
+        }),
+      ]);
+      executed = stockUp.ok && prodUp.ok;
     }
-  } else if (plan.targetProductId && plan.commandType === 'delete_product' && body.confirmHighRisk) {
+  } else if (targetRow && plan.targetProductId && plan.commandType === 'delete_product' && body.confirmHighRisk) {
     await supabaseRestDelete({
       table: 'product_stock',
       filterQuery: `product_id=eq.${encodeURIComponent(plan.targetProductId)}`,
@@ -332,6 +441,11 @@ Never execute destructive changes silently.`,
 
   if (executed) {
     await purgeStorefrontCaches(ctx);
+    logWorkerEvent('info', 'admin_mutation_audit', {
+      uid: authUser.uid,
+      action: `agent_a_${plan.commandType}`,
+      productId: plan.targetProductId,
+    });
   }
 
   return Response.json(

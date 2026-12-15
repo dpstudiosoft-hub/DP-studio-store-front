@@ -40,6 +40,29 @@ export let supabase: SupabaseClient | null = isSupabaseConfigured()
   : null;
 
 export function setTestSupabaseClient(client: SupabaseClient | null): void {
+  const isBrowserRuntime = typeof window !== 'undefined';
+  const isViteProd = Boolean(metaEnv.PROD === true || metaEnv.VITE_ENVIRONMENT === 'production');
+  const nodeEnv =
+    typeof process !== 'undefined' && process.env
+      ? {
+          NODE_ENV: process.env.NODE_ENV,
+          ENVIRONMENT: process.env.ENVIRONMENT,
+          NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT,
+        }
+      : null;
+  const isNodeTest =
+    Boolean(nodeEnv) &&
+    nodeEnv?.ENVIRONMENT !== 'production' &&
+    nodeEnv?.NODE_ENV !== 'production' &&
+    (nodeEnv?.NODE_ENV === 'test' ||
+      Boolean(nodeEnv?.NODE_TEST_CONTEXT) ||
+      (typeof process !== 'undefined' &&
+        (process.execArgv.some((arg) => arg.includes('test')) ||
+          process.argv.some((arg) => arg === '--test' || arg.includes('.test.')))));
+
+  if (isBrowserRuntime || isViteProd || !isNodeTest) {
+    throw new Error('setTestSupabaseClient is restricted to Node.js test environments.');
+  }
   supabase = client;
 }
 

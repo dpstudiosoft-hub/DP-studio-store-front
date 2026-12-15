@@ -292,7 +292,7 @@ export function AIConciergeWidget({
         className="px-3.5 py-2 rounded-full bg-dp-ink hover:bg-dp-ink-input text-dp-on-dark border border-dp-accent-dark/60 font-semibold text-xs shadow-xl flex items-center gap-2 transition-colors whitespace-nowrap"
       >
         <MessageCircle className="w-4 h-4 text-dp-accent-dark" />
-        <span>{lang === 'bn' ? 'ডিপি স্টুডিও সহায়ক' : 'DP Assistant'}</span>
+        <span>{lang === 'bn' ? 'ডিপি ফ্যাশন সহায়ক' : 'DP Assistant'}</span>
       </button>
     </div>
   );

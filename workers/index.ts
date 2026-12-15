@@ -36,6 +36,7 @@ import {
   handleSslCommerzCallback,
   initiateSslCommerzSession,
 } from './sslcommerz';
+import { renderDynamicSeoHtml } from './seoHtml';
 import {
   calculateShippingFee,
   evaluatePromoCode,
@@ -877,9 +878,9 @@ async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): Promise<
   const orderNumber = (body.orderNumber || '').trim().toUpperCase();
   const phone = (body.phone || '').trim();
 
-  if (!/^FC-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber)) {
+  if (!/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber)) {
     return Response.json(
-      { error: 'Valid order number (e.g. FC-2026-10421) is required.' },
+      { error: 'Valid order number (e.g. DP-2026-10421) is required.' },
       { status: 400, headers: NO_STORE_HEADERS }
     );
   }
@@ -1541,7 +1542,7 @@ export async function handleWorkerRequest(
     return attachCors(
       Response.json({
         ok: true,
-        runtime: 'fuglu-cloudflare-worker',
+        runtime: 'dp-fashion-worker',
         geminiModel: env.GEMINI_MODEL || 'gemini-4-hydrogen',
         sslcommerz: getSslCommerzConfigStatus(env),
         emailConfigured: Boolean(
@@ -1767,7 +1768,51 @@ export async function handleWorkerRequest(
 
   void fetchWithTimeout;
   if (env.ASSETS && typeof env.ASSETS.fetch === 'function' && !url.pathname.startsWith('/api/')) {
-    return env.ASSETS.fetch(request);
+    const isDocumentRoute =
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      !/\.[a-z0-9]{1,8}$/i.test(url.pathname);
+    let assetReq = request;
+    if (
+      isDocumentRoute &&
+      (request.headers.has('If-None-Match') || request.headers.has('If-Modified-Since'))
+    ) {
+      const strippedHeaders = new Headers(request.headers);
+      strippedHeaders.delete('If-None-Match');
+      strippedHeaders.delete('If-Modified-Since');
+      assetReq = new Request(request.url, { method: 'GET', headers: strippedHeaders });
+    }
+    const assetRes = await env.ASSETS.fetch(assetReq);
+    const contentType = assetRes.headers.get('Content-Type') || '';
+    if (!isDocumentRoute || !contentType.includes('text/html')) {
+      return assetRes;
+    }
+
+    const templateHtml = await assetRes.text();
+    const { html, statusCode } = await renderDynamicSeoHtml({
+      request,
+      templateHtml,
+      env,
+    });
+    const cleanPath = url.pathname.replace(/\/+$/, '') || '/';
+    const isPrivateRoute =
+      cleanPath === '/admin' ||
+      cleanPath.startsWith('/admin/') ||
+      cleanPath === '/account' ||
+      cleanPath === '/wishlist' ||
+      statusCode === 404;
+    const headers = new Headers(assetRes.headers);
+    headers.set('Content-Type', 'text/html; charset=utf-8');
+    headers.set(
+      'Cache-Control',
+      isPrivateRoute ? 'no-store, no-cache, must-revalidate' : 'public, max-age=60, s-maxage=300'
+    );
+    return attachCors(
+      new Response(request.method === 'HEAD' ? null : html, {
+        status: statusCode,
+        headers,
+      }),
+      cors
+    );
   }
   return attachCors(Response.json({ error: 'Worker route not found.' }, { status: 404 }), cors);
 }

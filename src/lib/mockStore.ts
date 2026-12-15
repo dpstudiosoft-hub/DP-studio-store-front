@@ -927,7 +927,7 @@ export function mockSaveCms(
     id: makeMockId('ver'),
     label: versionMeta?.label || `Published Snapshot (${new Date().toLocaleTimeString()})`,
     savedAt: new Date().toISOString(),
-    savedBy: versionMeta?.savedBy || 'Admin Studio',
+    savedBy: versionMeta?.savedBy || 'DP Fashion Admin',
     cms: clone(cms),
   };
   const nextVersions = [entry, ...state.cmsVersions].slice(0, 15);
