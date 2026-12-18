@@ -1,8 +1,7 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent, type RefObject } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Bot,
   Cpu,
-  Film,
   ImagePlus,
   MessageSquareHeart,
   ShieldCheck,
@@ -13,7 +12,6 @@ import type {
   AgentPlatformConfig,
   Category,
   Language,
-  Product,
 } from '../../lib/commerce';
 import { validateMediaUploadFile } from '../../lib/supabaseStorage';
 
@@ -51,7 +49,6 @@ interface AdminAgentSectionProps {
   agentConfig: AgentPlatformConfig;
   setAgentConfig: (next: AgentPlatformConfig) => void;
   categories: Category[];
-  products: Product[];
   onSaveAgentConfig: (e: FormEvent) => Promise<void>;
   onTestWorkerAi: () => Promise<void>;
   onRunAgentCommand: (instruction: string, confirmHighRisk?: boolean) => Promise<void>;
@@ -74,10 +71,6 @@ interface AdminAgentSectionProps {
     categoryHint?: string;
   }) => Promise<AnalyzedProductDraft | null>;
   onApplyAnalyzedDraftToProductForm?: (draft: AnalyzedProductDraft) => void;
-  renderingReel: boolean;
-  videoUrl: string;
-  canvasRef: RefObject<HTMLCanvasElement | null>;
-  onRenderPromoReel: (product: Product) => Promise<void>;
 }
 
 const PERMISSION_LABELS: { key: AgentPermissionKey; labelEn: string; labelBn: string }[] = [
@@ -93,7 +86,6 @@ export function AdminAgentSection({
   agentConfig,
   setAgentConfig,
   categories,
-  products,
   onSaveAgentConfig,
   onTestWorkerAi,
   onRunAgentCommand,
@@ -111,10 +103,6 @@ export function AdminAgentSection({
   onApplySeoPackToProductForm,
   onAnalyzeProductImage,
   onApplyAnalyzedDraftToProductForm,
-  renderingReel,
-  videoUrl,
-  canvasRef,
-  onRenderPromoReel,
 }: AdminAgentSectionProps) {
   const [agentInstruction, setAgentInstruction] = useState('');
   const [runtimeModel, setRuntimeModel] = useState('gemini-4-hydrogen');
@@ -402,111 +390,73 @@ export function AdminAgentSection({
         </form>
       </div>
 
-      {/* SECTION 03: AGENT A SEO & COPY STUDIO + PROMO REEL GENERATOR */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <form onSubmit={onGenerateSeoPack} className="xl:col-span-6 atelier-panel p-6 space-y-4">
-          <div className="space-y-1">
-            <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>03 · Agent A SEO & Bilingual Product Pack</span>
-            </div>
-            <h3 className="font-display text-xl font-semibold text-dp-ink">
-              Generate Product Copy, SEO Title, Meta Description & Tags
-            </h3>
+      {/* SECTION 03: AGENT A SEO & COPY STUDIO */}
+      <form onSubmit={onGenerateSeoPack} className="atelier-panel p-6 space-y-4">
+        <div className="space-y-1">
+          <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>03 · Agent A SEO & Bilingual Product Pack</span>
           </div>
+          <h3 className="font-display text-xl font-semibold text-dp-ink">
+            Generate Product Copy, SEO Title, Meta Description & Tags
+          </h3>
+          <p className="text-xs text-dp-ink-soft">
+            {lang === 'bn'
+              ? 'Agent A শুধু ক্যাটালগ, কনটেন্ট ও SEO কপি ড্রাফ্ট করে—কোনো ছবি, ভিডিও বা অডিও জেনারেশন যুক্ত নয়।'
+              : 'Agent A (CMS & Copy) and Agent B (Customer Support) operate strictly within catalog, SEO, and support workflows without media/video generation.'}
+          </p>
+        </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <input
-              value={seoTopic}
-              onChange={(e) => setSeoTopic(e.target.value)}
-              placeholder="e.g. Emerald Velvet Eid Three-Piece"
-              className="sm:col-span-2 atelier-input text-xs py-2.5"
-            />
-            <select
-              aria-label="SEO Category Context"
-              value={seoCategoryName}
-              onChange={(e) => setSeoCategoryName(e.target.value)}
-              className="atelier-input text-xs py-2.5"
-            >
-              {categories.map((c) => (
-                <option key={c.id} value={c.nameEn}>
-                  {c.nameEn}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <button
-            type="submit"
-            disabled={aiBusy || !seoTopic.trim()}
-            className="atelier-btn-primary px-5 py-2.5 text-xs disabled:opacity-50"
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input
+            value={seoTopic}
+            onChange={(e) => setSeoTopic(e.target.value)}
+            placeholder="e.g. Emerald Velvet Eid Three-Piece"
+            className="sm:col-span-2 atelier-input text-xs py-2.5"
+          />
+          <select
+            aria-label="SEO Category Context"
+            value={seoCategoryName}
+            onChange={(e) => setSeoCategoryName(e.target.value)}
+            className="atelier-input text-xs py-2.5"
           >
-            {aiBusy ? 'Generating via Gemini...' : 'Generate Bilingual SEO Pack'}
-          </button>
+            {categories.map((c) => (
+              <option key={c.id} value={c.nameEn}>
+                {c.nameEn}
+              </option>
+            ))}
+          </select>
+        </div>
 
-          {generatedSeoPack && (
-            <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/45 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-dp-ink/10">
-                <span className="font-semibold text-dp-ink">{generatedSeoPack.titleEn}</span>
-                <button
-                  type="button"
-                  onClick={() => onApplySeoPackToProductForm(generatedSeoPack)}
-                  className="px-3 py-1 rounded bg-dp-ink text-dp-accent-dark font-semibold text-[11px]"
-                >
-                  Send to Product Form
-                </button>
-              </div>
-              <div className="text-dp-ink">BN: {generatedSeoPack.titleBn}</div>
-              <div className="text-dp-ink-soft">SEO Title: {generatedSeoPack.seoTitle}</div>
-              <div className="text-dp-ink-soft">SEO Desc: {generatedSeoPack.seoDescription}</div>
-              <div className="text-dp-accent-deep font-mono-num">
-                Tags: {generatedSeoPack.tags.join(', ')}
-              </div>
-            </div>
-          )}
-        </form>
+        <button
+          type="submit"
+          disabled={aiBusy || !seoTopic.trim()}
+          className="atelier-btn-primary px-5 py-2.5 text-xs disabled:opacity-50"
+        >
+          {aiBusy ? 'Generating via Gemini...' : 'Generate Bilingual SEO Pack'}
+        </button>
 
-        <div className="xl:col-span-6 atelier-panel p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-3">
-            <h3 className="font-display text-lg font-semibold text-dp-ink flex items-center gap-2">
-              <Film className="w-4 h-4 text-dp-accent-deep" />
-              <span>Promotional Video Reel Generator</span>
-            </h3>
-            {products[0] && (
+        {generatedSeoPack && (
+          <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/45 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-dp-ink/10">
+              <span className="font-semibold text-dp-ink">{generatedSeoPack.titleEn}</span>
               <button
                 type="button"
-                disabled={renderingReel}
-                onClick={() => onRenderPromoReel(products[0])}
-                className="atelier-btn-secondary px-4 py-2 text-xs disabled:opacity-40"
+                onClick={() => onApplySeoPackToProductForm(generatedSeoPack)}
+                className="px-3 py-1 rounded bg-dp-ink text-dp-accent-dark font-semibold text-[11px]"
               >
-                {renderingReel ? 'Rendering...' : 'Render Product Reel'}
+                Send to Product Form
               </button>
-            )}
-          </div>
-          <canvas ref={canvasRef} width={640} height={360} className="hidden" />
-          {videoUrl ? (
-            <div className="space-y-3">
-              <video
-                src={videoUrl}
-                controls
-                className="w-full rounded-lg border border-dp-ink/15"
-              />
-              <a
-                href={videoUrl}
-                download="dp-fashion-promo-reel.webm"
-                className="inline-block text-xs text-dp-accent-deep hover:text-dp-ink underline"
-              >
-                Download Promo Reel (.webm)
-              </a>
             </div>
-          ) : (
-            <p className="text-xs text-dp-ink-soft leading-relaxed">
-              Generate a client-side Ken Burns motion reel (.webm) from your featured product imagery
-              for Facebook and Instagram campaigns.
-            </p>
-          )}
-        </div>
-      </div>
+            <div className="text-dp-ink">BN: {generatedSeoPack.titleBn}</div>
+            <div className="text-dp-ink-soft">SEO Title: {generatedSeoPack.seoTitle}</div>
+            <div className="text-dp-ink-soft">SEO Desc: {generatedSeoPack.seoDescription}</div>
+            <div className="text-dp-accent-deep font-mono-num">
+              Tags: {generatedSeoPack.tags.join(', ')}
+            </div>
+          </div>
+        )}
+      </form>
 
       {/* SECTION 04: AI PRODUCT DRAFTER FROM IMAGE */}
       {onAnalyzeProductImage && (

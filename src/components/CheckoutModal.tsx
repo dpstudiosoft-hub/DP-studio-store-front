@@ -797,6 +797,11 @@ export function CheckoutModal({
                           placeholder="e.g. TRX8A412K"
                           className="atelier-input-dark w-full px-3 py-2 text-xs font-mono-num"
                         />
+                        <p className="mt-1.5 text-[11px] text-dp-on-dark/65 leading-relaxed">
+                          {lang === 'bn'
+                            ? 'ম্যানুয়াল পেমেন্ট যাচাইয়ের জন্য Transaction ID (TrxID) বাধ্যতামূলক। পেমেন্ট ভেরিফিকেশন টিম কনফার্ম করার পর অর্ডার প্রসেস হবে; রিসিট স্ক্রিনশট আপলোড প্রাইভেট স্টোরেজ সক্রিয় হলে যুক্ত হবে।'
+                            : 'Transaction ID (TrxID) is mandatory for manual verification. Order fulfillment remains separate from payment verification until confirmed; optional receipt screenshot uploads remain gated behind non-public storage.'}
+                        </p>
                       </div>
                     </>
                   )}
