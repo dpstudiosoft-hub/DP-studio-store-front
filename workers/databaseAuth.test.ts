@@ -547,3 +547,86 @@ test('Admin paged endpoints: upstream Supabase errors return JSON 502 instead of
     globalThis.fetch = originalFetch;
   }
 });
+
+test('RBAC scoping: standard admin is blocked (403) from /api/admin/integrations and /api/agent-a while /api/admin/cms stays operational', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const h = new Headers(init?.headers);
+    const authHeader = h.get('Authorization') || '';
+
+    if (u.pathname === '/auth/v1/user') {
+      if (authHeader.includes('super-jwt')) {
+        return Response.json({ id: 'uid-super-1', email: 'owner@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      }
+      return Response.json({ id: 'uid-ops-1', email: 'ops@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+    }
+    if (u.pathname === '/rest/v1/admins') {
+      if (u.search.includes('uid=eq.uid-super-1')) {
+        return Response.json([{ uid: 'uid-super-1', role: 'super_admin' }]);
+      }
+      if (u.search.includes('uid=eq.uid-ops-1')) {
+        return Response.json([{ uid: 'uid-ops-1', role: 'admin' }]);
+      }
+      return Response.json([]);
+    }
+    if (u.pathname === '/rest/v1/site_settings') {
+      if (!init?.method || init.method === 'GET') {
+        return Response.json([{ key: 'public', value: { cms: {}, tracking: {}, cmsVersions: [] } }]);
+      }
+      return Response.json([{ key: 'public' }]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const env = makeEnv({ GEMINI_API_KEY: 'gm-test-key' });
+
+    // Standard admin cannot call POST /api/admin/integrations -> 403
+    const opsIntRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ops-jwt' },
+        body: JSON.stringify({ tracking: {}, agentConfig: { agentB: { enabled: true } }, cms: {} }),
+      }),
+      env
+    );
+    assert.equal(opsIntRes.status, 403);
+
+    // Standard admin cannot call POST /api/agent-a -> 403
+    const opsAgentRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ops-jwt' },
+        body: JSON.stringify({ action: 'test_connection' }),
+      }),
+      env
+    );
+    assert.equal(opsAgentRes.status, 403);
+
+    // Standard admin CAN call POST /api/admin/cms -> 200
+    const opsCmsRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/cms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ops-jwt' },
+        body: JSON.stringify({ cms: { brandNameEn: 'DP Fashion' } }),
+      }),
+      env
+    );
+    assert.equal(opsCmsRes.status, 200);
+
+    // Super admin CAN call POST /api/admin/integrations -> 200
+    const superIntRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer super-jwt' },
+        body: JSON.stringify({ tracking: {}, agentConfig: { agentB: { enabled: true } }, cms: {} }),
+      }),
+      env
+    );
+    assert.equal(superIntRes.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

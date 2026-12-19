@@ -8,7 +8,7 @@ import {
   supabaseRestSelect,
   supabaseRestUpdate,
   supabaseRestUpsert,
-  verifyAdminAccess,
+  verifyAdminRole,
   verifySupabaseToken,
   withPromiseTimeout,
   type WorkerEnv,
@@ -90,9 +90,12 @@ export async function handleAgentA(
   if (!authUser) {
     return Response.json({ error: 'Authentication required for Agent A.' }, { status: 401 });
   }
-  const isAdmin = await verifyAdminAccess(authUser, env, reqHost);
-  if (!isAdmin) {
-    return Response.json({ error: 'Admin role required for Agent A.' }, { status: 403 });
+  const adminRole = await verifyAdminRole(authUser, env, reqHost);
+  if (adminRole !== 'super_admin') {
+    return Response.json(
+      { error: 'Super Admin role required for Agent A.' },
+      { status: 403 }
+    );
   }
 
   const body = (await request.json().catch(() => ({}))) as {

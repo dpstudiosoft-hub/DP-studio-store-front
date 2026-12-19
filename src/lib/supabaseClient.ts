@@ -12,14 +12,10 @@ export interface AppAuthUser {
   getIdToken: () => Promise<string>;
 }
 
-const metaEnv =
-  typeof import.meta !== 'undefined'
-    ? ((import.meta as { env?: Record<string, unknown> }).env ?? {})
-    : {};
-
-const supabaseUrl = typeof metaEnv.VITE_SUPABASE_URL === 'string' ? metaEnv.VITE_SUPABASE_URL.trim() : '';
-const supabaseAnonKey =
-  typeof metaEnv.VITE_SUPABASE_ANON_KEY === 'string' ? metaEnv.VITE_SUPABASE_ANON_KEY.trim() : '';
+const rawSupabaseUrl = import.meta.env?.VITE_SUPABASE_URL;
+const rawSupabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY;
+const supabaseUrl = typeof rawSupabaseUrl === 'string' ? rawSupabaseUrl.trim() : '';
+const supabaseAnonKey = typeof rawSupabaseAnonKey === 'string' ? rawSupabaseAnonKey.trim() : '';
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(
@@ -42,7 +38,9 @@ export let supabase: SupabaseClient | null = isSupabaseConfigured()
 
 export function setTestSupabaseClient(client: SupabaseClient | null): void {
   const isBrowserRuntime = typeof window !== 'undefined';
-  const isViteProd = Boolean(metaEnv.PROD === true || metaEnv.VITE_ENVIRONMENT === 'production');
+  const isViteProd = Boolean(
+    import.meta.env?.PROD === true || import.meta.env?.VITE_ENVIRONMENT === 'production'
+  );
   const nodeEnv =
     typeof process !== 'undefined' && process.env
       ? {
@@ -95,8 +93,8 @@ export function toAppAuthUser(user: User, accessToken?: string): AppAuthUser {
 
 function getSafeClientRedirectUrl(redirectPath: string): string | undefined {
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const configuredAppUrl =
-    typeof metaEnv.VITE_APP_URL === 'string' ? metaEnv.VITE_APP_URL : undefined;
+  const rawConfiguredAppUrl = import.meta.env?.VITE_APP_URL;
+  const configuredAppUrl = typeof rawConfiguredAppUrl === 'string' ? rawConfiguredAppUrl : undefined;
   return buildSafeAuthRedirectUrl({
     redirectPath,
     currentOrigin,

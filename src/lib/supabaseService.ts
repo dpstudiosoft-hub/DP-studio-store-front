@@ -88,22 +88,16 @@ function makeSafeId(prefix: string, raw?: string): string {
 }
 
 export function isLocalMockModeEnabled(): boolean {
-  const metaEnv =
-    typeof import.meta !== 'undefined'
-      ? ((import.meta as { env?: Record<string, unknown> }).env ?? {})
-      : {};
-  const isDev = metaEnv.DEV === true;
-  const isProdBuild = metaEnv.PROD === true;
-  const environment =
-    typeof metaEnv.VITE_ENVIRONMENT === 'string' ? metaEnv.VITE_ENVIRONMENT : undefined;
+  const isDev = import.meta.env?.DEV === true;
+  const isProdBuild = import.meta.env?.PROD === true;
+  const rawEnvironment = import.meta.env?.VITE_ENVIRONMENT;
+  const rawEnableMockFallback = import.meta.env?.VITE_ENABLE_MOCK_FALLBACK;
+  const rawApprovedPreviewHosts = import.meta.env?.VITE_APPROVED_PREVIEW_HOSTS;
+  const environment = typeof rawEnvironment === 'string' ? rawEnvironment : undefined;
   const enableMockFallback =
-    typeof metaEnv.VITE_ENABLE_MOCK_FALLBACK === 'string'
-      ? metaEnv.VITE_ENABLE_MOCK_FALLBACK
-      : undefined;
+    typeof rawEnableMockFallback === 'string' ? rawEnableMockFallback : undefined;
   const approvedPreviewHosts =
-    typeof metaEnv.VITE_APPROVED_PREVIEW_HOSTS === 'string'
-      ? metaEnv.VITE_APPROVED_PREVIEW_HOSTS
-      : undefined;
+    typeof rawApprovedPreviewHosts === 'string' ? rawApprovedPreviewHosts : undefined;
   const hostname = typeof window !== 'undefined' ? window.location.hostname : undefined;
 
   return evaluateFrontendMockAccess({

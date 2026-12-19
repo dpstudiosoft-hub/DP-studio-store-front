@@ -372,24 +372,45 @@ export default function App() {
       );
     }
 
-    try {
-      const guestIds = readGuestWishlist();
-      const [cust, ords, mergedWishlist] = await Promise.all([
-        upsertCustomerProfile(user),
-        fetchCustomerOrders(user.uid),
-        mergeCustomerWishlistOnLogin(user.uid, guestIds),
-      ]);
-      if (seq !== authSyncSeqRef.current) return;
-      setCustomer(cust);
-      setCustomerOrders(ords);
-      setWishlistIds(mergedWishlist);
+    const guestIds = readGuestWishlist();
+    const [custRes, ordsRes, wishlistRes] = await Promise.allSettled([
+      upsertCustomerProfile(user),
+      fetchCustomerOrders(user.uid),
+      mergeCustomerWishlistOnLogin(user.uid, guestIds),
+    ]);
+    if (seq !== authSyncSeqRef.current) return;
+
+    if (custRes.status === 'fulfilled') {
+      setCustomer(custRes.value);
+    } else {
+      console.warn('Customer profile upsert failed, using auth fallback:', custRes.reason);
+      setCustomer({
+        id: user.uid,
+        uid: user.uid,
+        name: user.displayName || user.email?.split('@')[0] || 'DP Fashion Client',
+        email: user.email || '',
+        phone: '',
+        defaultAddress: '',
+        defaultCity: 'Dhaka',
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    if (ordsRes.status === 'fulfilled') {
+      setCustomerOrders(ordsRes.value);
+    } else {
+      console.warn('Customer orders fetch skipped:', ordsRes.reason);
+    }
+
+    if (wishlistRes.status === 'fulfilled') {
+      setWishlistIds(wishlistRes.value);
       try {
-        localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(mergedWishlist));
+        localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistRes.value));
       } catch {
         // ignore storage quota errors
       }
-    } catch (err) {
-      console.warn('Customer profile sync skipped:', err);
+    } else {
+      console.warn('Customer wishlist merge skipped:', wishlistRes.reason);
     }
   }, []);
 
@@ -530,9 +551,8 @@ export default function App() {
         ? 'category'
         : route;
 
-    const metaEnv = (import.meta as { env?: Record<string, unknown> }).env ?? {};
-    const stagingHostnames =
-      typeof metaEnv.VITE_STAGING_HOSTNAMES === 'string' ? metaEnv.VITE_STAGING_HOSTNAMES : '';
+    const rawStagingHostnames = import.meta.env?.VITE_STAGING_HOSTNAMES;
+    const stagingHostnames = typeof rawStagingHostnames === 'string' ? rawStagingHostnames : '';
 
     const seo = buildRouteSeo({
       route: seoRoute,

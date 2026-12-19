@@ -66,18 +66,10 @@ export function getTurnstileClientConfig(): {
   isProductionEnv: boolean;
   missingSiteKeyInProd: boolean;
 } {
-  const metaEnv =
-    typeof import.meta !== 'undefined'
-      ? ((import.meta as { env?: Record<string, unknown> }).env ?? {})
-      : {};
-  const siteKey =
-    typeof metaEnv.VITE_TURNSTILE_SITE_KEY === 'string'
-      ? metaEnv.VITE_TURNSTILE_SITE_KEY.trim()
-      : '';
-  const envName =
-    typeof metaEnv.VITE_ENVIRONMENT === 'string'
-      ? metaEnv.VITE_ENVIRONMENT.trim().toLowerCase()
-      : '';
+  const rawSiteKey = import.meta.env?.VITE_TURNSTILE_SITE_KEY;
+  const rawEnvName = import.meta.env?.VITE_ENVIRONMENT;
+  const siteKey = typeof rawSiteKey === 'string' ? rawSiteKey.trim() : '';
+  const envName = typeof rawEnvName === 'string' ? rawEnvName.trim().toLowerCase() : '';
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
   const isProductionEnv = envName === 'production' || isProductionHostname(host);
   return {

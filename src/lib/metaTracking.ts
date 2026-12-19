@@ -109,18 +109,16 @@ export function initClientTrackingScripts(trackingPublic: Partial<TrackingConfig
   if (getTrackingConsent() !== 'granted') return;
 
   const w = window as WindowTrackingGlobals;
-  const metaEnv =
-    typeof import.meta !== 'undefined'
-      ? ((import.meta as { env?: Record<string, unknown> }).env ?? {})
-      : {};
+  const rawEnvPixelId = import.meta.env?.VITE_META_PIXEL_ID;
+  const rawEnvGtmId = import.meta.env?.VITE_GTM_CONTAINER_ID;
 
   const pixelId = (
     trackingPublic.metaPixelId ||
-    (typeof metaEnv.VITE_META_PIXEL_ID === 'string' ? metaEnv.VITE_META_PIXEL_ID : '')
+    (typeof rawEnvPixelId === 'string' ? rawEnvPixelId : '')
   ).trim();
   const gtmId = (
     trackingPublic.gtmContainerId ||
-    (typeof metaEnv.VITE_GTM_CONTAINER_ID === 'string' ? metaEnv.VITE_GTM_CONTAINER_ID : '')
+    (typeof rawEnvGtmId === 'string' ? rawEnvGtmId : '')
   ).trim();
   const ga4Id = (trackingPublic.ga4MeasurementId || '').trim();
   const tiktokPixelId = (trackingPublic.tiktokPixelId || '').trim();

@@ -48,23 +48,15 @@ const MOCK_SESSION_STORAGE_KEY = 'dp_fashion_session_v2';
 
 export function isMockStoreRuntimeAllowed(): boolean {
   if (typeof window !== 'undefined') {
-    const metaEnv =
-      typeof import.meta !== 'undefined'
-        ? ((import.meta as { env?: Record<string, unknown> }).env ?? {})
-        : {};
+    const rawEnv = import.meta.env?.VITE_ENVIRONMENT;
+    const rawMockFallback = import.meta.env?.VITE_ENABLE_MOCK_FALLBACK;
+    const rawApprovedHosts = import.meta.env?.VITE_APPROVED_PREVIEW_HOSTS;
     return evaluateFrontendMockAccess({
-      isDev: metaEnv.DEV === true,
-      isProdBuild: metaEnv.PROD === true,
-      environment:
-        typeof metaEnv.VITE_ENVIRONMENT === 'string' ? metaEnv.VITE_ENVIRONMENT : undefined,
-      enableMockFallback:
-        typeof metaEnv.VITE_ENABLE_MOCK_FALLBACK === 'string'
-          ? metaEnv.VITE_ENABLE_MOCK_FALLBACK
-          : undefined,
-      approvedPreviewHosts:
-        typeof metaEnv.VITE_APPROVED_PREVIEW_HOSTS === 'string'
-          ? metaEnv.VITE_APPROVED_PREVIEW_HOSTS
-          : undefined,
+      isDev: import.meta.env?.DEV === true,
+      isProdBuild: import.meta.env?.PROD === true,
+      environment: typeof rawEnv === 'string' ? rawEnv : undefined,
+      enableMockFallback: typeof rawMockFallback === 'string' ? rawMockFallback : undefined,
+      approvedPreviewHosts: typeof rawApprovedHosts === 'string' ? rawApprovedHosts : undefined,
       hostname: window.location?.hostname,
     });
   }

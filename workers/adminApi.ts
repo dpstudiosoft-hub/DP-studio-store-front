@@ -714,6 +714,12 @@ export async function handleAdminMutationOrQuery(
 
   // 5. Save Integrations & Public Analytics/Agent Flags
   if (pathname === '/api/admin/integrations' && request.method === 'POST') {
+    if (auth.role !== 'super_admin') {
+      return Response.json(
+        { error: 'Super Admin access is required to modify payment, tracking, SEO, or AI agent integrations.' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
     const body = (await request.json().catch(() => ({}))) as {
       tracking?: TrackingConfig;
       agentConfig?: AgentPlatformConfig;

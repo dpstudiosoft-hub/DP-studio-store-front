@@ -2054,7 +2054,7 @@ test('SQL migrations 001–012 and timestamped forward migrations have balanced 
     .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
-  assert.equal(files.length, 14, 'Expected 14 ordered SQL migration files');
+  assert.equal(files.length, 15, 'Expected 15 ordered SQL migration files');
 
   const combinedSql = files
     .map((file) => {
@@ -2091,6 +2091,7 @@ test('SQL migrations 001–012 and timestamped forward migrations have balanced 
     'payment_rejection_reason',
     'order-payment-proofs',
     'check_dp_foundation_health',
+    'grant select, insert, update, delete on all tables in schema public to service_role',
   ]) {
     assert.ok(combinedSql.includes(requiredSymbol), `Missing required SQL symbol: ${requiredSymbol}`);
   }

@@ -515,6 +515,20 @@ export function AdminPortal({
     }
   }, [authUser?.uid, isAdmin]);
 
+  useEffect(() => {
+    if (
+      currentAdminRole &&
+      currentAdminRole !== 'super_admin' &&
+      (activeTab === 'payments' ||
+        activeTab === 'tracking' ||
+        activeTab === 'seo' ||
+        activeTab === 'admins' ||
+        activeTab === 'ai')
+    ) {
+      setActiveTab('orders');
+    }
+  }, [currentAdminRole, activeTab]);
+
   function showNotice(msg: string) {
     setNotice(msg);
     setErrorMsg('');
@@ -1729,11 +1743,14 @@ export function AdminPortal({
   const totalOrdersCount = orderAnalytics?.totalOrders ?? ordersTotal;
   const totalCustomersCount = orderAnalytics?.totalCustomers ?? customersTotal;
 
+  const isSuperAdmin = currentAdminRole === 'super_admin';
+
   const tabs: {
     id: AdminTab;
     label: string;
     icon: typeof LayoutDashboard;
     count?: number;
+    superAdminOnly?: boolean;
   }[] = [
     {
       id: 'orders',
@@ -1767,29 +1784,36 @@ export function AdminPortal({
       id: 'payments',
       label: lang === 'bn' ? 'পেমেন্ট গেটওয়ে' : 'Payment Config',
       icon: CreditCard,
+      superAdminOnly: true,
     },
     {
       id: 'tracking',
       label: lang === 'bn' ? 'পিক্সেল, GA4 ও CAPI' : 'Tracking, GA4 & CAPI',
       icon: Activity,
+      superAdminOnly: true,
     },
     {
       id: 'seo',
       label: lang === 'bn' ? 'SEO অডিট ও সাইটম্যাপ' : 'SEO & Search Console',
       icon: SearchCheck,
+      superAdminOnly: true,
     },
     {
       id: 'admins',
       label: lang === 'bn' ? 'অ্যাডমিন ভূমিকা ও RBAC' : 'Admin Roles & RBAC',
       icon: Users,
       count: adminAccounts.length || undefined,
+      superAdminOnly: true,
     },
     {
       id: 'ai',
       label: lang === 'bn' ? 'AI ও এজেন্ট স্টুডিও' : 'AI & Agents',
       icon: Bot,
+      superAdminOnly: true,
     },
   ];
+
+  const visibleTabs = tabs.filter((tab) => !tab.superAdminOnly || isSuperAdmin);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -1798,9 +1822,20 @@ export function AdminPortal({
           <div className="text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
             DP Fashion · Digital Point Fashion CMS
           </div>
-          <h1 className="font-display text-2xl md:text-3xl font-semibold text-dp-ink">
-            {lang === 'bn' ? 'অ্যাডমিন কন্ট্রোল সেন্টার' : 'DP Fashion Admin'}{' '}
+          <h1 className="font-display text-2xl md:text-3xl font-semibold text-dp-ink flex flex-wrap items-center gap-2.5">
+            <span>{lang === 'bn' ? 'অ্যাডমিন কন্ট্রোল সেন্টার' : 'DP Fashion Admin'}</span>
             <span className="text-dp-ink-soft font-normal text-lg md:text-xl">({adminName})</span>
+            {currentAdminRole && (
+              <span
+                className={`text-[11px] font-sans-ui font-semibold px-2.5 py-0.5 rounded border ${
+                  isSuperAdmin
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-dp-paper-muted border-dp-ink/15 text-dp-ink-soft'
+                }`}
+              >
+                {isSuperAdmin ? 'Super Admin' : 'Admin (Operations)'}
+              </span>
+            )}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1858,7 +1893,7 @@ export function AdminPortal({
 
       {/* Mobile Tabs */}
       <div className="lg:hidden flex overflow-x-auto gap-2 pb-2 border-b border-dp-ink/10 no-scrollbar no-print">
-        {tabs.map((tab) => {
+        {visibleTabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
@@ -1891,7 +1926,7 @@ export function AdminPortal({
       <div className="grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-7 items-start">
         <aside className="hidden lg:block sticky top-24 space-y-4 no-print">
           <nav aria-label="Admin workspace navigation" className="atelier-panel p-2.5 space-y-1 atelier-card-shadow">
-            {tabs.map((tab) => {
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
@@ -3558,8 +3593,8 @@ export function AdminPortal({
                 />
               )}
 
-              {/* TAB 6: PAYMENTS CONFIGURATION */}
-              {activeTab === 'payments' && cms && (
+              {/* TAB 6: PAYMENTS CONFIGURATION (Super Admin only) */}
+              {isSuperAdmin && activeTab === 'payments' && cms && (
                 <AdminPaymentsSection
                   lang={lang}
                   cms={cms}
@@ -3568,8 +3603,8 @@ export function AdminPortal({
                 />
               )}
 
-              {/* TAB 7: TRACKING & META CAPI */}
-              {activeTab === 'tracking' && tracking && (
+              {/* TAB 7: TRACKING & META CAPI (Super Admin only) */}
+              {isSuperAdmin && activeTab === 'tracking' && tracking && (
                 <AdminTrackingSection
                   tracking={tracking}
                   setTracking={setTracking}
@@ -3579,8 +3614,8 @@ export function AdminPortal({
                 />
               )}
 
-              {/* TAB 8: SEO AUDIT & SEARCH CONSOLE */}
-              {activeTab === 'seo' && cms && tracking && (
+              {/* TAB 8: SEO AUDIT & SEARCH CONSOLE (Super Admin only) */}
+              {isSuperAdmin && activeTab === 'seo' && cms && tracking && (
                 <AdminSeoSection
                   lang={lang}
                   products={products}
@@ -3593,8 +3628,8 @@ export function AdminPortal({
                 />
               )}
 
-              {/* TAB 9: ADMIN ROLES & RBAC */}
-              {activeTab === 'admins' && (
+              {/* TAB 9: ADMIN ROLES & RBAC (Super Admin only) */}
+              {isSuperAdmin && activeTab === 'admins' && (
                 <AdminRolesSection
                   lang={lang}
                   currentUserUid={authUser.uid}
@@ -3608,8 +3643,8 @@ export function AdminPortal({
                 />
               )}
 
-              {/* TAB 10: AGENT A & B STUDIO */}
-              {activeTab === 'ai' && agentConfig && (
+              {/* TAB 10: AGENT A & B STUDIO (Super Admin only) */}
+              {isSuperAdmin && activeTab === 'ai' && agentConfig && (
                 <AdminAgentSection
                   lang={lang}
                   agentConfig={agentConfig}
