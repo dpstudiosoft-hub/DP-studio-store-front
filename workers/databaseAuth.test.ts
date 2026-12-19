@@ -509,3 +509,41 @@ test('Supabase API Keys: sb_secret_ keys omit Authorization Bearer header while 
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Admin paged endpoints: upstream Supabase errors return JSON 502 instead of throwing unhandled Worker exception', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    if (u.pathname === '/auth/v1/user') {
+      return Response.json({
+        id: '55360bae-bd34-4736-beaf-9734d2f8cb39',
+        email: 'sakib.protech@gmail.com',
+        email_confirmed_at: '2026-01-01T00:00:00Z',
+      });
+    }
+    if (u.pathname === '/rest/v1/admins') {
+      return Response.json([{ uid: '55360bae-bd34-4736-beaf-9734d2f8cb39', role: 'super_admin' }]);
+    }
+    if (u.pathname === '/rest/v1/orders') {
+      return new Response('permission denied for table orders', { status: 403 });
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const env = makeEnv();
+    const res = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/orders?page=1&limit=20', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer super-jwt' },
+      }),
+      env
+    );
+    assert.equal(res.status, 502);
+    const body = (await res.json()) as { ok?: boolean; error?: string };
+    assert.equal(body.ok, false);
+    assert.ok(body.error?.includes('403') && body.error?.includes('orders'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

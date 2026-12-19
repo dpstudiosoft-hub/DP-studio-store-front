@@ -513,6 +513,13 @@ async function handleAdminPagedEndpoint(
 
   const parts = ['select=*', 'order=created_at.desc', `limit=${limit}`, `offset=${offset}`];
 
+  const tableName =
+    resource === 'orders'
+      ? 'orders'
+      : resource === 'customers'
+        ? 'customers'
+        : 'support_tickets';
+
   if (resource === 'orders') {
     if (status && status !== 'all' && ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'].includes(status)) {
       parts.push(`status=eq.${encodeURIComponent(status)}`);
@@ -522,25 +529,32 @@ async function handleAdminPagedEndpoint(
         `or=(order_number.ilike.*${encodeURIComponent(search)}*,customer_name.ilike.*${encodeURIComponent(search)}*,customer_phone.ilike.*${encodeURIComponent(search)}*)`
       );
     }
-    const res = await supabaseRestSelectPaged('orders', parts.join('&'), env, auth.user.accessToken);
-    return Response.json({ ok: true, ...res, page, limit }, { status: 200, headers: NO_STORE_HEADERS });
-  }
-
-  if (resource === 'customers') {
+  } else if (resource === 'customers') {
     if (search) {
       parts.push(
         `or=(name.ilike.*${encodeURIComponent(search)}*,email.ilike.*${encodeURIComponent(search)}*,phone.ilike.*${encodeURIComponent(search)}*)`
       );
     }
-    const res = await supabaseRestSelectPaged('customers', parts.join('&'), env, auth.user.accessToken);
-    return Response.json({ ok: true, ...res, page, limit }, { status: 200, headers: NO_STORE_HEADERS });
-  }
-
-  if (status && status !== 'all' && ['open', 'in_progress', 'resolved'].includes(status)) {
+  } else if (status && status !== 'all' && ['open', 'in_progress', 'resolved'].includes(status)) {
     parts.push(`status=eq.${encodeURIComponent(status)}`);
   }
-  const res = await supabaseRestSelectPaged('support_tickets', parts.join('&'), env, auth.user.accessToken);
-  return Response.json({ ok: true, ...res, page, limit }, { status: 200, headers: NO_STORE_HEADERS });
+
+  try {
+    const res = await supabaseRestSelectPaged(tableName, parts.join('&'), env, auth.user.accessToken);
+    return Response.json({ ok: true, ...res, page, limit }, { status: 200, headers: NO_STORE_HEADERS });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : `Failed to load ${resource}.`;
+    const statusMatch = /\((\d{3})\)/.exec(rawMsg);
+    logWorkerEvent('error', 'admin_paged_query_failed', {
+      resource,
+      table: tableName,
+      upstreamStatus: statusMatch ? Number(statusMatch[1]) : undefined,
+    });
+    return Response.json(
+      { ok: false, error: rawMsg.slice(0, 260) },
+      { status: 502, headers: NO_STORE_HEADERS }
+    );
+  }
 }
 
 async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Promise<Response> {
