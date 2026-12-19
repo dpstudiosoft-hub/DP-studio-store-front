@@ -159,17 +159,17 @@ export function AdminAnalyticsSection({
   }
 
   return (
-    <div className="space-y-8 print-sheet-reset">
-      <div className="atelier-panel p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
+    <div className="space-y-5 print-sheet-reset">
+      <div className="atelier-panel p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
             <BarChart3 className="w-3.5 h-3.5" />
             <span>
-              {lang === 'bn' ? 'সার্ভার-এগ্রিগেটেড পারফরম্যান্স রিপোর্ট' : 'SQL-Aggregated Analytics & Reports'}
+              {lang === 'bn' ? 'পারফরম্যান্স ও রাজস্ব রিপোর্ট' : 'Analytics & Revenue Intelligence'}
             </span>
           </div>
-          <h2 className="font-display text-2xl font-semibold text-dp-ink">
-            {lang === 'bn' ? 'অর্ডার, আয় ও ভিজিটর ইনসাইট' : 'Orders, Revenue & Visitor Intelligence'}
+          <h2 className="font-display text-lg font-semibold text-dp-ink">
+            {lang === 'bn' ? 'অর্ডার, আয় ও ভিজিটর ইনসাইট' : 'Orders, Revenue & Visitor Insights'}
             {loadingAnalytics && (
               <span className="ml-2 text-xs font-sans-ui font-normal text-dp-accent-deep">
                 Updating...
@@ -263,57 +263,57 @@ export function AdminAnalyticsSection({
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="atelier-panel p-5 space-y-1.5">
-          <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="atelier-panel p-4 space-y-1">
+          <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
             <span>{lang === 'bn' ? 'আজকের অর্ডার' : "Today's Orders"}</span>
             <ShoppingBag className="w-3.5 h-3.5 text-dp-accent-deep" />
           </div>
-          <div className="font-mono-num text-2xl font-semibold text-dp-ink">
+          <div className="font-mono-num text-xl font-semibold text-dp-ink">
             {todayOrdersCount}
           </div>
-          <div className="text-xs text-dp-ink-soft font-mono-num">
+          <div className="text-[11px] text-dp-ink-soft font-mono-num">
             Pending: {todayPending} · Confirmed: {todayConfirmed} · Rev:{' '}
             {formatBDT(todayRevenue, lang)}
           </div>
         </div>
 
-        <div className="atelier-panel p-5 space-y-1.5">
-          <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
+        <div className="atelier-panel p-4 space-y-1">
+          <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
             <span>{lang === 'bn' ? 'এই মাসের অর্ডার ও আয়' : 'Monthly Summary'}</span>
             <TrendingUp className="w-3.5 h-3.5 text-dp-accent-deep" />
           </div>
-          <div className="font-mono-num text-2xl font-semibold text-dp-ink">
+          <div className="font-mono-num text-xl font-semibold text-dp-ink">
             {formatBDT(monthlyRevenue, lang)}
           </div>
-          <div className="text-xs text-dp-ink-soft font-mono-num">
+          <div className="text-[11px] text-dp-ink-soft font-mono-num">
             {monthlyOrdersCount} orders · Pending: {monthlyPending} · Delivered: {monthlyDelivered}
           </div>
         </div>
 
-        <div className="atelier-panel p-5 space-y-1.5">
-          <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
+        <div className="atelier-panel p-4 space-y-1">
+          <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
             <span>{lang === 'bn' ? 'ক্রেতা সংখ্যা' : 'Customers'}</span>
             <Users className="w-3.5 h-3.5 text-dp-accent-deep" />
           </div>
-          <div className="font-mono-num text-2xl font-semibold text-dp-ink">
+          <div className="font-mono-num text-xl font-semibold text-dp-ink">
             {totalCustomers}
           </div>
-          <div className="text-xs text-dp-ink-soft font-mono-num">
+          <div className="text-[11px] text-dp-ink-soft font-mono-num">
             +{newCustomersInRange} new in {range.label} · {products.length} catalog items
           </div>
         </div>
 
-        <div className="atelier-panel p-5 space-y-1.5">
-          <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
+        <div className="atelier-panel p-4 space-y-1">
+          <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
             <span>{lang === 'bn' ? 'ওয়েবসাইট ভিজিটর' : 'First-Party Traffic'}</span>
             <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
           </div>
-          <div className="font-mono-num text-2xl font-semibold text-dp-ink">
+          <div className="font-mono-num text-xl font-semibold text-dp-ink">
             {trafficSummary.totalVisitors}{' '}
             <span className="text-xs font-normal text-dp-ink-soft">visitors</span>
           </div>
-          <div className="text-xs text-dp-ink-soft font-mono-num">
+          <div className="text-[11px] text-dp-ink-soft font-mono-num">
             Today: {trafficSummary.todayVisitors} · Sessions: {trafficSummary.totalSessions} · Views:{' '}
             {trafficSummary.totalPageViews} · Conv: {conversionRate}%
           </div>
@@ -332,11 +332,11 @@ export function AdminAnalyticsSection({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        <div className="xl:col-span-7 atelier-panel p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-3">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div className="xl:col-span-7 atelier-panel p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dp-ink/10 pb-2.5">
             <div>
-              <h3 className="font-display text-xl font-semibold text-dp-ink">
+              <h3 className="font-display text-lg font-semibold text-dp-ink">
                 Revenue & Order Volume ({range.label})
               </h3>
               <p className="text-xs text-dp-ink-soft font-mono-num mt-0.5">
@@ -348,25 +348,25 @@ export function AdminAnalyticsSection({
           </div>
 
           {dailySeries.length === 0 ? (
-            <div className="py-12 text-center text-xs text-dp-ink-soft">
+            <div className="py-10 text-center text-xs text-dp-ink-soft">
               No non-cancelled orders in this date window.
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="flex items-end gap-2 h-44 pt-4 px-2 border-b border-dp-ink/12">
+            <div className="space-y-2.5">
+              <div className="flex items-end gap-2 h-40 pt-3 px-2 border-b border-dp-ink/12">
                 {dailySeries.map((d) => {
                   const pct = Math.max(8, Math.round((d.revenue / maxDailyRevenue) * 100));
                   return (
                     <div
                       key={d.day}
-                      className="flex-1 min-w-[26px] flex flex-col items-center justify-end gap-1.5 h-full group"
+                      className="flex-1 min-w-[24px] flex flex-col items-center justify-end gap-1 h-full group"
                       title={`${d.day}: ${d.orders} orders · ${formatBDT(d.revenue, lang)}`}
                     >
                       <span className="font-mono-num text-[10px] text-dp-ink-soft opacity-80">
                         {d.orders}
                       </span>
                       <div
-                        className="w-full max-w-[38px] rounded-t-md bg-dp-ink group-hover:bg-dp-accent transition-colors"
+                        className="w-full max-w-[34px] rounded-t-md bg-dp-ink group-hover:bg-dp-accent transition-colors"
                         style={{ height: `${pct}%` }}
                       />
                     </div>
@@ -381,9 +381,9 @@ export function AdminAnalyticsSection({
           )}
         </div>
 
-        <div className="xl:col-span-5 atelier-panel p-6 space-y-4">
-          <div className="border-b border-dp-ink/10 pb-3">
-            <h3 className="font-display text-xl font-semibold text-dp-ink">
+        <div className="xl:col-span-5 atelier-panel p-4 sm:p-5 space-y-3.5">
+          <div className="border-b border-dp-ink/10 pb-2.5">
+            <h3 className="font-display text-lg font-semibold text-dp-ink">
               Order Status Breakdown ({range.label})
             </h3>
             <p className="text-xs text-dp-ink-soft mt-0.5 font-mono-num">
@@ -425,8 +425,8 @@ export function AdminAnalyticsSection({
       </div>
 
       <div className="atelier-panel overflow-hidden">
-        <div className="px-6 py-4 border-b border-dp-ink/10 flex items-center justify-between">
-          <h3 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-dp-ink/10 flex items-center justify-between">
+          <h3 className="font-display text-lg font-semibold text-dp-ink flex items-center gap-2">
             <Package className="w-4 h-4 text-dp-accent-deep" />
             <span>Best-Selling Products ({range.label})</span>
           </h3>

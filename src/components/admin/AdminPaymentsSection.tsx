@@ -78,10 +78,10 @@ export function AdminPaymentsSection({
   }
 
   return (
-    <form onSubmit={onSaveCms} className="space-y-6">
-      <div className="atelier-panel border-dp-accent/45 p-5 sm:p-6 flex items-start gap-3.5">
-        <ShieldAlert className="w-5 h-5 text-dp-accent-deep shrink-0 mt-0.5" />
-        <div className="text-xs text-dp-ink-soft leading-relaxed space-y-1.5">
+    <form onSubmit={onSaveCms} className="space-y-4">
+      <div className="atelier-panel border-dp-accent/45 p-4 sm:p-5 flex items-start gap-3">
+        <ShieldAlert className="w-4 h-4 text-dp-accent-deep shrink-0 mt-0.5" />
+        <div className="text-xs text-dp-ink-soft leading-relaxed space-y-1">
           <div className="font-semibold text-sm text-dp-ink">
             {lang === 'bn'
               ? 'পেমেন্ট গেটওয়ে ও ম্যানুয়াল ভেরিফিকেশন নীতি'
@@ -89,13 +89,13 @@ export function AdminPaymentsSection({
           </div>
           <p>
             {lang === 'bn'
-              ? 'কোনো ভুয়া গেটওয়ে ক্রেডেনশিয়াল বা নম্বর এখানে আগে থেকে সেট করা হয়নি। বিকাশ, নগদ ও রকেট নম্বর এখান থেকে সেট করলে চেকআউটে ম্যানুয়াল TrxID ভেরিফিকেশন হিসেবে কাজ করবে। কার্ড বা মার্চেন্ট API পেমেন্টের জন্য প্রোডাকশন .env-এ আসল API কী প্রয়োজন।'
-              : 'No placeholder merchant numbers or fake gateway credentials are pre-filled. Configuring bKash, Nagad, or Rocket account numbers enables transparent manual Transaction ID collection at checkout. Live Merchant API verification (SSLCommerz / bKash Merchant / Nagad API) requires real server environment credentials.'}
+              ? 'কোনো ভুয়া গেটওয়ে ক্রেডেনশিয়াল বা নম্বর এখানে আগে থেকে সেট করা হয়নি। বিকাশ, নগদ ও রকেট নম্বর এখান থেকে সেট করলে চেকআউটে ম্যানুয়াল TrxID ভেরিফিকেশন হিসেবে কাজ করবে। কার্ড বা মার্চেন্ট API পেমেন্টের জন্য সার্ভার এনভায়রনমেন্ট ভেরিয়েবল প্রয়োজন।'
+              : 'No placeholder merchant numbers or fake gateway credentials are pre-filled. Configuring bKash, Nagad, or Rocket account numbers enables transparent manual Transaction ID collection at checkout. Live Merchant API verification requires server environment credentials.'}
           </p>
         </div>
       </div>
 
-      <div className="atelier-panel p-5 sm:p-6 space-y-3 border-dp-ink/15">
+      <div className="atelier-panel p-4 sm:p-5 space-y-2.5 border-dp-ink/15">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-dp-ink">
             <ShieldCheck className="w-4 h-4 text-dp-accent-deep" />
@@ -104,8 +104,8 @@ export function AdminPaymentsSection({
           <span
             className={`px-2.5 py-1 rounded text-[11px] font-mono-num font-semibold ${
               serverGateway?.configured
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                : 'bg-amber-50 text-amber-900 border border-amber-200'
+                ? 'bg-dp-ink text-dp-accent-dark border border-dp-ink'
+                : 'bg-dp-paper-muted text-dp-accent-deep border border-dp-accent/45'
             }`}
           >
             {serverGateway?.configured
@@ -123,24 +123,24 @@ export function AdminPaymentsSection({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {METHOD_KEYS.map(({ key, label, hasAccountNumber }) => {
           const m = cms.paymentConfig.methods[key];
           return (
             <div
               key={key}
-              className={`atelier-panel p-5 sm:p-6 space-y-4 transition-colors ${
+              className={`atelier-panel p-4 sm:p-5 space-y-3.5 transition-colors ${
                 m.enabled ? 'border-dp-accent/55' : ''
               }`}
             >
-              <div className="flex items-center justify-between gap-3 border-b border-dp-ink/10 pb-3.5">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-3 border-b border-dp-ink/10 pb-2.5">
+                <div className="flex items-center gap-2 min-w-0">
                   {key === 'card' ? (
                     <CreditCard className="w-4 h-4 text-dp-accent-deep shrink-0" />
                   ) : (
                     <Wallet className="w-4 h-4 text-dp-accent-deep shrink-0" />
                   )}
-                  <h3 className="font-display text-lg font-semibold text-dp-ink truncate">
+                  <h3 className="font-display text-base font-semibold text-dp-ink truncate">
                     {label}
                   </h3>
                 </div>

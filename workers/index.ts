@@ -575,7 +575,8 @@ async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Pro
     return Response.json({ error: 'Invalid ISO date filter parameter.' }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
-  const [orderAnalyticsRes, trafficRes] = await Promise.all([
+  const todayStartIso = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const [orderAnalyticsRes, trafficRes, todayOrdersRows] = await Promise.all([
     supabaseServiceRpc<Record<string, unknown>>(
       'get_admin_order_analytics',
       { p_from: fromParam || null, p_to: toParam || null },
@@ -586,6 +587,11 @@ async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Pro
       { p_from: fromParam || null, p_to: toParam || null },
       env
     ),
+    supabaseRestSelect(
+      'orders',
+      `select=status&created_at=gte.${encodeURIComponent(todayStartIso)}`,
+      env
+    ).catch(() => [] as Array<Record<string, unknown>>),
   ]);
 
   if (!orderAnalyticsRes.ok) {
@@ -595,10 +601,29 @@ async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Pro
     );
   }
 
+  let todayShipped = Number(orderAnalyticsRes.data.todayShipped ?? 0);
+  let todayDelivered = Number(orderAnalyticsRes.data.todayDelivered ?? 0);
+  let todayCancelled = Number(orderAnalyticsRes.data.todayCancelled ?? 0);
+  if (Array.isArray(todayOrdersRows) && todayOrdersRows.length > 0) {
+    todayShipped = 0;
+    todayDelivered = 0;
+    todayCancelled = 0;
+    for (const row of todayOrdersRows) {
+      if (row.status === 'shipped') todayShipped += 1;
+      else if (row.status === 'delivered') todayDelivered += 1;
+      else if (row.status === 'cancelled') todayCancelled += 1;
+    }
+  }
+
   return Response.json(
     {
       ok: true,
-      orderAnalytics: orderAnalyticsRes.data,
+      orderAnalytics: {
+        ...orderAnalyticsRes.data,
+        todayShipped,
+        todayDelivered,
+        todayCancelled,
+      },
       trafficSummary: trafficRes.ok
         ? trafficRes.data
         : {

@@ -97,15 +97,15 @@ export function AdminPromoSection({
   onError,
 }: AdminPromoSectionProps) {
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Promo Codes CRUD */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         <form
           onSubmit={onSavePromoCode}
-          className="xl:col-span-5 atelier-panel border-dp-accent/45 p-6 space-y-4"
+          className="xl:col-span-5 atelier-panel border-dp-accent/45 p-4 sm:p-5 space-y-3.5"
         >
-          <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
-            <h2 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
+          <div className="flex items-center justify-between border-b border-dp-ink/10 pb-2.5">
+            <h2 className="font-display text-lg font-semibold text-dp-ink flex items-center gap-2">
               <Tag className="w-4 h-4 text-dp-accent-deep" />
               <span>{editingCodeId ? 'Edit Promo Code' : 'Create Promo Code'}</span>
             </h2>
@@ -214,8 +214,8 @@ export function AdminPromoSection({
           </button>
         </form>
 
-        <div className="xl:col-span-7 atelier-panel p-6 space-y-4">
-          <h2 className="font-display text-xl font-semibold text-dp-ink border-b border-dp-ink/10 pb-3">
+        <div className="xl:col-span-7 atelier-panel p-4 sm:p-5 space-y-3.5">
+          <h2 className="font-display text-lg font-semibold text-dp-ink border-b border-dp-ink/10 pb-2.5">
             Active &amp; Archived Promo Codes ({promoCodes.length})
           </h2>
           <div className="space-y-2.5">
@@ -264,8 +264,8 @@ export function AdminPromoSection({
       </div>
 
       {/* Promo Funnel Pages */}
-      <form onSubmit={onCreatePromo} className="atelier-panel border-dp-accent/40 p-6 space-y-4">
-        <h2 className="font-display text-xl font-semibold text-dp-ink">
+      <form onSubmit={onCreatePromo} className="atelier-panel border-dp-accent/40 p-4 sm:p-5 space-y-3.5">
+        <h2 className="font-display text-lg font-semibold text-dp-ink">
           Create New Promo Landing Funnel
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -311,7 +311,7 @@ export function AdminPromoSection({
       </form>
 
       {promoPages.map((pp) => (
-        <div key={pp.id} className="atelier-panel p-6 space-y-4">
+        <div key={pp.id} className="atelier-panel p-4 sm:p-5 space-y-3.5">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs text-dp-ink-soft mb-1.5">Promo Title (BN)</label>

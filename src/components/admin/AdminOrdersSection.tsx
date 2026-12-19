@@ -8,16 +8,19 @@ import {
   type Order,
   type OrderStatus,
   type PaymentVerificationStatus,
+  type SiteCMSConfig,
   type SupportTicket,
 } from '../../lib/commerce';
 import {
   downloadOrderInvoicePdf,
   fetchOrderPaymentProofObjectUrl,
 } from '../../lib/supabaseService';
+import { CommercialInvoiceCard } from '../CommercialInvoiceCard';
 import { OrderStatusTimeline } from '../OrderStatusTimeline';
 
 interface AdminOrdersSectionProps {
   lang: Language;
+  cms?: SiteCMSConfig | null;
   totalRevenue: number;
   totalOrdersCount: number;
   productsCount: number;
@@ -63,6 +66,7 @@ interface AdminOrdersSectionProps {
 
 export function AdminOrdersSection({
   lang,
+  cms,
   totalRevenue,
   totalOrdersCount,
   productsCount,
@@ -110,7 +114,13 @@ export function AdminOrdersSection({
   }, [inspectOrder?.id, inspectOrder?.paymentRejectionReason]);
 
   useEffect(() => {
+    const clearPrintClass = () => {
+      document.body.classList.remove('printing-commercial-invoice');
+    };
+    window.addEventListener('afterprint', clearPrintClass);
     return () => {
+      window.removeEventListener('afterprint', clearPrintClass);
+      clearPrintClass();
       if (proofPreview?.objectUrl) {
         URL.revokeObjectURL(proofPreview.objectUrl);
       }
@@ -147,50 +157,50 @@ export function AdminOrdersSection({
   }
 
   return (
-    <div className="space-y-8">
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="atelier-panel p-5 space-y-1.5">
-          <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">Total Sales</div>
-          <div className="font-mono-num text-2xl font-semibold text-dp-accent-deep">
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3.5 no-print">
+        <div className="atelier-panel p-4 space-y-1">
+          <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">Total Sales</div>
+          <div className="font-mono-num text-xl font-semibold text-dp-accent-deep">
             {formatBDT(totalRevenue, lang)}
           </div>
         </div>
-        <div className="atelier-panel p-5 space-y-1.5">
-          <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">Total Orders</div>
-          <div className="font-mono-num text-2xl font-semibold text-dp-ink">
+        <div className="atelier-panel p-4 space-y-1">
+          <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">Total Orders</div>
+          <div className="font-mono-num text-xl font-semibold text-dp-ink">
             {totalOrdersCount}
           </div>
         </div>
-        <div className="atelier-panel p-5 space-y-1.5">
-          <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
+        <div className="atelier-panel p-4 space-y-1">
+          <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">
             Active Products / Low Stock
           </div>
-          <div className="font-mono-num text-2xl font-semibold text-dp-ink">
+          <div className="font-mono-num text-xl font-semibold text-dp-ink">
             {productsCount}{' '}
-            <span className="text-sm text-amber-700">({lowStockCount} low)</span>
+            <span className="text-xs text-dp-accent-deep">({lowStockCount} low)</span>
           </div>
         </div>
-        <div className="atelier-panel p-5 space-y-1.5">
-          <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
+        <div className="atelier-panel p-4 space-y-1">
+          <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">
             Customers / Support Tickets
           </div>
-          <div className="font-mono-num text-2xl font-semibold text-dp-ink">
+          <div className="font-mono-num text-xl font-semibold text-dp-ink">
             {totalCustomersCount} / {ticketsTotal}
           </div>
         </div>
       </div>
 
-      <div className="space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-2xl font-semibold text-dp-ink">
+      <div className="space-y-3 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <h2 className="font-display text-lg font-semibold text-dp-ink">
             Order Fulfillment Queue ({ordersTotal})
           </h2>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <input
               value={ordersSearch}
               onChange={(e) => setOrdersSearch(e.target.value)}
               placeholder="Order # / Name / Phone..."
-              className="atelier-input text-xs py-1.5 px-3 w-48"
+              className="atelier-input text-xs py-1.5 px-2.5 w-44"
             />
             <select
               aria-label="Filter orders by status"
@@ -212,14 +222,14 @@ export function AdminOrdersSection({
             <button
               type="button"
               onClick={() => void loadOrdersPage(1, ordersStatusFilter, ordersSearch)}
-              className="atelier-btn-secondary px-3 py-1.5 text-xs"
+              className="atelier-btn-secondary px-2.5 py-1.5 text-xs"
             >
               Search
             </button>
             <button
               type="button"
               onClick={handleExportOrdersCsv}
-              className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
+              className="atelier-btn-secondary px-2.5 py-1.5 text-xs inline-flex items-center gap-1"
             >
               <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
               <span>Export Page CSV</span>
@@ -228,7 +238,7 @@ export function AdminOrdersSection({
               type="button"
               disabled={exportingAllOrders}
               onClick={() => void handleExportAllOrdersCsv()}
-              className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="atelier-btn-secondary px-2.5 py-1.5 text-xs inline-flex items-center gap-1 disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
               <span>{exportingAllOrders ? 'Exporting...' : 'Export All CSV'}</span>
@@ -237,21 +247,21 @@ export function AdminOrdersSection({
         </div>
 
         <div className="atelier-panel overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-dp-paper-muted text-[11px] uppercase tracking-wider text-dp-ink-soft border-b border-dp-ink/10">
+          <table className="w-full text-xs">
+            <thead className="bg-dp-paper-muted text-[10px] uppercase tracking-wider text-dp-ink-soft border-b border-dp-ink/10">
               <tr>
-                <th className="text-left px-4 py-3.5">Order #</th>
-                <th className="text-left px-4 py-3.5">Customer</th>
-                <th className="text-left px-4 py-3.5">Payment & Verification</th>
-                <th className="text-right px-4 py-3.5">Total</th>
-                <th className="text-left px-4 py-3.5">Order Status</th>
-                <th className="text-right px-4 py-3.5">Invoice</th>
+                <th className="text-left px-3.5 py-2.5">Order #</th>
+                <th className="text-left px-3.5 py-2.5">Customer</th>
+                <th className="text-left px-3.5 py-2.5">Payment & Verification</th>
+                <th className="text-right px-3.5 py-2.5">Total</th>
+                <th className="text-left px-3.5 py-2.5">Order Status</th>
+                <th className="text-right px-3.5 py-2.5">Invoice</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-dp-ink/10">
               {orders.map((ord) => (
                 <tr key={ord.id} className="hover:bg-dp-paper-muted/60 transition-colors">
-                  <td className="px-4 py-3.5 font-mono-num text-dp-accent-deep font-semibold whitespace-nowrap">
+                  <td className="px-3.5 py-2.5 font-mono-num text-dp-accent-deep font-semibold whitespace-nowrap">
                     <div>{ord.orderNumber}</div>
                     {ord.promoCode && (
                       <div className="text-[10px] text-emerald-700 font-normal">
@@ -259,13 +269,13 @@ export function AdminOrdersSection({
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3.5">
+                  <td className="px-3.5 py-2.5">
                     <div className="text-dp-ink font-medium">{ord.customerName}</div>
-                    <div className="text-xs text-dp-ink-soft font-mono-num">
+                    <div className="text-[11px] text-dp-ink-soft font-mono-num">
                       {ord.customerPhone} · {ord.city}
                     </div>
                   </td>
-                  <td className="px-4 py-3.5 text-xs space-y-1.5">
+                  <td className="px-3.5 py-2.5 text-xs space-y-1">
                     <div className="uppercase text-dp-ink font-mono-num flex flex-wrap items-center gap-1.5">
                       <span>{ord.paymentMethod}</span>
                       {ord.paymentReference && (
@@ -319,10 +329,10 @@ export function AdminOrdersSection({
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3.5 text-right font-mono-num font-semibold text-dp-ink whitespace-nowrap">
+                  <td className="px-3.5 py-2.5 text-right font-mono-num font-semibold text-dp-ink whitespace-nowrap">
                     {formatBDT(ord.totalBDT, lang)}
                   </td>
-                  <td className="px-4 py-3.5">
+                  <td className="px-3.5 py-2.5">
                     <select
                       aria-label={`Order status for ${ord.orderNumber}`}
                       value={ord.status}
@@ -331,7 +341,7 @@ export function AdminOrdersSection({
                           status: e.target.value as OrderStatus,
                         })
                       }
-                      className="atelier-input text-xs py-1.5 px-2.5 w-auto"
+                      className="atelier-input text-xs py-1 px-2 w-auto"
                     >
                       <option value="pending">Pending</option>
                       <option value="confirmed">Confirmed</option>
@@ -340,11 +350,11 @@ export function AdminOrdersSection({
                       <option value="cancelled">Cancelled</option>
                     </select>
                   </td>
-                  <td className="px-4 py-3.5 text-right">
+                  <td className="px-3.5 py-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => setInspectOrder(ord)}
-                      className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
+                      className="atelier-btn-secondary px-2.5 py-1.5 text-[11px] inline-flex items-center gap-1"
                     >
                       <Printer className="w-3.5 h-3.5 text-dp-accent-deep" />
                       <span>Inspect / Invoice</span>
@@ -384,12 +394,13 @@ export function AdminOrdersSection({
       </div>
 
       {inspectOrder && (
-        <div className="atelier-panel border-dp-accent/50 p-6 space-y-5 atelier-card-shadow print-sheet-reset">
-          <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
-            <h3 className="font-display text-xl text-dp-ink">
-              Invoice · <span className="font-mono-num">{inspectOrder.orderNumber}</span>
+        <div className="atelier-panel border-dp-accent/50 p-4 sm:p-5 space-y-4 atelier-card-shadow print-sheet-reset">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dp-ink/10 pb-3 no-print">
+            <h3 className="font-display text-lg font-semibold text-dp-ink">
+              Order &amp; Official Commercial Invoice ·{' '}
+              <span className="font-mono-num text-dp-accent-deep">{inspectOrder.orderNumber}</span>
             </h3>
-            <div className="flex gap-2 no-print">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() =>
@@ -399,39 +410,45 @@ export function AdminOrdersSection({
                     isAdmin: true,
                   }).catch((err) => onError(err instanceof Error ? err.message : 'Unable to download PDF'))
                 }
-                className="atelier-btn-secondary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
+                className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
                 <span>Download PDF</span>
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="atelier-btn-primary px-3.5 py-1.5 text-xs"
+                onClick={() => {
+                  document.body.classList.add('printing-commercial-invoice');
+                  window.print();
+                  window.setTimeout(() => {
+                    document.body.classList.remove('printing-commercial-invoice');
+                  }, 1500);
+                }}
+                className="atelier-btn-primary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
               >
-                Print
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Invoice</span>
               </button>
               <button
                 type="button"
                 onClick={() => setInspectOrder(null)}
-                className="atelier-btn-secondary px-3.5 py-1.5 text-xs"
+                className="atelier-btn-secondary px-3 py-1.5 text-xs"
               >
                 Close
               </button>
             </div>
           </div>
-          <OrderStatusTimeline status={inspectOrder.status} lang={lang} surface="ivory" />
-          <div className="text-xs text-dp-ink-soft">
-            {inspectOrder.customerName} · {inspectOrder.customerPhone} · {inspectOrder.address},{' '}
-            {inspectOrder.city}
+
+          <div className="no-print space-y-3">
+            <OrderStatusTimeline status={inspectOrder.status} lang={lang} surface="ivory" />
           </div>
 
-          <div className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/12 space-y-3 text-xs no-print">
+          <div className="p-3.5 rounded-lg bg-dp-paper-muted border border-dp-ink/12 space-y-2.5 text-xs no-print">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-semibold text-dp-ink uppercase tracking-wider text-[11px]">
                 Payment Verification &amp; Receipt Evidence
               </div>
-              <span className="font-mono-num text-[11px] uppercase px-2 py-0.5 rounded border border-dp-ink/15 bg-white">
+              <span className="font-mono-num text-[11px] uppercase px-2 py-0.5 rounded border border-dp-ink/15 bg-dp-paper-elevated">
                 {inspectOrder.paymentMethod} · {inspectOrder.paymentVerificationStatus || 'pending_cod'}
               </span>
             </div>
@@ -539,42 +556,31 @@ export function AdminOrdersSection({
               <img
                 src={proofPreview.objectUrl}
                 alt={`Payment receipt for ${proofPreview.orderNumber}`}
-                className="max-h-96 rounded-lg border border-dp-ink/15 object-contain bg-white"
+                className="max-h-96 rounded-lg border border-dp-ink/15 object-contain bg-dp-paper-elevated"
               />
             </div>
           )}
 
-          <div className="divide-y divide-dp-ink/10 text-xs">
-            {inspectOrder.items.map((it, i) => (
-              <div key={i} className="py-2.5 flex justify-between">
-                <span className="text-dp-ink">
-                  {it.titleEn} ({it.variantLabel}) × {it.quantity}
-                </span>
-                <span className="font-mono-num text-dp-ink">
-                  {formatBDT(it.unitPriceBDT * it.quantity, lang)}
-                </span>
-              </div>
-            ))}
-          </div>
-          <div className="text-right font-mono-num text-sm font-semibold text-dp-accent-deep pt-2 border-t border-dp-ink/10 space-y-1">
-            {Boolean(inspectOrder.discountBDT && inspectOrder.discountBDT > 0) && (
-              <div className="text-xs text-emerald-700 font-normal">
-                Promo Discount ({inspectOrder.promoCode}): -
-                {formatBDT(inspectOrder.discountBDT || 0, lang)}
-              </div>
-            )}
-            <div>
-              Total: {formatBDT(inspectOrder.totalBDT, lang)} (Delivery:{' '}
-              {formatBDT(inspectOrder.deliveryFeeBDT, lang)})
-            </div>
+          <div className="pt-1">
+            <CommercialInvoiceCard
+              order={inspectOrder}
+              lang={lang}
+              brand={{
+                brandName: cms?.brandNameEn || 'DP FASHION',
+                tagline: cms?.taglineEn || 'New Digital Point',
+                contactPhone: cms?.pages?.contactPhone,
+                contactEmail: cms?.pages?.contactEmail,
+                contactAddress: cms?.pages?.contactAddressEn,
+              }}
+            />
           </div>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="atelier-panel p-6 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 no-print">
+        <div className="atelier-panel p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-display text-xl font-semibold text-dp-ink">
+            <h3 className="font-display text-lg font-semibold text-dp-ink">
               Customer Profiles ({customersTotal})
             </h3>
             <div className="flex items-center gap-2">
@@ -667,9 +673,9 @@ export function AdminOrdersSection({
           )}
         </div>
 
-        <div className="atelier-panel p-6 space-y-4">
+        <div className="atelier-panel p-4 sm:p-5 space-y-3.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="font-display text-xl font-semibold text-dp-ink">
+            <h3 className="font-display text-lg font-semibold text-dp-ink">
               Support Tickets & Inquiries ({ticketsTotal})
             </h3>
             {ticketsTotal > 20 && (
@@ -743,9 +749,9 @@ export function AdminOrdersSection({
       </div>
 
       {/* Transactional Email Delivery Logs */}
-      <div className="atelier-panel p-6 space-y-4">
+      <div className="atelier-panel p-4 sm:p-5 space-y-3.5 no-print">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
+          <h3 className="font-display text-lg font-semibold text-dp-ink flex items-center gap-2">
             <Mail className="w-4 h-4 text-dp-accent-deep" />
             <span>Transactional Email Logs ({emailLogs.length})</span>
           </h3>
@@ -764,11 +770,11 @@ export function AdminOrdersSection({
             to send order confirmation emails.
           </p>
         ) : (
-          <div className="divide-y divide-dp-ink/10 text-xs max-h-64 overflow-y-auto pr-1">
+          <div className="divide-y divide-dp-ink/10 text-xs max-h-60 overflow-y-auto pr-1">
             {emailLogs.map((log) => (
               <div
                 key={log.id}
-                className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                className="py-2 flex flex-wrap items-center justify-between gap-2"
               >
                 <div className="space-y-0.5 min-w-0">
                   <div className="font-medium text-dp-ink truncate">
@@ -782,10 +788,10 @@ export function AdminOrdersSection({
                 <span
                   className={`px-2 py-0.5 rounded font-mono-num text-[10px] uppercase font-semibold ${
                     log.status === 'sent'
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      ? 'bg-dp-paper-muted text-dp-accent-deep border border-dp-accent/40'
                       : log.status === 'failed'
                         ? 'bg-red-50 text-red-700 border border-red-200'
-                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        : 'bg-dp-paper-muted text-dp-ink-soft border border-dp-ink/15'
                   }`}
                 >
                   {log.status}

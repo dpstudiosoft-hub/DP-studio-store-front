@@ -17,10 +17,10 @@ export function AdminTrackingSection({
   capiTestOutput,
 }: AdminTrackingSectionProps) {
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-      <form onSubmit={onSaveIntegrations} className="xl:col-span-6 atelier-panel p-6 space-y-4">
-        <h2 className="font-display text-xl font-semibold text-dp-ink">
-          GA4, GTM, Stape sGTM, Meta CAPI & TikTok Pixel
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+      <form onSubmit={onSaveIntegrations} className="xl:col-span-6 atelier-panel p-4 sm:p-5 space-y-3.5">
+        <h2 className="font-display text-lg font-semibold text-dp-ink">
+          GA4, GTM, Stape sGTM, Meta CAPI &amp; TikTok Pixel
         </h2>
         <p className="text-xs text-dp-ink-soft leading-relaxed">
           Public Pixel/GA4/GTM IDs sync automatically to storefront scripts and respect customer
@@ -125,9 +125,9 @@ export function AdminTrackingSection({
         </button>
       </form>
 
-      <div className="xl:col-span-6 atelier-panel p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
-          <h2 className="font-display text-xl font-semibold text-dp-ink">
+      <div className="xl:col-span-6 atelier-panel p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-center justify-between border-b border-dp-ink/10 pb-2.5">
+          <h2 className="font-display text-lg font-semibold text-dp-ink">
             Meta CAPI Worker Diagnostics
           </h2>
           <button

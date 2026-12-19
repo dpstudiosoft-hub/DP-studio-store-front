@@ -1,12 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import {
-  Copy,
-  KeyRound,
-  RefreshCw,
-  ShieldCheck,
-  Trash2,
-  UserPlus,
-} from 'lucide-react';
+import { RefreshCw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import type { AdminAccountRecord, AdminRole, Language } from '../../lib/commerce';
 
 interface AdminRolesSectionProps {
@@ -26,13 +19,6 @@ interface AdminRolesSectionProps {
   onRefreshAdmins: () => Promise<void>;
 }
 
-const SQL_BOOTSTRAP_SNIPPET = `-- Run in Supabase Dashboard → SQL Editor only if initializing manually via SQL
-SELECT id, email, email_confirmed_at FROM auth.users ORDER BY created_at DESC LIMIT 10;
--- Live DB (Migration 003 1-arg signature):
-SELECT public.initialize_first_super_admin('<TARGET_AUTH_USER_UUID>'::uuid);
--- After Migration 009 is applied (2-arg signature):
--- SELECT public.initialize_first_super_admin('<TARGET_AUTH_USER_UUID>'::uuid, '<INITIAL_SUPER_ADMIN_EMAIL>');`;
-
 export function AdminRolesSection({
   lang,
   currentUserUid,
@@ -47,7 +33,6 @@ export function AdminRolesSection({
   const [targetUid, setTargetUid] = useState('');
   const [targetEmail, setTargetEmail] = useState('');
   const [targetRole, setTargetRole] = useState<AdminRole>('admin');
-  const [copiedSql, setCopiedSql] = useState(false);
   const [pendingAction, setPendingAction] = useState<{
     targetUid: string;
     targetEmail: string;
@@ -73,33 +58,27 @@ export function AdminRolesSection({
     setTargetRole('admin');
   }
 
-  async function copySqlSnippet() {
-    try {
-      await navigator.clipboard.writeText(SQL_BOOTSTRAP_SNIPPET);
-      setCopiedSql(true);
-      setTimeout(() => setCopiedSql(false), 2500);
-    } catch {
-      // Clipboard blocked in non-HTTPS contexts
-    }
-  }
-
   return (
-    <div className="space-y-8">
-      <div className="atelier-panel p-6 flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5">
+      <div className="atelier-panel p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
-          <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
+          <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5" />
-            <span>{lang === 'bn' ? 'সুপাবেস অ্যাডমিন RBAC ও ভূমিকা' : 'Database-Backed Admin RBAC'}</span>
+            <span>
+              {lang === 'bn' ? 'অ্যাডমিন RBAC ও ভূমিকা নিয়ন্ত্রণ' : 'Role-Based Access Control'}
+            </span>
           </div>
-          <h2 className="font-display text-2xl font-semibold text-dp-ink">
-            {lang === 'bn' ? 'অ্যাডমিন অ্যাকাউন্ট ও সুপার অ্যাডমিন ব্যবস্থাপনা' : 'Admin Access & Super Admin Controls'}
+          <h2 className="font-display text-lg font-semibold text-dp-ink">
+            {lang === 'bn'
+              ? 'অ্যাডমিন অ্যাকাউন্ট ও সুপার অ্যাডমিন ব্যবস্থাপনা'
+              : 'Admin Access & Super Admin Controls'}
           </h2>
           <p className="text-xs text-dp-ink-soft">
             Signed in as{' '}
             <span className="font-mono-num text-dp-ink font-medium">
               {currentUserEmail || currentUserUid}
             </span>{' '}
-            · UID: <span className="font-mono-num text-dp-ink">{currentUserUid}</span> · Role:{' '}
+            · ID: <span className="font-mono-num text-dp-ink">{currentUserUid}</span> · Role:{' '}
             <span className="font-mono-num uppercase text-dp-accent-deep font-semibold">
               {currentRole || (loadingAdmins ? 'verifying...' : 'unavailable')}
             </span>
@@ -109,32 +88,33 @@ export function AdminRolesSection({
           type="button"
           disabled={loadingAdmins || busy}
           onClick={() => void onRefreshAdmins()}
-          className="atelier-btn-secondary px-4 py-2 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+          className="atelier-btn-secondary px-3.5 py-2 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 text-dp-accent-deep ${loadingAdmins ? 'animate-spin' : ''}`} />
+          <RefreshCw
+            className={`w-3.5 h-3.5 text-dp-accent-deep ${loadingAdmins ? 'animate-spin' : ''}`}
+          />
           <span>Refresh List</span>
         </button>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         <form
           onSubmit={handleSubmit}
-          className="xl:col-span-5 atelier-panel border-dp-accent/40 p-6 space-y-4"
+          className="xl:col-span-5 atelier-panel border-dp-accent/40 p-4 sm:p-5 space-y-3.5"
         >
-          <div className="border-b border-dp-ink/10 pb-3">
-            <h3 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
+          <div className="border-b border-dp-ink/10 pb-2.5">
+            <h3 className="font-display text-lg font-semibold text-dp-ink flex items-center gap-2">
               <UserPlus className="w-4 h-4 text-dp-accent-deep" />
               <span>Promote / Update Admin Account</span>
             </h3>
             <p className="text-xs text-dp-ink-soft mt-1 leading-relaxed">
               Only a verified <span className="font-mono-num text-dp-ink">super_admin</span> can
-              promote existing Supabase Auth users by UUID via{' '}
-              <span className="font-mono-num">public.manage_admin_account</span>.
+              assign or update administrator roles for registered accounts.
             </p>
           </div>
 
           {!isSuperAdmin && (
-            <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+            <div className="p-3 rounded-lg bg-dp-paper-muted border border-dp-accent/45 text-xs text-dp-ink">
               {currentRole === 'admin' ? (
                 <>
                   Your account has standard <span className="font-mono-num">admin</span> privileges.
@@ -151,9 +131,7 @@ export function AdminRolesSection({
           )}
 
           <div>
-            <label className="block text-xs text-dp-ink-soft mb-1.5">
-              Supabase Auth User UUID
-            </label>
+            <label className="block text-[11px] text-dp-ink-soft mb-1">Account User UUID</label>
             <input
               required
               disabled={!isSuperAdmin || busy}
@@ -165,8 +143,8 @@ export function AdminRolesSection({
           </div>
 
           <div>
-            <label className="block text-xs text-dp-ink-soft mb-1.5">
-              Registered Auth Email
+            <label className="block text-[11px] text-dp-ink-soft mb-1">
+              Registered Account Email
             </label>
             <input
               type="email"
@@ -180,7 +158,7 @@ export function AdminRolesSection({
           </div>
 
           <div>
-            <label className="block text-xs text-dp-ink-soft mb-1.5">Role</label>
+            <label className="block text-[11px] text-dp-ink-soft mb-1">Role</label>
             <select
               aria-label="Target admin role"
               disabled={!isSuperAdmin || busy}
@@ -200,31 +178,11 @@ export function AdminRolesSection({
           >
             {busy ? 'Saving...' : 'Save Admin Role'}
           </button>
-
-          <div className="pt-3 border-t border-dp-ink/10 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-dp-ink flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5 text-dp-accent-deep" />
-                <span>Owner First Super Admin SQL Procedure</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => void copySqlSnippet()}
-                className="text-[11px] text-dp-accent-deep hover:text-dp-ink inline-flex items-center gap-1"
-              >
-                <Copy className="w-3 h-3" />
-                <span>{copiedSql ? 'Copied' : 'Copy SQL'}</span>
-              </button>
-            </div>
-            <pre className="p-3 rounded-lg bg-dp-ink text-dp-on-dark text-[11px] font-mono-num overflow-x-auto leading-relaxed">
-              {SQL_BOOTSTRAP_SNIPPET}
-            </pre>
-          </div>
         </form>
 
         <div className="xl:col-span-7 atelier-panel overflow-hidden">
-          <div className="px-6 py-4 border-b border-dp-ink/10 flex items-center justify-between">
-            <h3 className="font-display text-xl font-semibold text-dp-ink">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-dp-ink/10 flex items-center justify-between">
+            <h3 className="font-display text-lg font-semibold text-dp-ink">
               Authorized Administrators ({adminAccounts.length})
             </h3>
             <span className="text-xs font-mono-num text-dp-ink-soft">
@@ -233,9 +191,9 @@ export function AdminRolesSection({
           </div>
 
           {pendingAction && (
-            <div className="mx-6 mt-4 p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5 text-xs text-amber-950">
+            <div className="mx-4 sm:mx-5 mt-3.5 p-3.5 rounded-xl bg-dp-paper-muted border border-dp-accent/55 space-y-2 text-xs text-dp-ink">
               <div className="font-semibold">Confirm Admin Access Change</div>
-              <p className="leading-relaxed">{pendingAction.summary}</p>
+              <p className="leading-relaxed text-dp-ink-soft">{pendingAction.summary}</p>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -250,14 +208,14 @@ export function AdminRolesSection({
                       action: next.action,
                     });
                   }}
-                  className="atelier-btn-primary px-4 py-1.5 text-xs disabled:opacity-50"
+                  className="atelier-btn-primary px-3.5 py-1.5 text-xs disabled:opacity-50"
                 >
                   Confirm Change
                 </button>
                 <button
                   type="button"
                   onClick={() => setPendingAction(null)}
-                  className="atelier-btn-secondary px-4 py-1.5 text-xs"
+                  className="atelier-btn-secondary px-3.5 py-1.5 text-xs"
                 >
                   Cancel
                 </button>
@@ -266,7 +224,7 @@ export function AdminRolesSection({
           )}
 
           {adminAccounts.length === 0 ? (
-            <div className="p-8 text-center text-xs text-dp-ink-soft">
+            <div className="p-6 text-center text-xs text-dp-ink-soft">
               No admin accounts loaded yet.
             </div>
           ) : (
@@ -277,9 +235,9 @@ export function AdminRolesSection({
                 return (
                   <div
                     key={acc.uid}
-                    className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-dp-paper-muted/50"
+                    className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-dp-paper-muted/50"
                   >
-                    <div className="space-y-1 min-w-0">
+                    <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium text-sm text-dp-ink">
                           {acc.email || 'Admin User'}
@@ -294,13 +252,13 @@ export function AdminRolesSection({
                           {acc.role}
                         </span>
                         {isSelf && (
-                          <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px]">
+                          <span className="px-2 py-0.5 rounded bg-dp-paper-muted text-dp-accent-deep border border-dp-accent/40 text-[10px] font-semibold">
                             You
                           </span>
                         )}
                       </div>
                       <div className="text-[11px] font-mono-num text-dp-ink-soft truncate">
-                        UID: {acc.uid}
+                        ID: {acc.uid}
                       </div>
                     </div>
 
@@ -321,7 +279,7 @@ export function AdminRolesSection({
                                   : `Promote ${acc.email || acc.uid} to Super Admin with full RBAC privileges?`,
                             })
                           }
-                          className="atelier-btn-secondary px-3 py-1.5 text-[11px] disabled:opacity-40"
+                          className="atelier-btn-secondary px-2.5 py-1.5 text-[11px] disabled:opacity-40"
                         >
                           {acc.role === 'super_admin' ? 'Demote to Admin' : 'Make Super Admin'}
                         </button>

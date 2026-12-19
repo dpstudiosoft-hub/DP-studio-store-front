@@ -414,6 +414,9 @@ export interface AdminOrderAnalyticsReport {
   todayOrders: number;
   todayPending: number;
   todayConfirmed: number;
+  todayShipped?: number;
+  todayDelivered?: number;
+  todayCancelled?: number;
   todayRevenue: number;
   monthlyOrders: number;
   monthlyPending: number;

@@ -624,8 +624,8 @@ export function AdminPortal({
       onUploaded(url);
       showNotice(
         lang === 'bn'
-          ? 'ছবি Supabase Storage-এ আপলোড হয়েছে।'
-          : 'Uploaded to Supabase Storage.'
+          ? 'ছবি ক্লাউড স্টোরেজে আপলোড হয়েছে।'
+          : 'Image uploaded to cloud storage.'
       );
     } catch (err) {
       setErrorMsg(parseError(err));
@@ -1090,6 +1090,23 @@ export function AdminPortal({
       if (inspectOrder?.id === order.id) {
         setInspectOrder({ ...inspectOrder, ...auditPatch });
       }
+      if (authUser) {
+        const now = new Date();
+        const monthStartIso = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).toISOString();
+        const todayEndIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).toISOString();
+        void authUser
+          .getIdToken()
+          .then((token) =>
+            fetchAdminAnalyticsReport({ fromIso: monthStartIso, toIso: todayEndIso, authToken: token })
+          )
+          .then((analyticsRes) => {
+            setOrderAnalytics(analyticsRes.orderAnalytics);
+            setTrafficSummary(analyticsRes.trafficSummary);
+          })
+          .catch(() => {
+            // Non-blocking refresh
+          });
+      }
       showNotice('Order status synced to Orders & Tracking.');
     } catch (err) {
       setErrorMsg(parseError(err));
@@ -1203,7 +1220,7 @@ export function AdminPortal({
     try {
       await saveAdminIntegrations({ tracking, agentConfig, cms });
       onStorefrontDataChanged();
-      showNotice('Tracking & Agent settings saved to Supabase.');
+      showNotice('Tracking & Agent settings saved.');
     } catch (err) {
       setErrorMsg(parseError(err));
     }
@@ -1234,7 +1251,7 @@ export function AdminPortal({
   }
 
   async function callAgentA(payload: Record<string, unknown>) {
-    if (!authUser) throw new Error('Admin Supabase session required.');
+    if (!authUser) throw new Error('Administrator session required.');
     const idToken = await authUser.getIdToken();
     const includeMockContext = isLocalMockModeEnabled() && isMockUserObject(authUser);
     const res = await fetch('/api/agent-a', {
@@ -1303,7 +1320,7 @@ export function AdminPortal({
 
       setPendingAgentApproval(null);
       let executed = Boolean(data.executed);
-      let updatedStoreLabel = executed ? ' (Supabase Updated)' : '';
+      let updatedStoreLabel = executed ? ' (Updated)' : '';
 
       // TODO: REMOVE BEFORE PRODUCTION — Apply mock plan against local mockStore
       if (isLocalMockModeEnabled() && data.mockPlan) {
@@ -1463,167 +1480,185 @@ export function AdminPortal({
     [supportTickets]
   );
 
-  // ---------- ADMIN AUTH GATE (SUPABASE AUTH + RBAC) ----------
+  // ---------- COMPUTE DAILY SUMMARY METRICS ----------
+  const todayUtcDate = new Date().toISOString().slice(0, 10);
+  const todayFallbackOrders = useMemo(
+    () => orders.filter((o) => (o.createdAt || '').slice(0, 10) === todayUtcDate),
+    [orders, todayUtcDate]
+  );
+
+  const dailyOrdersCount = orderAnalytics?.todayOrders ?? todayFallbackOrders.length;
+  const dailyDeliveryPending =
+    orderAnalytics?.todayConfirmed ??
+    todayFallbackOrders.filter((o) => o.status === 'confirmed').length;
+  const dailyShippedCount =
+    orderAnalytics?.todayShipped ??
+    todayFallbackOrders.filter((o) => o.status === 'shipped').length;
+  const dailyDeliveredCount =
+    orderAnalytics?.todayDelivered ??
+    todayFallbackOrders.filter((o) => o.status === 'delivered').length;
+  const dailyDeliveryDone = dailyShippedCount + dailyDeliveredCount;
+  const dailyConfirmedTotal = dailyDeliveryPending + dailyDeliveryDone;
+  const dailyCancelledCount =
+    orderAnalytics?.todayCancelled ??
+    todayFallbackOrders.filter((o) => o.status === 'cancelled').length;
+  const dailyTotalSell =
+    orderAnalytics?.todayRevenue ??
+    todayFallbackOrders
+      .filter((o) => o.status !== 'cancelled')
+      .reduce((sum, o) => sum + (o.totalBDT || 0), 0);
+
+  // ---------- ADMIN AUTH GATE ----------
   if (!authUser || !isAdmin) {
     return (
-      <div className="max-w-md mx-auto px-6 py-16">
-        <SectionReveal>
-          <div className="atelier-panel border-dp-accent/40 p-7 sm:p-8 space-y-6 atelier-card-shadow">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-[11px] text-dp-accent-deep uppercase tracking-[0.2em] font-sans-ui font-semibold">
-                <ShieldCheck className="w-4 h-4" />
-                <span>{lang === 'bn' ? 'সেপারেটেড অ্যাডমিন CMS' : 'Dedicated Admin RBAC Gate'}</span>
-              </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
-                {lang === 'bn' ? 'DP Fashion অ্যাডমিন CMS' : 'DP Fashion Admin CMS'}
-              </h1>
-              <p className="text-xs text-dp-ink-soft leading-relaxed">
-                {lang === 'bn'
-                  ? 'শুধুমাত্র Supabase admins টেবিলে নিবন্ধিত অনুমোদিত অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করুন।'
-                  : 'Sign in with an authorized administrator account registered in Supabase admins.'}
-              </p>
-            </div>
-
-            {authError && (
-              <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-                {authError}
-              </div>
-            )}
-            {authNotice && (
-              <div className="p-3.5 rounded-lg bg-dp-accent/15 border border-dp-accent/45 text-xs text-dp-ink">
-                {authNotice}
-              </div>
-            )}
-
-            {passwordRecoveryActive && authUser && (
-              <form
-                onSubmit={handleCompleteAdminPasswordRecovery}
-                className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/40 space-y-3"
-              >
-                <div className="text-xs font-semibold text-dp-ink">
-                  {lang === 'bn' ? 'নতুন অ্যাডমিন পাসওয়ার্ড সেট করুন' : 'Set New Admin Password'}
+      <div className="min-h-[calc(100vh-11rem)] w-full flex items-center justify-center px-4 py-10">
+        <div className="w-full max-w-md">
+          <SectionReveal>
+            <div className="atelier-panel border-dp-accent/40 p-6 sm:p-7 space-y-5 atelier-card-shadow">
+              <div className="space-y-1.5 text-center">
+                <div className="inline-flex items-center justify-center gap-1.5 text-[11px] text-dp-accent-deep uppercase tracking-[0.2em] font-sans-ui font-semibold">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{lang === 'bn' ? 'অ্যাডমিন CMS' : 'Admin CMS'}</span>
                 </div>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newRecoveryPassword}
-                  onChange={(e) => setNewRecoveryPassword(e.target.value)}
-                  placeholder="New password (min 6 chars)"
-                  className="atelier-input text-xs py-2"
-                />
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="atelier-btn-primary w-full py-2 text-xs disabled:opacity-50"
-                >
-                  {authLoading ? '...' : 'Update Password'}
-                </button>
-              </form>
-            )}
-
-            {authUser && !isAdmin ? (
-              <div className="space-y-4">
-                {checkingAdmin ? (
-                  <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-ink/15 text-xs text-dp-ink space-y-1.5">
-                    <div className="flex items-center gap-2 font-semibold">
-                      <ShieldCheck className="w-4 h-4 text-dp-accent-deep" />
-                      <span>
-                        {lang === 'bn'
-                          ? 'অ্যাডমিন অনুমতি যাচাই হচ্ছে...'
-                          : 'Verifying Administrator Access...'}
-                      </span>
-                    </div>
-                    <p className="leading-relaxed text-dp-ink-soft">
-                      Checking Supabase <span className="font-mono-num">public.admins</span> role
-                      for UID <span className="font-mono-num text-dp-ink">{authUser.uid}</span>.
-                    </p>
-                  </div>
-                ) : bootstrapStatus?.eligible ? (
-                  <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/50 text-xs text-dp-ink space-y-3">
-                    <div className="flex items-center gap-2 font-semibold text-dp-accent-deep">
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>Initialize Primary Super Admin</span>
-                    </div>
-                    <p className="leading-relaxed text-dp-ink-soft">
-                      Verified account <span className="font-mono-num text-dp-ink">{authUser.email}</span>{' '}
-                      is authorized to initialize the locked primary Super Admin role for{' '}
-                      <span className="font-mono-num text-dp-ink">{authUser.uid}</span>.
-                    </p>
-                    <button
-                      type="button"
-                      disabled={bootstrappingAdmin}
-                      onClick={handleClaimInitialSuperAdmin}
-                      className="atelier-btn-primary w-full py-2.5 text-xs disabled:opacity-50"
-                    >
-                      {bootstrappingAdmin
-                        ? 'Initializing Super Admin...'
-                        : 'Activate Primary Super Admin'}
-                    </button>
-                  </div>
-                ) : adminAccessDiagnostic &&
-                  (adminAccessDiagnostic.reason === 'missing_service_role' ||
-                    adminAccessDiagnostic.reason === 'db_query_failed') ? (
-                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1.5">
-                    <div className="flex items-center gap-2 font-semibold">
-                      <ShieldAlert className="w-4 h-4 text-amber-700" />
-                      <span>
-                        {lang === 'bn'
-                          ? 'সার্ভার অ্যাডমিন যাচাইকরণ সাময়িকভাবে অনুপলব্ধ'
-                          : 'Administrator Verification Unavailable'}
-                      </span>
-                    </div>
-                    <p className="leading-relaxed">
-                      Signed in as <span className="font-mono-num">{authUser.email}</span> (UID:{' '}
-                      <span className="font-mono-num">{authUser.uid}</span>), but the server could
-                      not verify your role in <span className="font-mono-num">public.admins</span> (
-                      <span className="font-mono-num">{adminAccessDiagnostic.reason}</span>).
-                    </p>
-                    <p className="leading-relaxed text-amber-900">
-                      {adminAccessDiagnostic.message ||
-                        'Check Cloudflare Worker SUPABASE_SERVICE_ROLE_KEY secret and Supabase RLS/grants.'}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1.5">
-                    <div className="flex items-center gap-2 font-semibold text-red-900">
-                      <ShieldAlert className="w-4 h-4" />
-                      <span>{lang === 'bn' ? 'অ্যাডমিন অনুমতি নেই' : 'Administrator Access Denied'}</span>
-                    </div>
-                    <p className="leading-relaxed">
-                      Signed in as <span className="font-mono-num">{authUser.email}</span> (UID:{' '}
-                      <span className="font-mono-num">{authUser.uid}</span>), which does not hold
-                      an admin role in Supabase.
-                      {adminAccessDiagnostic?.reason &&
-                        adminAccessDiagnostic.reason !== 'no_matching_row' && (
-                          <>
-                            {' '}
-                            (Reason:{' '}
-                            <span className="font-mono-num">{adminAccessDiagnostic.reason}</span>)
-                          </>
-                        )}
-                    </p>
-                    {!authUser.emailVerified && (
-                      <p className="leading-relaxed text-red-900 font-medium">
-                        Your email address is not yet confirmed. Open the verification email link first.
-                      </p>
-                    )}
-                    {bootstrapStatus && bootstrapStatus.bootstrapped && (
-                      <p className="leading-relaxed text-red-900">
-                        An initial Super Admin already exists. Ask a Super Admin to grant access to
-                        your UID in Admin Roles &amp; RBAC.
-                      </p>
-                    )}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={onAdminLogout}
-                  className="atelier-btn-secondary w-full py-3 text-xs"
-                >
-                  {lang === 'bn' ? 'সাইন-আউট করে অন্য অ্যাকাউন্ট ব্যবহার করুন' : 'Sign Out & Switch Account'}
-                </button>
+                <h1 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
+                  {lang === 'bn' ? 'DP Fashion অ্যাডমিন CMS' : 'DP Fashion Admin CMS'}
+                </h1>
+                <p className="text-xs text-dp-ink-soft leading-relaxed">
+                  {lang === 'bn'
+                    ? 'শুধুমাত্র অনুমোদিত অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করুন।'
+                    : 'Sign in with an authorized administrator account to continue.'}
+                </p>
               </div>
+
+              {authError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                  {authError}
+                </div>
+              )}
+              {authNotice && (
+                <div className="p-3 rounded-lg bg-dp-accent/15 border border-dp-accent/45 text-xs text-dp-ink">
+                  {authNotice}
+                </div>
+              )}
+
+              {passwordRecoveryActive && authUser && (
+                <form
+                  onSubmit={handleCompleteAdminPasswordRecovery}
+                  className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/40 space-y-3"
+                >
+                  <div className="text-xs font-semibold text-dp-ink">
+                    {lang === 'bn' ? 'নতুন অ্যাডমিন পাসওয়ার্ড সেট করুন' : 'Set New Admin Password'}
+                  </div>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newRecoveryPassword}
+                    onChange={(e) => setNewRecoveryPassword(e.target.value)}
+                    placeholder="New password (min 6 chars)"
+                    className="atelier-input text-xs py-2"
+                  />
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="atelier-btn-primary w-full py-2 text-xs disabled:opacity-50"
+                  >
+                    {authLoading ? '...' : 'Update Password'}
+                  </button>
+                </form>
+              )}
+
+              {authUser && !isAdmin ? (
+                <div className="space-y-3.5">
+                  {checkingAdmin ? (
+                    <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-ink/15 text-xs text-dp-ink space-y-1.5">
+                      <div className="flex items-center gap-2 font-semibold">
+                        <ShieldCheck className="w-4 h-4 text-dp-accent-deep" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'অ্যাডমিন অনুমতি যাচাই হচ্ছে...'
+                            : 'Verifying Administrator Access...'}
+                        </span>
+                      </div>
+                      <p className="leading-relaxed text-dp-ink-soft">
+                        Checking administrator permissions for ID{' '}
+                        <span className="font-mono-num text-dp-ink">{authUser.uid}</span>.
+                      </p>
+                    </div>
+                  ) : bootstrapStatus?.eligible ? (
+                    <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/50 text-xs text-dp-ink space-y-3">
+                      <div className="flex items-center gap-2 font-semibold text-dp-accent-deep">
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Initialize Primary Super Admin</span>
+                      </div>
+                      <p className="leading-relaxed text-dp-ink-soft">
+                        Verified account <span className="font-mono-num text-dp-ink">{authUser.email}</span>{' '}
+                        is authorized to activate the primary Super Admin role for{' '}
+                        <span className="font-mono-num text-dp-ink">{authUser.uid}</span>.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={bootstrappingAdmin}
+                        onClick={handleClaimInitialSuperAdmin}
+                        className="atelier-btn-primary w-full py-2.5 text-xs disabled:opacity-50"
+                      >
+                        {bootstrappingAdmin
+                          ? 'Initializing Super Admin...'
+                          : 'Activate Primary Super Admin'}
+                      </button>
+                    </div>
+                  ) : adminAccessDiagnostic &&
+                    (adminAccessDiagnostic.reason === 'missing_service_role' ||
+                      adminAccessDiagnostic.reason === 'db_query_failed') ? (
+                    <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/50 text-xs text-dp-ink space-y-1.5">
+                      <div className="flex items-center gap-2 font-semibold">
+                        <ShieldAlert className="w-4 h-4 text-dp-accent-deep" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'সার্ভার অ্যাডমিন যাচাইকরণ সাময়িকভাবে অনুপলব্ধ'
+                            : 'Administrator Verification Unavailable'}
+                        </span>
+                      </div>
+                      <p className="leading-relaxed text-dp-ink-soft">
+                        Signed in as <span className="font-mono-num text-dp-ink">{authUser.email}</span> (ID:{' '}
+                        <span className="font-mono-num text-dp-ink">{authUser.uid}</span>), but the server could
+                        not verify administrator permissions right now.
+                      </p>
+                      <p className="leading-relaxed text-dp-ink-soft">
+                        Please contact your technical owner or retry in a moment.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1.5">
+                      <div className="flex items-center gap-2 font-semibold text-red-900">
+                        <ShieldAlert className="w-4 h-4" />
+                        <span>{lang === 'bn' ? 'অ্যাডমিন অনুমতি নেই' : 'Administrator Access Denied'}</span>
+                      </div>
+                      <p className="leading-relaxed">
+                        Signed in as <span className="font-mono-num">{authUser.email}</span> (ID:{' '}
+                        <span className="font-mono-num">{authUser.uid}</span>), which does not hold
+                        an administrator role.
+                      </p>
+                      {!authUser.emailVerified && (
+                        <p className="leading-relaxed text-red-900 font-medium">
+                          Your email address is not yet confirmed. Open the verification email link first.
+                        </p>
+                      )}
+                      {bootstrapStatus && bootstrapStatus.bootstrapped && (
+                        <p className="leading-relaxed text-red-900">
+                          Ask a Super Admin to grant access to your ID in Admin Roles &amp; RBAC.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onAdminLogout}
+                    className="atelier-btn-secondary w-full py-2.5 text-xs"
+                  >
+                    {lang === 'bn' ? 'সাইন-আউট করে অন্য অ্যাকাউন্ট ব্যবহার করুন' : 'Sign Out & Switch Account'}
+                  </button>
+                </div>
             ) : (
               <div className="space-y-3">
                 <button
@@ -1733,8 +1768,9 @@ export function AdminPortal({
                 )}
               </div>
             )}
-          </div>
-        </SectionReveal>
+              </div>
+            </SectionReveal>
+        </div>
       </div>
     );
   }
@@ -1816,20 +1852,20 @@ export function AdminPortal({
   const visibleTabs = tabs.filter((tab) => !tab.superAdminOnly || isSuperAdmin);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-dp-ink/12 no-print">
-        <div className="space-y-1">
-          <div className="text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
+    <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-dp-ink/12 no-print">
+        <div className="space-y-0.5">
+          <div className="text-[10px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
             DP Fashion · Digital Point Fashion CMS
           </div>
-          <h1 className="font-display text-2xl md:text-3xl font-semibold text-dp-ink flex flex-wrap items-center gap-2.5">
+          <h1 className="font-display text-xl md:text-2xl font-semibold text-dp-ink flex flex-wrap items-center gap-2">
             <span>{lang === 'bn' ? 'অ্যাডমিন কন্ট্রোল সেন্টার' : 'DP Fashion Admin'}</span>
-            <span className="text-dp-ink-soft font-normal text-lg md:text-xl">({adminName})</span>
+            <span className="text-dp-ink-soft font-normal text-sm md:text-base">({adminName})</span>
             {currentAdminRole && (
               <span
-                className={`text-[11px] font-sans-ui font-semibold px-2.5 py-0.5 rounded border ${
+                className={`text-[10px] font-sans-ui font-semibold px-2 py-0.5 rounded border ${
                   isSuperAdmin
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    ? 'bg-dp-ink border-dp-ink text-dp-accent-dark'
                     : 'bg-dp-paper-muted border-dp-ink/15 text-dp-ink-soft'
                 }`}
               >
@@ -1838,12 +1874,12 @@ export function AdminPortal({
             )}
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {cms && onPreviewCmsDraft && (
             <button
               type="button"
               onClick={() => onPreviewCmsDraft(cms)}
-              className="atelier-btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5"
+              className="atelier-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
             >
               <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
               <span>{lang === 'bn' ? 'লাইভ ড্রাফট প্রিভিউ' : 'Live Draft Preview'}</span>
@@ -1863,7 +1899,7 @@ export function AdminPortal({
                     : 'Mock database reset to initial seed state.'
                 );
               }}
-              className="atelier-btn-secondary px-3.5 py-2 text-xs flex items-center gap-1.5 border-dashed border-dp-accent-deep/60 text-dp-accent-deep"
+              className="atelier-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 border-dashed border-dp-accent-deep/60 text-dp-accent-deep"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>{lang === 'bn' ? 'মক ডেটা রিসেট' : 'Reset Mock Data'}</span>
@@ -1872,7 +1908,7 @@ export function AdminPortal({
           <button
             type="button"
             onClick={onAdminLogout}
-            className="atelier-btn-secondary px-4 py-2 text-xs flex items-center gap-2"
+            className="atelier-btn-secondary px-3.5 py-1.5 text-xs flex items-center gap-1.5"
           >
             <LogOut className="w-3.5 h-3.5 text-dp-accent-deep" />
             <span>{lang === 'bn' ? 'অ্যাডমিন লগআউট' : 'Sign Out Admin'}</span>
@@ -1881,18 +1917,18 @@ export function AdminPortal({
       </div>
 
       {notice && (
-        <div className="p-3.5 rounded-lg bg-dp-accent/15 border border-dp-accent-deep/40 text-sm text-dp-ink font-medium">
+        <div className="p-3 rounded-lg bg-dp-accent/15 border border-dp-accent-deep/40 text-xs text-dp-ink font-medium no-print">
           {notice}
         </div>
       )}
       {errorMsg && (
-        <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 no-print">
           {errorMsg}
         </div>
       )}
 
       {/* Mobile Tabs */}
-      <div className="lg:hidden flex overflow-x-auto gap-2 pb-2 border-b border-dp-ink/10 no-scrollbar no-print">
+      <div className="lg:hidden flex overflow-x-auto gap-1.5 pb-2 border-b border-dp-ink/10 no-scrollbar no-print">
         {visibleTabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -1901,7 +1937,7 @@ export function AdminPortal({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center gap-2 border whitespace-nowrap transition-colors shrink-0 ${
+              className={`px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 border whitespace-nowrap transition-colors shrink-0 ${
                 active
                   ? 'bg-dp-ink border-dp-ink text-dp-accent-dark font-semibold'
                   : 'bg-dp-paper-elevated border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink'
@@ -1923,9 +1959,9 @@ export function AdminPortal({
         })}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-7 items-start">
-        <aside className="hidden lg:block sticky top-24 space-y-4 no-print">
-          <nav aria-label="Admin workspace navigation" className="atelier-panel p-2.5 space-y-1 atelier-card-shadow">
+      <div className="grid grid-cols-1 lg:grid-cols-[224px_1fr] gap-4 items-start">
+        <aside className="hidden lg:block sticky top-20 space-y-3.5 no-print">
+          <nav aria-label="Admin workspace navigation" className="atelier-panel p-2 space-y-0.5 atelier-card-shadow">
             {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -1934,21 +1970,21 @@ export function AdminPortal({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`w-full px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center justify-between gap-2 border transition-colors text-left ${
+                  className={`w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 border transition-colors text-left ${
                     active
                       ? 'bg-dp-ink border-dp-ink text-dp-on-dark font-semibold'
                       : 'border-transparent text-dp-ink-soft hover:text-dp-ink hover:bg-dp-paper-muted'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex items-center gap-2 min-w-0">
                     <Icon
-                      className={`w-4 h-4 shrink-0 ${active ? 'text-dp-accent-dark' : 'text-dp-ink-soft'}`}
+                      className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-dp-accent-dark' : 'text-dp-ink-soft'}`}
                     />
                     <span className="truncate">{tab.label}</span>
                   </span>
                   {typeof tab.count === 'number' && (
                     <span
-                      className={`font-mono-num text-[11px] shrink-0 ${
+                      className={`font-mono-num text-[10px] shrink-0 ${
                         active ? 'text-dp-accent-dark' : 'text-dp-accent-deep'
                       }`}
                     >
@@ -1960,32 +1996,63 @@ export function AdminPortal({
             })}
           </nav>
 
-          <div className="atelier-panel p-4 space-y-2.5 text-xs">
-            <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-              Live Storefront Snapshot
+          {/* Animated Daily Summary Box (Focus Shakes every 4s) */}
+          <div className="dp-daily-summary-shake atelier-panel overflow-hidden border-dp-accent/55 atelier-card-shadow">
+            <div className="px-3.5 py-2.5 bg-dp-ink text-dp-on-dark flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-dp-accent-dark animate-pulse" />
+                <span className="text-[10px] uppercase tracking-[0.18em] font-sans-ui font-semibold text-dp-accent-dark">
+                  {lang === 'bn' ? 'আজকের সারাংশ' : 'Daily Summary'}
+                </span>
+              </div>
+              <span className="font-mono-num text-[10px] text-dp-on-dark/65">
+                {todayUtcDate.slice(5)}
+              </span>
             </div>
-            <div className="flex justify-between text-dp-ink-soft">
-              <span>Orders</span>
-              <span className="font-mono-num text-dp-ink font-semibold">{totalOrdersCount}</span>
+
+            <div className="p-3.5 space-y-2 text-[11px]">
+              <div className="flex items-center justify-between text-dp-ink-soft">
+                <span>{lang === 'bn' ? 'আজকের অর্ডার' : 'Orders'}</span>
+                <span className="font-mono-num font-semibold text-dp-ink">{dailyOrdersCount}</span>
+              </div>
+              <div className="flex items-center justify-between text-dp-ink-soft">
+                <span>{lang === 'bn' ? 'মোট কনফার্মড' : 'Total Confirmed'}</span>
+                <span className="font-mono-num font-semibold text-dp-accent-deep">
+                  {dailyConfirmedTotal}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-dp-ink-soft">
+                <span>{lang === 'bn' ? 'ডেলিভারি পেন্ডিং' : 'Delivery Pending'}</span>
+                <span className="font-mono-num font-semibold text-dp-accent">
+                  {dailyDeliveryPending}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-dp-ink-soft">
+                <span>{lang === 'bn' ? 'ডেলিভারি সম্পন্ন' : 'Delivery Done'}</span>
+                <span className="font-mono-num font-semibold text-dp-ink">{dailyDeliveryDone}</span>
+              </div>
+              <div className="flex items-center justify-between text-dp-ink-soft">
+                <span>{lang === 'bn' ? 'বাতিল (Cancelled)' : 'Cancelled'}</span>
+                <span className="font-mono-num font-semibold text-red-700">
+                  {dailyCancelledCount}
+                </span>
+              </div>
             </div>
-            <div className="flex justify-between text-dp-ink-soft">
-              <span>Low Stock (&le;5)</span>
-              <span className="font-mono-num text-amber-700 font-semibold">{lowStockCount}</span>
-            </div>
-            <div className="flex justify-between text-dp-ink-soft">
-              <span>Open Tickets</span>
-              <span className="font-mono-num text-dp-accent-deep font-semibold">{openTicketsCount}</span>
-            </div>
-            <div className="flex justify-between text-dp-ink-soft">
-              <span>Promo Codes</span>
-              <span className="font-mono-num text-dp-ink font-semibold">{promoCodes.length}</span>
+
+            <div className="px-3.5 py-2.5 bg-dp-paper-muted border-t border-dp-accent/35 flex items-center justify-between">
+              <span className="text-[10px] uppercase tracking-wider font-semibold text-dp-ink">
+                {lang === 'bn' ? 'আজকের মোট বিক্রি' : "Today's Total Sell"}
+              </span>
+              <span className="font-mono-num text-sm font-bold text-dp-accent-deep">
+                {formatBDT(dailyTotalSell, lang)}
+              </span>
             </div>
           </div>
         </aside>
 
-        <div className="min-w-0 space-y-8">
+        <div className="min-w-0 space-y-5">
           {loadingDash ? (
-            <div className="py-16 text-center text-sm text-dp-ink-soft atelier-panel">
+            <div className="py-12 text-center text-xs text-dp-ink-soft atelier-panel">
               Loading DP Fashion Admin CMS...
             </div>
           ) : (
@@ -1994,6 +2061,7 @@ export function AdminPortal({
               {activeTab === 'orders' && (
                 <AdminOrdersSection
                   lang={lang}
+                  cms={cms}
                   totalRevenue={totalRevenue}
                   totalOrdersCount={totalOrdersCount}
                   productsCount={products.length}
@@ -2055,15 +2123,15 @@ export function AdminPortal({
 
               {/* TAB 3: SITE & LOGO CMS */}
               {activeTab === 'cms' && cms && (
-                <div className="space-y-8">
-                  <form onSubmit={handleSaveCms} className="space-y-8">
-                    <div className="atelier-panel p-6 space-y-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-4">
+                <div className="space-y-5">
+                  <form onSubmit={handleSaveCms} className="space-y-5">
+                    <div className="atelier-panel p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-3">
                         <div>
-                          <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                            01 · Brand Identity & Crest
+                          <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
+                            01 · Brand Identity &amp; Crest
                           </div>
-                          <h2 className="font-display text-xl font-semibold text-dp-ink">
+                          <h2 className="font-display text-lg font-semibold text-dp-ink">
                             {lang === 'bn'
                               ? 'ব্র্যান্ড আইডেন্টিটি, ট্যাগলাইন ও ক্রেস্ট লোগো'
                               : 'Brand Identity, Tagline & Crest Logo'}
@@ -2166,13 +2234,13 @@ export function AdminPortal({
                     </div>
 
                     {/* Hero, Featured Section Copy & Shipping */}
-                    <div className="atelier-panel p-6 space-y-5">
-                      <div className="border-b border-dp-ink/10 pb-3">
-                        <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          02 · Storefront Hero, Sections & Delivery
+                    <div className="atelier-panel p-4 sm:p-5 space-y-4">
+                      <div className="border-b border-dp-ink/10 pb-2.5">
+                        <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
+                          02 · Storefront Hero, Sections &amp; Delivery
                         </div>
-                        <h2 className="font-display text-xl font-semibold text-dp-ink">
-                          Hero, Headings, Story & Delivery Rules
+                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                          Hero, Headings, Story &amp; Delivery Rules
                         </h2>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2516,13 +2584,13 @@ export function AdminPortal({
                     </div>
 
                     {/* Social, Contact, Policy Pages & FAQ */}
-                    <div className="atelier-panel p-6 space-y-5">
-                      <div className="border-b border-dp-ink/10 pb-3">
-                        <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          03 · Contact, Policies, Social & FAQ
+                    <div className="atelier-panel p-4 sm:p-5 space-y-4">
+                      <div className="border-b border-dp-ink/10 pb-2.5">
+                        <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
+                          03 · Contact, Policies, Social &amp; FAQ
                         </div>
-                        <h2 className="font-display text-xl font-semibold text-dp-ink">
-                          Contact Details, Shipping & Return Policies, Social Links & FAQ
+                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                          Contact Details, Shipping &amp; Return Policies, Social Links &amp; FAQ
                         </h2>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2815,7 +2883,7 @@ export function AdminPortal({
                       </div>
                     </div>
 
-                    <div className="atelier-panel p-5 flex flex-wrap items-center justify-between gap-4">
+                    <div className="atelier-panel p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
                       <input
                         value={cmsSnapshotLabel}
                         onChange={(e) => setCmsSnapshotLabel(e.target.value)}
@@ -2824,20 +2892,20 @@ export function AdminPortal({
                             ? 'স্ন্যাপশট নোট (যেমন: ঈদ হিরো ব্যানার আপডেট)...'
                             : 'Optional snapshot label (e.g. Festive Hero Update)...'
                         }
-                        className="atelier-input text-xs py-2.5 flex-1 min-w-[220px]"
+                        className="atelier-input text-xs py-2 flex-1 min-w-[220px]"
                       />
-                      <div className="flex flex-wrap gap-2.5">
+                      <div className="flex flex-wrap gap-2">
                         {onPreviewCmsDraft && (
                           <button
                             type="button"
                             onClick={() => onPreviewCmsDraft(cms)}
-                            className="atelier-btn-secondary px-4 py-2.5 text-xs inline-flex items-center gap-1.5"
+                            className="atelier-btn-secondary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
                           >
                             <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
                             <span>{lang === 'bn' ? 'লাইভ প্রিভিউ' : 'Live Preview'}</span>
                           </button>
                         )}
-                        <button type="submit" className="atelier-btn-primary px-6 py-2.5 text-sm">
+                        <button type="submit" className="atelier-btn-primary px-5 py-2 text-xs sm:text-sm">
                           {lang === 'bn' ? 'প্রকাশ ও সংরক্ষণ করুন' : 'Publish & Save Snapshot'}
                         </button>
                       </div>
@@ -2845,8 +2913,8 @@ export function AdminPortal({
                   </form>
 
                   {/* CMS Revision History & 1-Click Restore */}
-                  <div className="atelier-panel p-6 space-y-4">
-                    <div className="flex items-center gap-2 border-b border-dp-ink/10 pb-3">
+                  <div className="atelier-panel p-4 sm:p-5 space-y-3.5">
+                    <div className="flex items-center gap-2 border-b border-dp-ink/10 pb-2.5">
                       <History className="w-4 h-4 text-dp-accent-deep" />
                       <h3 className="font-display text-lg font-semibold text-dp-ink">
                         {lang === 'bn'
@@ -2891,15 +2959,15 @@ export function AdminPortal({
 
               {/* TAB 4: HIERARCHICAL CATEGORIES & MULTI-VARIANT PRODUCTS */}
               {activeTab === 'catalog' && (
-                <div className="space-y-10">
-                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                <div className="space-y-5">
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                     <form
                       onSubmit={editingCat ? handleSaveEditedCategory : handleCreateCategory}
-                      className="xl:col-span-5 atelier-panel p-6 space-y-4"
+                      className="xl:col-span-5 atelier-panel p-4 sm:p-5 space-y-3.5"
                     >
-                      <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
-                        <h2 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
-                          <FolderPlus className="w-5 h-5 text-dp-accent-deep" />
+                      <div className="flex items-center justify-between border-b border-dp-ink/10 pb-2.5">
+                        <h2 className="font-display text-lg font-semibold text-dp-ink flex items-center gap-2">
+                          <FolderPlus className="w-4 h-4 text-dp-accent-deep" />
                           <span>{editingCat ? 'Edit Category / Subcategory' : 'Add Category / Subcategory'}</span>
                         </h2>
                         {editingCat && (
@@ -3041,8 +3109,8 @@ export function AdminPortal({
                       </button>
                     </form>
 
-                    <div className="xl:col-span-7 atelier-panel p-6 space-y-4">
-                      <h2 className="font-display text-xl font-semibold text-dp-ink border-b border-dp-ink/10 pb-3">
+                    <div className="xl:col-span-7 atelier-panel p-4 sm:p-5 space-y-3.5">
+                      <h2 className="font-display text-lg font-semibold text-dp-ink border-b border-dp-ink/10 pb-2.5">
                         Category Tree ({categories.length})
                       </h2>
                       <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1">
@@ -3106,14 +3174,14 @@ export function AdminPortal({
                   </div>
 
                   {/* Multi-Variant, Multi-Image & SEO Product Manager */}
-                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                     <form
                       onSubmit={handleSaveProduct}
-                      className="xl:col-span-6 atelier-panel p-6 space-y-4"
+                      className="xl:col-span-6 atelier-panel p-4 sm:p-5 space-y-3.5"
                     >
-                      <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
-                        <h2 className="font-display text-xl font-semibold text-dp-ink flex items-center gap-2">
-                          <Plus className="w-5 h-5 text-dp-accent-deep" />
+                      <div className="flex items-center justify-between border-b border-dp-ink/10 pb-2.5">
+                        <h2 className="font-display text-lg font-semibold text-dp-ink flex items-center gap-2">
+                          <Plus className="w-4 h-4 text-dp-accent-deep" />
                           <span>
                             {editingProdId
                               ? 'Edit Product (Variants, Sizes & SEO)'
@@ -3488,8 +3556,8 @@ export function AdminPortal({
                       </button>
                     </form>
 
-                    <div className="xl:col-span-6 atelier-panel p-6 space-y-4">
-                      <h2 className="font-display text-xl font-semibold text-dp-ink border-b border-dp-ink/10 pb-3">
+                    <div className="xl:col-span-6 atelier-panel p-4 sm:p-5 space-y-3.5">
+                      <h2 className="font-display text-lg font-semibold text-dp-ink border-b border-dp-ink/10 pb-2.5">
                         Catalog Inventory ({products.length})
                       </h2>
                       <div className="space-y-3 max-h-[700px] overflow-y-auto pr-1">

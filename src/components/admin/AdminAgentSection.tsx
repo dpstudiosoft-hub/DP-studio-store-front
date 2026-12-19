@@ -76,7 +76,7 @@ interface AdminAgentSectionProps {
 const PERMISSION_LABELS: { key: AgentPermissionKey; labelEn: string; labelBn: string }[] = [
   { key: 'read_only', labelEn: 'Read-only Catalog & Analytics', labelBn: 'শুধু রিড-অনলি ক্যাটালগ' },
   { key: 'content_editing', labelEn: 'SEO & Copy Generation', labelBn: 'SEO ও বিবরণ তৈরি' },
-  { key: 'product_management', labelEn: 'Product CRUD in Supabase', labelBn: 'প্রোডাক্ট ম্যানেজমেন্ট' },
+  { key: 'product_management', labelEn: 'Product Catalog CRUD', labelBn: 'প্রোডাক্ট ম্যানেজমেন্ট' },
   { key: 'inventory_management', labelEn: 'Live Stock Updates', labelBn: 'ইনভেন্টরি ও স্টক কন্ট্রোল' },
   { key: 'cms_management', labelEn: 'CMS & Merchandising', labelBn: 'CMS ম্যানেজমেন্ট' },
 ];
@@ -191,57 +191,56 @@ export function AdminAgentSection({
   }
 
   return (
-    <div className="space-y-8">
-      {/* SECTION 01 + 02: CLOUDFLARE WORKERS GEMINI RUNTIME & AGENT B */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <div className="xl:col-span-6 atelier-panel p-6 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dp-ink/10 pb-4">
-            <div className="space-y-1">
-              <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
+    <div className="space-y-5">
+      {/* SECTION 01 + 02: AI RUNTIME & AGENT GOVERNANCE */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        <div className="xl:col-span-6 atelier-panel p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dp-ink/10 pb-3">
+            <div className="space-y-0.5">
+              <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
                 <Cpu className="w-3.5 h-3.5" />
-                <span>01 · Edge Worker Runtime (Gemini API)</span>
+                <span>01 · Edge AI Runtime</span>
               </div>
-              <h2 className="font-display text-xl font-semibold text-dp-ink">
-                {lang === 'bn'
-                  ? 'ক্লাউডফ্লেয়ার ওয়ার্কার ও জেমিনি কানেকশন'
-                  : 'Cloudflare Workers + Gemini AI Runtime'}
+              <h2 className="font-display text-lg font-semibold text-dp-ink">
+                {lang === 'bn' ? 'এজ ওয়ার্কার ও AI কানেকশন' : 'Storefront AI & Worker Runtime'}
               </h2>
             </div>
             <button
               type="button"
               disabled={aiBusy}
               onClick={onTestWorkerAi}
-              className="atelier-btn-secondary px-4 py-2 text-xs disabled:opacity-50"
+              className="atelier-btn-secondary px-3.5 py-2 text-xs disabled:opacity-50"
             >
-              {aiBusy ? 'Testing...' : 'Test Gemini Worker'}
+              {aiBusy ? 'Testing...' : 'Test AI Connection'}
             </button>
           </div>
 
-          <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-ink/10 space-y-2 text-xs text-dp-ink-soft leading-relaxed">
+          <div className="p-3.5 rounded-xl bg-dp-paper-muted border border-dp-ink/10 space-y-1.5 text-xs text-dp-ink-soft leading-relaxed">
             <div>
-              Model: <span className="font-mono-num text-dp-accent-deep font-semibold">{runtimeModel}</span> (Serverless Edge via{' '}
-              <span className="font-mono-num text-dp-ink">/api/agent-a</span> &{' '}
+              Model:{' '}
+              <span className="font-mono-num text-dp-accent-deep font-semibold">{runtimeModel}</span>{' '}
+              (Serverless Edge via <span className="font-mono-num text-dp-ink">/api/agent-a</span> &amp;{' '}
               <span className="font-mono-num text-dp-ink">/api/agent-b</span>)
             </div>
             <p>
               {lang === 'bn'
-                ? 'API কী ব্রাউজার বা Supabase টেবিলে রাখা হয় না — এটি Cloudflare Worker Secrets (GEMINI_API_KEY) থেকে নিরাপদে ব্যবহৃত হয়।'
-                : 'GEMINI_API_KEY lives exclusively inside Cloudflare Worker Secrets / Server Environment — never in client code or database rows.'}
+                ? 'API কী ব্রাউজার বা ডেটাবেজ টেবিলে রাখা হয় না — এটি সার্ভার এনভায়রনমেন্ট সিক্রেট থেকে নিরাপদে ব্যবহৃত হয়।'
+                : 'AI keys stay exclusively inside server environment secrets — never in browser code or database rows.'}
             </p>
           </div>
 
           {workerStatusText && (
-            <div className="p-3.5 rounded-lg bg-dp-paper-muted border border-dp-accent/50 text-xs text-dp-ink">
+            <div className="p-3 rounded-lg bg-dp-paper-muted border border-dp-accent/50 text-xs text-dp-ink">
               {workerStatusText}
             </div>
           )}
 
           {/* Agent A Command Console */}
-          <div className="pt-2 space-y-3">
+          <div className="pt-1 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="text-[11px] uppercase tracking-wider text-dp-accent-deep font-semibold flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Agent A · Natural-Language Supabase CMS Console</span>
+                <span>Agent A · Natural-Language CMS Console</span>
               </div>
             </div>
             <div className="flex gap-2">
@@ -301,26 +300,26 @@ export function AdminAgentSection({
         {/* AGENT B & GOVERNANCE */}
         <form
           onSubmit={onSaveAgentConfig}
-          className="xl:col-span-6 atelier-panel border-dp-accent/40 p-6 space-y-5"
+          className="xl:col-span-6 atelier-panel border-dp-accent/40 p-4 sm:p-5 space-y-4"
         >
-          <div className="space-y-1 border-b border-dp-ink/10 pb-4">
-            <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
+          <div className="space-y-0.5 border-b border-dp-ink/10 pb-3">
+            <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
               <MessageSquareHeart className="w-3.5 h-3.5" />
-              <span>02 · Agent B & Agent A Permissions</span>
+              <span>02 · Agent B &amp; Agent A Permissions</span>
             </div>
-            <h2 className="font-display text-xl font-semibold text-dp-ink">
+            <h2 className="font-display text-lg font-semibold text-dp-ink">
               {lang === 'bn' ? 'কাস্টমার সার্ভিস AI ও গভর্ন্যান্স' : 'Storefront Concierge & Permissions'}
             </h2>
           </div>
 
-          <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/35 space-y-3">
+          <div className="p-3.5 rounded-xl bg-dp-paper-muted border border-dp-accent/35 space-y-3">
             <div className="flex items-center justify-between border-b border-dp-ink/10 pb-2.5">
               <div>
                 <div className="text-xs font-semibold text-dp-accent-deep">
                   Agent B · 24/7 Storefront Concierge
                 </div>
                 <div className="text-[11px] text-dp-ink-soft">
-                  Grounded in live Supabase products, stock & order verification · Escalates to support_tickets
+                  Grounded in live catalog, stock &amp; order verification · Escalates to support tickets
                 </div>
               </div>
               <label className="flex items-center gap-2 text-xs text-dp-ink cursor-pointer">
@@ -391,14 +390,14 @@ export function AdminAgentSection({
       </div>
 
       {/* SECTION 03: AGENT A SEO & COPY STUDIO */}
-      <form onSubmit={onGenerateSeoPack} className="atelier-panel p-6 space-y-4">
-        <div className="space-y-1">
-          <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
+      <form onSubmit={onGenerateSeoPack} className="atelier-panel p-4 sm:p-5 space-y-3.5">
+        <div className="space-y-0.5">
+          <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>03 · Agent A SEO & Bilingual Product Pack</span>
+            <span>03 · Agent A SEO &amp; Bilingual Product Pack</span>
           </div>
-          <h3 className="font-display text-xl font-semibold text-dp-ink">
-            Generate Product Copy, SEO Title, Meta Description & Tags
+          <h3 className="font-display text-lg font-semibold text-dp-ink">
+            Generate Product Copy, SEO Title, Meta Description &amp; Tags
           </h3>
           <p className="text-xs text-dp-ink-soft">
             {lang === 'bn'
@@ -460,18 +459,18 @@ export function AdminAgentSection({
 
       {/* SECTION 04: AI PRODUCT DRAFTER FROM IMAGE */}
       {onAnalyzeProductImage && (
-        <form onSubmit={handleRunImageDraft} className="atelier-panel border-dp-accent/40 p-6 space-y-4">
-          <div className="border-b border-dp-ink/10 pb-3">
-            <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
+        <form onSubmit={handleRunImageDraft} className="atelier-panel border-dp-accent/40 p-4 sm:p-5 space-y-3.5">
+          <div className="border-b border-dp-ink/10 pb-2.5">
+            <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
               <ImagePlus className="w-3.5 h-3.5" />
               <span>04 · AI Vision Product Drafter</span>
             </div>
-            <h3 className="font-display text-xl font-semibold text-dp-ink">
-              Draft Bilingual Product Listing from Image (`analyze_product_image`)
+            <h3 className="font-display text-lg font-semibold text-dp-ink">
+              Draft Bilingual Product Listing from Image
             </h3>
-            <p className="text-xs text-dp-ink-soft mt-1">
+            <p className="text-xs text-dp-ink-soft mt-0.5">
               Extracts bilingual titles, descriptions, color, fabric/material, style, and SEO tags
-              into a draft saved with <span className="font-mono-num">is_active = false</span>.
+              into a draft saved in inactive draft state.
             </p>
           </div>
 

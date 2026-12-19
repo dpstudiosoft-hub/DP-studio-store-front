@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Download,
+  FileText,
   Image as ImageIcon,
   Printer,
   Tag,
@@ -37,7 +36,9 @@ import {
 import { encodeFileAsDataUrl, validatePaymentProofFile } from '../lib/supabaseStorage';
 import { t } from '../lib/i18n';
 import { trackStoreEvent } from '../lib/metaTracking';
+import { CommercialInvoiceCard } from './CommercialInvoiceCard';
 import { OrderStatusTimeline } from './OrderStatusTimeline';
+import { PaymentMethodGrid } from './PaymentMethodIcons';
 import { getTurnstileClientConfig, TurnstileWidget } from './TurnstileWidget';
 
 interface CheckoutModalProps {
@@ -97,6 +98,7 @@ export function CheckoutModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+  const [showOfficialInvoice, setShowOfficialInvoice] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [gatewayHealth, setGatewayHealth] = useState<{ configured: boolean; sandbox: boolean } | null>(
     null
@@ -141,7 +143,7 @@ export function CheckoutModal({
 
   useEffect(() => {
     const clearPrintClass = () => {
-      document.body.classList.remove('printing-checkout-invoice');
+      document.body.classList.remove('printing-commercial-invoice');
     };
     window.addEventListener('afterprint', clearPrintClass);
     return () => {
@@ -159,6 +161,16 @@ export function CheckoutModal({
       setAddress((prev) => prev || customer.defaultAddress || '');
     }
   }, [customer, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const m = cms.paymentConfig.methods;
+    const order: PaymentMethod[] = ['cod', 'bkash', 'nagad', 'rocket', 'card'];
+    if (m && m[paymentMethod]?.enabled === false) {
+      const firstEnabled = order.find((key) => m[key]?.enabled !== false);
+      if (firstEnabled) setPaymentMethod(firstEnabled);
+    }
+  }, [open, cms.paymentConfig.methods, paymentMethod]);
 
   useEffect(() => {
     if (!open) return;
@@ -197,13 +209,9 @@ export function CheckoutModal({
   const methods = cms.paymentConfig.methods;
   const cardGatewayReady =
     methods?.card?.apiConnectionStatus === 'configured' || Boolean(gatewayHealth?.configured);
-  const enabledMfsMethods: PaymentMethod[] = (['bkash', 'nagad', 'rocket'] as PaymentMethod[]).filter(
-    (m) => Boolean(methods?.[m]?.enabled)
-  );
   const isMfsSelected =
     paymentMethod === 'bkash' || paymentMethod === 'nagad' || paymentMethod === 'rocket';
   const codEnabled = methods?.cod?.enabled !== false;
-  const cardSectionVisible = Boolean(methods?.card?.enabled || cardGatewayReady);
 
   const totals = calculateCartTotals(
     items,
@@ -540,7 +548,53 @@ export function CheckoutModal({
               </div>
             </div>
 
-            <div className="no-print flex flex-wrap justify-end gap-3">
+            {showOfficialInvoice ? (
+              <div className="pt-1">
+                <CommercialInvoiceCard
+                  order={confirmedOrder}
+                  lang={lang}
+                  brand={{
+                    brandName: cms.brandNameEn || 'DP FASHION',
+                    tagline: cms.taglineEn || 'New Digital Point',
+                    contactPhone: cms.pages.contactPhone,
+                    contactEmail: cms.pages.contactEmail,
+                    contactAddress: cms.pages.contactAddressEn,
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="hidden print:block">
+                <CommercialInvoiceCard
+                  order={confirmedOrder}
+                  lang={lang}
+                  brand={{
+                    brandName: cms.brandNameEn || 'DP FASHION',
+                    tagline: cms.taglineEn || 'New Digital Point',
+                    contactPhone: cms.pages.contactPhone,
+                    contactEmail: cms.pages.contactEmail,
+                    contactAddress: cms.pages.contactAddressEn,
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="no-print flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowOfficialInvoice((v) => !v)}
+                className="atelier-btn-secondary-dark px-3.5 py-2 text-xs sm:text-sm flex items-center gap-2"
+              >
+                <FileText className="w-4 h-4 text-dp-accent-dark" />
+                <span>
+                  {showOfficialInvoice
+                    ? lang === 'bn'
+                      ? 'ইনভয়েস লুকান'
+                      : 'Hide Invoice'
+                    : lang === 'bn'
+                      ? 'অফিশিয়াল ইনভয়েস দেখুন'
+                      : 'Preview Invoice'}
+                </span>
+              </button>
               <button
                 type="button"
                 disabled={pdfBusy}
@@ -555,7 +609,7 @@ export function CheckoutModal({
                     .catch((err) => setError(parseErrorMessage(err)))
                     .finally(() => setPdfBusy(false));
                 }}
-                className="atelier-btn-secondary-dark px-4 py-2.5 text-sm flex items-center gap-2 disabled:opacity-50"
+                className="atelier-btn-secondary-dark px-4 py-2 text-xs sm:text-sm flex items-center gap-2 disabled:opacity-50"
               >
                 <Download className="w-4 h-4 text-dp-accent-dark" />
                 <span>
@@ -569,13 +623,13 @@ export function CheckoutModal({
               <button
                 type="button"
                 onClick={() => {
-                  document.body.classList.add('printing-checkout-invoice');
+                  document.body.classList.add('printing-commercial-invoice');
                   window.print();
                   window.setTimeout(() => {
-                    document.body.classList.remove('printing-checkout-invoice');
+                    document.body.classList.remove('printing-commercial-invoice');
                   }, 1500);
                 }}
-                className="atelier-btn-secondary-dark px-4 py-2.5 text-sm flex items-center gap-2"
+                className="atelier-btn-secondary-dark px-4 py-2 text-xs sm:text-sm flex items-center gap-2"
               >
                 <Printer className="w-4 h-4 text-dp-accent-dark" />
                 <span>{t(lang, 'printInvoice')}</span>
@@ -584,9 +638,10 @@ export function CheckoutModal({
                 type="button"
                 onClick={() => {
                   setConfirmedOrder(null);
+                  setShowOfficialInvoice(false);
                   onClose();
                 }}
-                className="atelier-btn-primary px-5 py-2.5 text-sm"
+                className="atelier-btn-primary px-5 py-2 text-xs sm:text-sm"
               >
                 {t(lang, 'continueShopping')}
               </button>
@@ -759,303 +814,173 @@ export function CheckoutModal({
             </div>
 
             <div className="space-y-3">
-              <div className="text-xs font-medium text-dp-accent-dark">
-                03 · {t(lang, 'paymentMethod')}
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-medium text-dp-accent-dark">
+                  03 · {t(lang, 'paymentMethod')}
+                </div>
+                <span className="text-[10px] text-dp-on-dark/55">
+                  {lang === 'bn' ? 'সক্রিয় মাধ্যম নির্বাচন করুন' : 'Grayed icons are unavailable'}
+                </span>
               </div>
 
-              <div className="space-y-2.5">
-                {codEnabled && (
-                  <div
-                    className={`rounded-lg border transition-colors ${
-                      paymentMethod === 'cod'
-                        ? 'border-dp-accent-dark bg-dp-accent/10'
-                        : 'border-dp-on-dark/15 bg-dp-ink-input'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('cod')}
-                      aria-expanded={paymentMethod === 'cod'}
-                      className="w-full px-4 py-3 flex items-center justify-between text-left"
-                    >
-                      <div>
-                        <div className="text-sm font-medium text-dp-on-dark">
-                          {lang === 'bn' ? methods.cod.displayNameBn : methods.cod.displayNameEn}
-                        </div>
-                        <div className="text-[11px] text-dp-on-dark/65 mt-0.5">
-                          {lang === 'bn'
-                            ? 'পণ্য হাতে পেয়ে ডেলিভারি ম্যানকে টাকা দিন'
-                            : 'Pay cash directly to the courier on delivery'}
-                        </div>
-                      </div>
-                      <span className="flex items-center gap-2 text-xs text-dp-accent-dark shrink-0">
-                        <span className="font-mono-num uppercase">COD</span>
-                        {paymentMethod === 'cod' ? (
-                          <ChevronUp className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
-                      </span>
-                    </button>
-                    {paymentMethod === 'cod' && (
-                      <div className="px-4 pb-3.5 pt-1 border-t border-dp-on-dark/10 text-xs text-dp-on-dark/75">
-                        {lang === 'bn' ? methods.cod.instructionsBn : methods.cod.instructionsEn}
-                      </div>
-                    )}
+              <PaymentMethodGrid
+                lang={lang}
+                selected={paymentMethod}
+                methods={methods}
+                cardGatewayReady={cardGatewayReady}
+                onSelect={(m) => setPaymentMethod(m)}
+              />
+
+              {paymentMethod === 'cod' && codEnabled && (
+                <div className="rounded-lg border border-dp-accent-dark/55 bg-dp-accent/10 px-4 py-3 text-xs text-dp-on-dark/85 space-y-1">
+                  <div className="font-semibold text-dp-accent-dark">
+                    {lang === 'bn' ? methods.cod.displayNameBn : methods.cod.displayNameEn}
                   </div>
-                )}
+                  <p className="text-dp-on-dark/75 leading-relaxed">
+                    {lang === 'bn' ? methods.cod.instructionsBn : methods.cod.instructionsEn}
+                  </p>
+                </div>
+              )}
 
-                {enabledMfsMethods.length > 0 && (
-                  <div
-                    className={`rounded-lg border transition-colors ${
-                      isMfsSelected
-                        ? 'border-dp-accent-dark bg-dp-accent/10'
-                        : 'border-dp-on-dark/15 bg-dp-ink-input'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!isMfsSelected) {
-                          setPaymentMethod(enabledMfsMethods[0]);
-                        }
-                      }}
-                      aria-expanded={isMfsSelected}
-                      className="w-full px-4 py-3 flex items-center justify-between text-left"
-                    >
-                      <div>
-                        <div className="text-sm font-medium text-dp-on-dark">
+              {isMfsSelected && methods?.[paymentMethod]?.enabled && (
+                <div className="rounded-lg border border-dp-accent-dark/55 bg-dp-ink-input px-4 pb-4 pt-3 space-y-3 text-xs">
+                  {activeSetting && (
+                    <div className="p-3 rounded-lg bg-dp-ink/45 border border-dp-on-dark/12 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-dp-on-dark/80">
+                        <span>
                           {lang === 'bn'
-                            ? 'মোবাইল ওয়ালেট (বিকাশ / নগদ / রকেট)'
-                            : 'Manual Mobile Payment (bKash / Nagad / Rocket)'}
-                        </div>
-                        <div className="text-[11px] text-dp-on-dark/65 mt-0.5">
-                          {lang === 'bn'
-                            ? 'পেমেন্ট করে TrxID দিন (স্ক্রিনশট আপলোড ঐচ্ছিক)'
-                            : 'Send Money & enter TrxID · optional receipt screenshot'}
-                        </div>
-                      </div>
-                      <span className="flex items-center gap-2 text-xs text-dp-accent-dark shrink-0">
-                        <span className="font-mono-num uppercase">MFS</span>
-                        {isMfsSelected ? (
-                          <ChevronUp className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
-                      </span>
-                    </button>
-
-                    {isMfsSelected && (
-                      <div className="px-4 pb-4 pt-3 border-t border-dp-on-dark/10 space-y-3 text-xs">
-                        <div className="flex flex-wrap gap-2">
-                          {enabledMfsMethods.map((m) => {
-                            const cfg = methods[m];
-                            return (
-                              <button
-                                key={m}
-                                type="button"
-                                onClick={() => setPaymentMethod(m)}
-                                className={`px-3.5 py-2 rounded-lg border font-medium transition-colors ${
-                                  paymentMethod === m
-                                    ? 'border-dp-accent-dark bg-dp-accent/25 text-dp-on-dark'
-                                    : 'border-dp-on-dark/15 bg-dp-ink/40 text-dp-on-dark/70 hover:text-dp-on-dark'
-                                }`}
-                              >
-                                {lang === 'bn' ? cfg.displayNameBn : cfg.displayNameEn}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {activeSetting && (
-                          <div className="p-3 rounded-lg bg-dp-ink/45 border border-dp-on-dark/12 space-y-1.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-dp-on-dark/80">
-                              <span>
-                                {lang === 'bn'
-                                  ? activeSetting.instructionsBn
-                                  : activeSetting.instructionsEn}
-                              </span>
-                              <span className="font-mono-num text-[11px] text-dp-accent-dark">
-                                {lang === 'bn' ? 'ম্যানুয়াল ভেরিফিকেশন' : 'Manual Verification'}
-                              </span>
-                            </div>
-                            <p className="text-dp-on-dark">
-                              {paymentMethod.toUpperCase()}{' '}
-                              {lang === 'bn' ? 'মার্চেন্ট / পার্সোনাল নম্বর:' : 'Account Number:'}{' '}
-                              <span className="font-mono-num text-dp-accent-dark font-semibold select-all">
-                                {activeSetting.accountNumber ||
-                                  (lang === 'bn'
-                                    ? 'অ্যাডমিন CMS-এ নম্বর সেট করা হয়নি'
-                                    : 'Account number not configured in Admin CMS')}
-                              </span>
-                            </p>
-                          </div>
-                        )}
-
-                        <div className="p-3 rounded-lg bg-dp-ink/35 border border-dp-accent-dark/25 text-[11px] text-dp-on-dark/75 space-y-1 leading-relaxed">
-                          <div className="font-semibold text-dp-accent-dark">
-                            {lang === 'bn'
-                              ? 'TrxID কী এবং কোথায় পাবেন?'
-                              : 'What is a TrxID & where do I find it?'}
-                          </div>
-                          <p>
-                            {lang === 'bn'
-                              ? 'বিকাশ, নগদ বা রকেট থেকে পেমেন্ট/সেন্ড মানি সম্পন্ন করলে আপনার ফোনের কনফার্মেশন SMS অথবা অ্যাপের Transaction History-তে একটি ইউনিক Transaction ID (TrxID, যেমন: 8A412K9X বা 7192837465) দেখা যায়। অর্ডার যাচাইয়ের জন্য নিচের ঘরে সেই সম্পূর্ণ TrxID বা অন্তত শেষ ৪ অক্ষর লিখুন।'
-                              : 'Right after completing Send Money or Payment in bKash, Nagad, or Rocket, your confirmation SMS and app Transaction History show a unique Transaction ID (TrxID, e.g., 8A412K9X or 7192837465). Enter that TrxID below so our team can verify your payment.'}
-                          </p>
-                        </div>
-
-                        <div>
-                          <label className="block text-dp-on-dark/80 mb-1" htmlFor="chk-payref">
-                            {t(lang, 'paymentRefLabel')} <span className="text-dp-accent-dark">*</span>
-                          </label>
-                          <input
-                            id="chk-payref"
-                            required
-                            minLength={4}
-                            value={paymentRef}
-                            onChange={(e) => setPaymentRef(e.target.value)}
-                            placeholder="e.g. TRX8A412K9X"
-                            className="atelier-input-dark w-full px-3 py-2 text-xs font-mono-num"
-                          />
-                        </div>
-
-                        <div className="space-y-2 pt-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-dp-on-dark/80">
-                              {lang === 'bn'
-                                ? 'পেমেন্ট রিসিট / স্ক্রিনশট আপলোড (ঐচ্ছিক)'
-                                : 'Payment Receipt Screenshot (Optional)'}
-                            </span>
-                            <span className="text-[11px] text-dp-on-dark/60">
-                              JPEG / PNG / WebP · Max 5MB
-                            </span>
-                          </div>
-
-                          {!paymentProofDataUrl ? (
-                            <label
-                              htmlFor="chk-payproof"
-                              className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border border-dashed border-dp-accent-dark/45 bg-dp-ink/30 text-dp-on-dark/85 hover:border-dp-accent-dark hover:text-dp-on-dark cursor-pointer transition-colors"
-                            >
-                              <Upload className="w-4 h-4 text-dp-accent-dark shrink-0" />
-                              <span>
-                                {lang === 'bn'
-                                  ? 'স্ক্রিনশট নির্বাচন করুন (না দিলেও অর্ডার করা যাবে)'
-                                  : 'Attach payment screenshot (optional — TrxID alone works)'}
-                              </span>
-                              <input
-                                id="chk-payproof"
-                                type="file"
-                                accept="image/jpeg,image/png,image/webp"
-                                className="sr-only"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  void handlePaymentProofSelect(file);
-                                  e.target.value = '';
-                                }}
-                              />
-                            </label>
-                          ) : (
-                            <div className="p-2.5 rounded-lg border border-dp-accent-dark/45 bg-dp-ink/45 flex items-center justify-between gap-3">
-                              <div className="flex items-center gap-3 min-w-0">
-                                <img
-                                  src={paymentProofDataUrl}
-                                  alt="Payment receipt preview"
-                                  className="w-12 h-12 rounded object-cover border border-dp-on-dark/20 shrink-0"
-                                />
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 text-emerald-300 font-medium">
-                                    <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-                                    <span className="truncate">{paymentProofFileName || 'receipt-image'}</span>
-                                  </div>
-                                  <div className="text-[11px] text-dp-on-dark/60">
-                                    {lang === 'bn'
-                                      ? 'প্রাইভেট ভেরিফিকেশনের জন্য প্রস্তুত'
-                                      : 'Attached for private verification review'}
-                                  </div>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPaymentProofDataUrl(undefined);
-                                  setPaymentProofFileName('');
-                                  setPaymentProofError('');
-                                }}
-                                className="px-2.5 py-1.5 rounded border border-dp-on-dark/20 text-dp-on-dark/75 hover:text-red-300 hover:border-red-400/40 inline-flex items-center gap-1 shrink-0"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>{lang === 'bn' ? 'সরান' : 'Remove'}</span>
-                              </button>
-                            </div>
-                          )}
-
-                          {paymentProofError && (
-                            <p className="text-[11px] text-red-300">{paymentProofError}</p>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {cardSectionVisible && (
-                  <div
-                    className={`rounded-lg border transition-colors ${
-                      paymentMethod === 'card'
-                        ? 'border-dp-accent-dark bg-dp-accent/10'
-                        : 'border-dp-on-dark/15 bg-dp-ink-input'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('card')}
-                      aria-expanded={paymentMethod === 'card'}
-                      className="w-full px-4 py-3 flex items-center justify-between text-left"
-                    >
-                      <div>
-                        <div className="text-sm font-medium text-dp-on-dark">
-                          {lang === 'bn' ? methods.card.displayNameBn : methods.card.displayNameEn}
-                        </div>
-                        <div className="text-[11px] text-dp-on-dark/65 mt-0.5">
-                          {cardGatewayReady
-                            ? `SSLCommerz (${gatewayHealth?.sandbox ? 'Sandbox' : 'Live'})`
-                            : lang === 'bn'
-                              ? 'শীঘ্রই আসছে · গেটওয়ে সংযোগ বাকি'
-                              : 'Gateway Pending'}
-                        </div>
-                      </div>
-                      <span className="flex items-center gap-2 text-xs text-dp-accent-dark shrink-0">
-                        <span className="font-mono-num uppercase">
-                          {cardGatewayReady ? 'CARD' : 'PENDING'}
+                            ? activeSetting.instructionsBn
+                            : activeSetting.instructionsEn}
                         </span>
-                        {paymentMethod === 'card' ? (
-                          <ChevronUp className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
+                        <span className="font-mono-num text-[11px] text-dp-accent-dark">
+                          {lang === 'bn' ? 'ম্যানুয়াল ভেরিফিকেশন' : 'Manual Verification'}
+                        </span>
+                      </div>
+                      <p className="text-dp-on-dark">
+                        {paymentMethod.toUpperCase()}{' '}
+                        {lang === 'bn' ? 'মার্চেন্ট / পার্সোনাল নম্বর:' : 'Account Number:'}{' '}
+                        <span className="font-mono-num text-dp-accent-dark font-semibold select-all">
+                          {activeSetting.accountNumber ||
+                            (lang === 'bn'
+                              ? 'অ্যাডমিন CMS-এ নম্বর সেট করা হয়নি'
+                              : 'Account number not configured in Admin CMS')}
+                        </span>
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="p-3 rounded-lg bg-dp-ink/35 border border-dp-accent-dark/25 text-[11px] text-dp-on-dark/75 space-y-1 leading-relaxed">
+                    <div className="font-semibold text-dp-accent-dark">
+                      {lang === 'bn'
+                        ? 'TrxID কী এবং কোথায় পাবেন?'
+                        : 'What is a TrxID & where do I find it?'}
+                    </div>
+                    <p>
+                      {lang === 'bn'
+                        ? 'বিকাশ, নগদ বা রকেট থেকে পেমেন্ট/সেন্ড মানি সম্পন্ন করলে আপনার ফোনের কনফার্মেশন SMS অথবা অ্যাপের Transaction History-তে একটি ইউনিক Transaction ID (TrxID, যেমন: 8A412K9X বা 7192837465) দেখা যায়। অর্ডার যাচাইয়ের জন্য নিচের ঘরে সেই সম্পূর্ণ TrxID বা অন্তত শেষ ৪ অক্ষর লিখুন।'
+                        : 'Right after completing Send Money or Payment in bKash, Nagad, or Rocket, your confirmation SMS and app Transaction History show a unique Transaction ID (TrxID, e.g., 8A412K9X or 7192837465). Enter that TrxID below so our team can verify your payment.'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-dp-on-dark/80 mb-1" htmlFor="chk-payref">
+                      {t(lang, 'paymentRefLabel')} <span className="text-dp-accent-dark">*</span>
+                    </label>
+                    <input
+                      id="chk-payref"
+                      required
+                      minLength={4}
+                      value={paymentRef}
+                      onChange={(e) => setPaymentRef(e.target.value)}
+                      placeholder="e.g. TRX8A412K9X"
+                      className="atelier-input-dark w-full px-3 py-2 text-xs font-mono-num"
+                    />
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-dp-on-dark/80">
+                        {lang === 'bn'
+                          ? 'পেমেন্ট রিসিট / স্ক্রিনশট আপলোড (ঐচ্ছিক)'
+                          : 'Payment Receipt Screenshot (Optional)'}
                       </span>
-                    </button>
-                    {paymentMethod === 'card' && (
-                      <div className="px-4 pb-3.5 pt-2 border-t border-dp-on-dark/10 text-xs">
-                        {!cardGatewayReady ? (
-                          <p className="text-amber-200 bg-amber-950/50 border border-amber-400/30 rounded-lg p-2.5">
-                            {lang === 'bn'
-                              ? 'কার্ড পেমেন্ট গেটওয়ে এখনো লাইভ নয়। অর্ডার সম্পন্ন করতে ক্যাশ অন ডেলিভারি বা বিকাশ/নগদ/রকেট নির্বাচন করুন।'
-                              : 'Online card gateway is not connected yet. Please choose Cash on Delivery or bKash/Nagad/Rocket to place your order.'}
-                          </p>
-                        ) : (
-                          <p className="text-emerald-200 bg-emerald-950/40 border border-emerald-400/30 rounded-lg p-2.5">
-                            {lang === 'bn'
-                              ? 'অর্ডার কনফার্ম করলে নিরাপদ SSLCommerz পেমেন্ট গেটওয়েতে নিয়ে যাওয়া হবে।'
-                              : 'Confirming your order redirects securely to SSLCommerz to complete card, Visa/Mastercard, or mobile wallet payment.'}
-                          </p>
-                        )}
+                      <span className="text-[11px] text-dp-on-dark/60">
+                        JPEG / PNG / WebP · Max 5MB
+                      </span>
+                    </div>
+
+                    {!paymentProofDataUrl ? (
+                      <label
+                        htmlFor="chk-payproof"
+                        className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border border-dashed border-dp-accent-dark/45 bg-dp-ink/30 text-dp-on-dark/85 hover:border-dp-accent-dark hover:text-dp-on-dark cursor-pointer transition-colors"
+                      >
+                        <Upload className="w-4 h-4 text-dp-accent-dark shrink-0" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'স্ক্রিনশট নির্বাচন করুন (না দিলেও অর্ডার করা যাবে)'
+                            : 'Attach payment screenshot (optional — TrxID alone works)'}
+                        </span>
+                        <input
+                          id="chk-payproof"
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            void handlePaymentProofSelect(file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    ) : (
+                      <div className="p-2.5 rounded-lg border border-dp-accent-dark/45 bg-dp-ink/45 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={paymentProofDataUrl}
+                            alt="Payment receipt preview"
+                            className="w-12 h-12 rounded object-cover border border-dp-on-dark/20 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-emerald-300 font-medium">
+                              <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{paymentProofFileName || 'receipt-image'}</span>
+                            </div>
+                            <div className="text-[11px] text-dp-on-dark/60">
+                              {lang === 'bn'
+                                ? 'প্রাইভেট ভেরিফিকেশনের জন্য প্রস্তুত'
+                                : 'Attached for private verification review'}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentProofDataUrl(undefined);
+                            setPaymentProofFileName('');
+                            setPaymentProofError('');
+                          }}
+                          className="px-2.5 py-1.5 rounded border border-dp-on-dark/20 text-dp-on-dark/75 hover:text-red-300 hover:border-red-400/40 inline-flex items-center gap-1 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{lang === 'bn' ? 'সরান' : 'Remove'}</span>
+                        </button>
                       </div>
                     )}
+
+                    {paymentProofError && (
+                      <p className="text-[11px] text-red-300">{paymentProofError}</p>
+                    )}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
+
+              {paymentMethod === 'card' && methods?.card?.enabled && cardGatewayReady && (
+                <div className="rounded-lg border border-dp-accent-dark/55 bg-emerald-950/35 px-4 py-3 text-xs text-emerald-200">
+                  {lang === 'bn'
+                    ? 'অর্ডার কনফার্ম করলে নিরাপদ SSLCommerz পেমেন্ট গেটওয়েতে নিয়ে যাওয়া হবে।'
+                    : 'Confirming your order redirects securely to SSLCommerz to complete card, Visa/Mastercard, or bank payment.'}
+                </div>
+              )}
             </div>
 
             {/* Promo Code Section */}
