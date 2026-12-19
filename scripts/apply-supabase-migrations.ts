@@ -19,6 +19,14 @@ interface ParsedArgs {
   baselineThrough: string | null;
 }
 
+interface DbConnectionConfig {
+  host: string;
+  port: string;
+  database: string;
+  user: string;
+  password: string | null;
+}
+
 function parseArgs(argv: string[]): ParsedArgs {
   let dryRun = false;
   let baselineThrough: string | null = null;
@@ -65,7 +73,7 @@ function loadMigrations(): MigrationFile[] {
   });
 }
 
-function assertValidDbUrl(raw: string): string {
+function assertValidDbUrl(raw: string): DbConnectionConfig {
   const dbUrl = raw.trim();
   if (!dbUrl) {
     throw new Error(
@@ -81,13 +89,49 @@ function assertValidDbUrl(raw: string): string {
   if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
     throw new Error('SUPABASE_DB_URL must use postgres:// or postgresql:// protocol.');
   }
-  return dbUrl;
+  if (!parsed.hostname) {
+    throw new Error('SUPABASE_DB_URL is missing a database host.');
+  }
+  if (!parsed.username) {
+    throw new Error('SUPABASE_DB_URL is missing a database user.');
+  }
+
+  const database = decodeURIComponent(parsed.pathname.replace(/^\/+/, '') || 'postgres');
+  let password: string | null = null;
+  if (parsed.password) {
+    try {
+      password = decodeURIComponent(parsed.password);
+    } catch {
+      throw new Error('SUPABASE_DB_URL contains an invalid percent-encoded password.');
+    }
+  }
+
+  return {
+    host: parsed.hostname,
+    port: parsed.port || '5432',
+    database,
+    user: decodeURIComponent(parsed.username),
+    password,
+  };
 }
 
-function runPsql(dbUrl: string, sql: string, extraArgs: string[] = []): string {
+function runPsql(dbConfig: DbConnectionConfig, sql: string, extraArgs: string[] = []): string {
   return execFileSync(
     'psql',
-    ['-X', '-v', 'ON_ERROR_STOP=1', '--dbname', dbUrl, ...extraArgs],
+    [
+      '-X',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '--host',
+      dbConfig.host,
+      '--port',
+      dbConfig.port,
+      '--dbname',
+      dbConfig.database,
+      '--username',
+      dbConfig.user,
+      ...extraArgs,
+    ],
     {
       input: sql,
       encoding: 'utf8',
@@ -95,12 +139,14 @@ function runPsql(dbUrl: string, sql: string, extraArgs: string[] = []): string {
       env: {
         ...process.env,
         PGCONNECT_TIMEOUT: '15',
+        PGSSLMODE: 'require',
+        PGPASSWORD: dbConfig.password || undefined,
       },
     }
   );
 }
 
-function ensureTrackingTable(dbUrl: string): void {
+function ensureTrackingTable(dbConfig: DbConnectionConfig): void {
   const ddl = `
 create table if not exists public.app_schema_migrations (
   filename text primary key,
@@ -111,12 +157,12 @@ alter table public.app_schema_migrations enable row level security;
 revoke all on table public.app_schema_migrations from public, anon, authenticated;
 grant select, insert, update, delete on table public.app_schema_migrations to service_role;
 `;
-  runPsql(dbUrl, ddl, ['--quiet']);
+  runPsql(dbConfig, ddl, ['--quiet']);
 }
 
-function fetchAppliedMigrations(dbUrl: string): Map<string, string> {
+function fetchAppliedMigrations(dbConfig: DbConnectionConfig): Map<string, string> {
   const output = runPsql(
-    dbUrl,
+    dbConfig,
     'select filename, checksum from public.app_schema_migrations order by filename asc;',
     ['-t', '-A', '-F', '|', '--quiet']
   );
@@ -133,7 +179,7 @@ function fetchAppliedMigrations(dbUrl: string): Map<string, string> {
   return applied;
 }
 
-function recordMigration(dbUrl: string, migration: MigrationFile): void {
+function recordMigration(dbConfig: DbConnectionConfig, migration: MigrationFile): void {
   if (!SAFE_FILENAME_RE.test(migration.filename) || !SAFE_CHECKSUM_RE.test(migration.checksum)) {
     throw new Error(`Refusing to record invalid migration metadata: ${migration.filename}`);
   }
@@ -142,10 +188,10 @@ insert into public.app_schema_migrations (filename, checksum, applied_at)
 values ('${migration.filename}', '${migration.checksum}', now())
 on conflict (filename) do nothing;
 `;
-  runPsql(dbUrl, sql, ['--quiet']);
+  runPsql(dbConfig, sql, ['--quiet']);
 }
 
-function applyMigrationAtomically(dbUrl: string, migration: MigrationFile): void {
+function applyMigrationAtomically(dbConfig: DbConnectionConfig, migration: MigrationFile): void {
   if (!SAFE_FILENAME_RE.test(migration.filename) || !SAFE_CHECKSUM_RE.test(migration.checksum)) {
     throw new Error(`Refusing to apply invalid migration metadata: ${migration.filename}`);
   }
@@ -155,7 +201,7 @@ insert into public.app_schema_migrations (filename, checksum, applied_at)
 values ('${migration.filename}', '${migration.checksum}', now())
 on conflict (filename) do nothing;
 `;
-  runPsql(dbUrl, wrappedSql, ['--single-transaction', '--quiet']);
+  runPsql(dbConfig, wrappedSql, ['--single-transaction', '--quiet']);
 }
 
 function main() {
@@ -177,9 +223,9 @@ function main() {
     return;
   }
 
-  const dbUrl = assertValidDbUrl(rawDbUrl);
-  ensureTrackingTable(dbUrl);
-  const applied = fetchAppliedMigrations(dbUrl);
+  const dbConfig = assertValidDbUrl(rawDbUrl);
+  ensureTrackingTable(dbConfig);
+  const applied = fetchAppliedMigrations(dbConfig);
 
   if (baselineThrough) {
     const targets = migrations.filter((m) => m.filename.localeCompare(baselineThrough) <= 0);
@@ -192,7 +238,7 @@ function main() {
       if (dryRun) {
         console.log(`  [WOULD BASELINE] ${m.filename}`);
       } else {
-        recordMigration(dbUrl, m);
+        recordMigration(dbConfig, m);
         console.log(`  [BASELINED] ${m.filename}`);
       }
       recorded += 1;
@@ -228,7 +274,7 @@ function main() {
       console.log(`  [WOULD APPLY] ${m.filename} (sha256: ${m.checksum.slice(0, 12)})`);
     } else {
       console.log(`  [APPLYING] ${m.filename} ...`);
-      applyMigrationAtomically(dbUrl, m);
+      applyMigrationAtomically(dbConfig, m);
       console.log(`  [DONE] ${m.filename}`);
     }
   }
