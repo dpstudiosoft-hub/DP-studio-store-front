@@ -29,7 +29,7 @@ import {
   supabaseRestUpdate,
   supabaseRestUpsert,
   supabaseServiceRpc,
-  verifyAdminRole,
+  verifyAdminRoleDetailed,
   verifySupabaseToken,
   type VerifiedSupabaseUser,
   type WorkerEnv,
@@ -71,14 +71,20 @@ async function requireAuthenticatedAdmin(request: Request, env: WorkerEnv): Prom
       res: Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS }),
     };
   }
-  const role = await verifyAdminRole(authUser, env, reqHost);
-  if (!role) {
+  const check = await verifyAdminRoleDetailed(authUser, env, reqHost);
+  if (!check.ok || !check.role) {
     return {
       ok: false,
-      res: Response.json({ error: 'Admin role required.' }, { status: 403, headers: NO_STORE_HEADERS }),
+      res: Response.json(
+        {
+          error: check.error || 'Admin role required.',
+          reason: check.reason,
+        },
+        { status: check.httpStatus, headers: NO_STORE_HEADERS }
+      ),
     };
   }
-  return { ok: true, user: authUser, role };
+  return { ok: true, user: authUser, role: check.role };
 }
 
 function buildSlug(raw: string | undefined, fallback: string): string {
@@ -279,8 +285,8 @@ async function handleAdminVerifyRoute(request: Request, env: WorkerEnv): Promise
     );
   }
 
-  const role = await verifyAdminRole(authUser, env, reqHost);
-  if (!role) {
+  const check = await verifyAdminRoleDetailed(authUser, env, reqHost);
+  if (!check.ok || !check.role) {
     return Response.json(
       {
         ok: false,
@@ -291,10 +297,11 @@ async function handleAdminVerifyRoute(request: Request, env: WorkerEnv): Promise
         uid: authUser.uid,
         email: authUser.email || null,
         emailVerified: Boolean(authUser.emailVerified),
-        source: 'admins',
-        error: 'Admin role required.',
+        source: check.source,
+        reason: check.reason,
+        error: check.error || 'Admin role required.',
       },
-      { status: 403, headers: NO_STORE_HEADERS }
+      { status: check.httpStatus, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -303,12 +310,13 @@ async function handleAdminVerifyRoute(request: Request, env: WorkerEnv): Promise
       ok: true,
       authenticated: true,
       isAdmin: true,
-      role,
-      permissions: role === 'super_admin' ? ['*'] : [...ADMIN_SCOPED_PERMISSIONS],
+      role: check.role,
+      permissions: check.role === 'super_admin' ? ['*'] : [...ADMIN_SCOPED_PERMISSIONS],
       uid: authUser.uid,
       email: authUser.email || null,
       emailVerified: Boolean(authUser.emailVerified),
-      source: isMockAuthUser(authUser) ? 'mock' : 'admins',
+      source: check.source,
+      reason: check.reason,
     },
     { status: 200, headers: NO_STORE_HEADERS }
   );

@@ -219,7 +219,12 @@ export async function verifySupabaseToken(
       },
       6000
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      logWorkerEvent('warn', 'supabase_token_verify_rejected', {
+        status: res.status,
+      });
+      return null;
+    }
     const data = (await res.json()) as {
       id?: string;
       email?: string;
@@ -232,9 +237,253 @@ export async function verifySupabaseToken(
       emailVerified: Boolean(data.email_confirmed_at),
       accessToken: token,
     };
-  } catch {
+  } catch (err) {
+    logWorkerEvent('warn', 'supabase_token_verify_error', {
+      errorType: err instanceof Error ? err.name : 'unknown',
+    });
     return null;
   }
+}
+
+export type AdminVerificationReason =
+  | 'ok'
+  | 'ok_mock'
+  | 'unauthenticated'
+  | 'mock_blocked'
+  | 'missing_service_role'
+  | 'db_query_failed'
+  | 'no_matching_row'
+  | 'duplicate_rows'
+  | 'invalid_role';
+
+export interface AdminVerificationResult {
+  ok: boolean;
+  role: 'super_admin' | 'admin' | null;
+  reason: AdminVerificationReason;
+  httpStatus: 200 | 401 | 403 | 503;
+  source: 'admins' | 'mock' | 'config' | 'none';
+  error?: string;
+}
+
+function getRedactedUidSuffix(uid: string): string {
+  const clean = (uid || '').trim();
+  return clean.length > 6 ? clean.slice(-6) : clean || 'unknown';
+}
+
+function extractHttpStatusFromError(err: unknown): number | undefined {
+  if (!(err instanceof Error)) return undefined;
+  const match = /\((\d{3})\)/.exec(err.message);
+  return match ? Number(match[1]) : undefined;
+}
+
+export async function verifyAdminRoleDetailed(
+  user: VerifiedSupabaseUser | null,
+  env: WorkerEnv,
+  requestHost?: string
+): Promise<AdminVerificationResult> {
+  if (!user || !user.uid) {
+    return {
+      ok: false,
+      role: null,
+      reason: 'unauthenticated',
+      httpStatus: 401,
+      source: 'none',
+      error: 'Authentication required.',
+    };
+  }
+
+  if (MOCK_USER_IDS.has(user.uid) || MOCK_AUTH_TOKENS.has(user.accessToken)) {
+    if (
+      user.uid === 'mock-admin-1' &&
+      user.accessToken === 'mock-admin-token' &&
+      isMockFallbackAllowed(env, requestHost)
+    ) {
+      return {
+        ok: true,
+        role: 'super_admin',
+        reason: 'ok_mock',
+        httpStatus: 200,
+        source: 'mock',
+      };
+    }
+    logWorkerEvent('warn', 'admin_verify_denied', {
+      reason: 'mock_blocked',
+      uidSuffix: getRedactedUidSuffix(user.uid),
+    });
+    return {
+      ok: false,
+      role: null,
+      reason: 'mock_blocked',
+      httpStatus: 403,
+      source: 'none',
+      error: 'Mock credentials are not permitted in this environment.',
+    };
+  }
+
+  if (!hasSupabaseServiceRole(env)) {
+    logWorkerEvent('error', 'admin_verify_config_missing', {
+      reason: 'missing_service_role',
+      hasSupabaseUrl: Boolean((env.SUPABASE_URL || '').trim()),
+      hasAnonKey: Boolean((env.SUPABASE_ANON_KEY || '').trim()),
+      hasServiceRoleKey: Boolean((env.SUPABASE_SERVICE_ROLE_KEY || '').trim()),
+    });
+    return {
+      ok: false,
+      role: null,
+      reason: 'missing_service_role',
+      httpStatus: 503,
+      source: 'config',
+      error: 'Server administrator verification is not configured (missing SUPABASE_SERVICE_ROLE_KEY).',
+    };
+  }
+
+  let uidRows: Array<Record<string, unknown>> = [];
+  try {
+    uidRows = await supabaseRestSelect(
+      'admins',
+      `select=uid,role&uid=eq.${encodeURIComponent(user.uid)}&limit=2`,
+      env
+    );
+  } catch (err) {
+    logWorkerEvent('error', 'admin_verify_db_error', {
+      reason: 'db_query_failed',
+      step: 'uid_lookup',
+      uidSuffix: getRedactedUidSuffix(user.uid),
+      upstreamStatus: extractHttpStatusFromError(err),
+    });
+    return {
+      ok: false,
+      role: null,
+      reason: 'db_query_failed',
+      httpStatus: 503,
+      source: 'admins',
+      error: 'Administrator role lookup failed due to a database or server credential error.',
+    };
+  }
+
+  if (uidRows.length === 1) {
+    const rawRole = String(uidRows[0]?.role || '');
+    if (rawRole === 'super_admin' || rawRole === 'admin') {
+      return {
+        ok: true,
+        role: rawRole,
+        reason: 'ok',
+        httpStatus: 200,
+        source: 'admins',
+      };
+    }
+    logWorkerEvent('warn', 'admin_verify_denied', {
+      reason: 'invalid_role',
+      step: 'uid_lookup',
+      uidSuffix: getRedactedUidSuffix(user.uid),
+    });
+    return {
+      ok: false,
+      role: null,
+      reason: 'invalid_role',
+      httpStatus: 403,
+      source: 'admins',
+      error: 'Account record contains an unrecognized admin role.',
+    };
+  }
+
+  if (uidRows.length > 1) {
+    logWorkerEvent('warn', 'admin_verify_denied', {
+      reason: 'duplicate_rows',
+      step: 'uid_lookup',
+      uidSuffix: getRedactedUidSuffix(user.uid),
+    });
+    return {
+      ok: false,
+      role: null,
+      reason: 'duplicate_rows',
+      httpStatus: 403,
+      source: 'admins',
+      error: 'Ambiguous duplicate administrator records detected.',
+    };
+  }
+
+  if (user.email && user.emailVerified) {
+    let emailRows: Array<Record<string, unknown>> = [];
+    try {
+      emailRows = await supabaseRestSelect(
+        'admins',
+        `select=uid,role&email=eq.${encodeURIComponent(user.email.toLowerCase())}&limit=2`,
+        env
+      );
+    } catch (err) {
+      logWorkerEvent('error', 'admin_verify_db_error', {
+        reason: 'db_query_failed',
+        step: 'email_lookup',
+        uidSuffix: getRedactedUidSuffix(user.uid),
+        upstreamStatus: extractHttpStatusFromError(err),
+      });
+      return {
+        ok: false,
+        role: null,
+        reason: 'db_query_failed',
+        httpStatus: 503,
+        source: 'admins',
+        error: 'Administrator role lookup failed due to a database or server credential error.',
+      };
+    }
+
+    if (emailRows.length === 1) {
+      const rawRole = String(emailRows[0]?.role || '');
+      if (rawRole === 'super_admin' || rawRole === 'admin') {
+        return {
+          ok: true,
+          role: rawRole,
+          reason: 'ok',
+          httpStatus: 200,
+          source: 'admins',
+        };
+      }
+      logWorkerEvent('warn', 'admin_verify_denied', {
+        reason: 'invalid_role',
+        step: 'email_lookup',
+        uidSuffix: getRedactedUidSuffix(user.uid),
+      });
+      return {
+        ok: false,
+        role: null,
+        reason: 'invalid_role',
+        httpStatus: 403,
+        source: 'admins',
+        error: 'Account record contains an unrecognized admin role.',
+      };
+    }
+
+    if (emailRows.length > 1) {
+      logWorkerEvent('warn', 'admin_verify_denied', {
+        reason: 'duplicate_rows',
+        step: 'email_lookup',
+        uidSuffix: getRedactedUidSuffix(user.uid),
+      });
+      return {
+        ok: false,
+        role: null,
+        reason: 'duplicate_rows',
+        httpStatus: 403,
+        source: 'admins',
+        error: 'Ambiguous duplicate administrator records detected.',
+      };
+    }
+  }
+
+  logWorkerEvent('info', 'admin_verify_denied', {
+    reason: 'no_matching_row',
+    uidSuffix: getRedactedUidSuffix(user.uid),
+    emailVerified: Boolean(user.emailVerified),
+  });
+  return {
+    ok: false,
+    role: null,
+    reason: 'no_matching_row',
+    httpStatus: 403,
+    source: 'admins',
+    error: 'Admin role required.',
+  };
 }
 
 export async function verifyAdminRole(
@@ -242,54 +491,8 @@ export async function verifyAdminRole(
   env: WorkerEnv,
   requestHost?: string
 ): Promise<'super_admin' | 'admin' | null> {
-  if (!user) return null;
-  if (MOCK_USER_IDS.has(user.uid) || MOCK_AUTH_TOKENS.has(user.accessToken)) {
-    if (
-      user.uid === 'mock-admin-1' &&
-      user.accessToken === 'mock-admin-token' &&
-      isMockFallbackAllowed(env, requestHost)
-    ) {
-      return 'super_admin';
-    }
-    return null;
-  }
-  if (!hasSupabaseServiceRole(env)) return null;
-
-  const uidRows = await supabaseRestSelect(
-    'admins',
-    `select=uid,role&uid=eq.${encodeURIComponent(user.uid)}&limit=2`,
-    env
-  ).catch(() => []);
-
-  if (uidRows.length === 1) {
-    const rawRole = String(uidRows[0]?.role || '');
-    if (rawRole === 'super_admin') return 'super_admin';
-    if (rawRole === 'admin') return 'admin';
-    return null;
-  }
-  if (uidRows.length > 1) {
-    return null;
-  }
-
-  if (user.email && user.emailVerified) {
-    const emailRows = await supabaseRestSelect(
-      'admins',
-      `select=uid,role&email=eq.${encodeURIComponent(user.email.toLowerCase())}&limit=2`,
-      env
-    ).catch(() => []);
-
-    if (emailRows.length === 1) {
-      const rawRole = String(emailRows[0]?.role || '');
-      if (rawRole === 'super_admin') return 'super_admin';
-      if (rawRole === 'admin') return 'admin';
-      return null;
-    }
-    if (emailRows.length > 1) {
-      return null;
-    }
-  }
-
-  return null;
+  const result = await verifyAdminRoleDetailed(user, env, requestHost);
+  return result.ok ? result.role : null;
 }
 
 export async function verifyAdminAccess(

@@ -7,6 +7,7 @@ const LOCAL_AND_PREVIEW_HOSTS = new Set([
 ]);
 
 const KNOWN_PRODUCTION_HOSTS = new Set([
+  'dp-studio-store-front.dpstudio-soft.workers.dev',
   'dpfashion.com',
   'www.dpfashion.com',
   'digitalpointfashion.com',

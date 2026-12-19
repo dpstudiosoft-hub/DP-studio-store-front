@@ -4,6 +4,7 @@ import { handleWorkerRequest } from './index';
 import {
   isMockFallbackAllowed,
   verifyAdminRole,
+  verifyAdminRoleDetailed,
   verifySupabaseToken,
   type WorkerEnv,
 } from './supabaseAuth';
@@ -323,6 +324,141 @@ test('Foundation Recovery: POST /api/db/reconcile is super_admin-only and strict
     assert.equal(json.mode, 'dry_run');
     assert.equal(json.migration010ColumnsReady, true);
     assert.deepEqual(json.driftNotes, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('verifyAdminRoleDetailed & protected routes return 503 with safe reason on missing secret or DB error, 403 on unauthorized/mock', async () => {
+  const originalFetch = globalThis.fetch;
+  const prodNoServiceEnv = makeEnv({ SUPABASE_SERVICE_ROLE_KEY: '' });
+  const prodEnv = makeEnv();
+
+  // 1. Missing SUPABASE_SERVICE_ROLE_KEY -> 503 missing_service_role (NOT misleading 403)
+  const missingKeyCheck = await verifyAdminRoleDetailed(
+    { uid: 'uid-real-super', emailVerified: true, accessToken: 'real-jwt' },
+    prodNoServiceEnv
+  );
+  assert.equal(missingKeyCheck.ok, false);
+  assert.equal(missingKeyCheck.role, null);
+  assert.equal(missingKeyCheck.httpStatus, 503);
+  assert.equal(missingKeyCheck.reason, 'missing_service_role');
+
+  // 2. Mock user blocked in production -> 403 mock_blocked
+  const mockCheck = await verifyAdminRoleDetailed(
+    { uid: 'mock-admin-1', emailVerified: true, accessToken: 'mock-admin-token' },
+    prodEnv,
+    'dpfashion.com'
+  );
+  assert.equal(mockCheck.ok, false);
+  assert.equal(mockCheck.httpStatus, 403);
+  assert.equal(mockCheck.reason, 'mock_blocked');
+
+  // 3. Matching UID + super_admin / admin vs no row vs DB error via /api/admin/verify and /api/admin/orders
+  let simulateDbFailure = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const authHeader =
+      init?.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)
+        ? String((init.headers as Record<string, string>).Authorization || '')
+        : '';
+    if (u.pathname === '/auth/v1/user') {
+      if (authHeader.includes('super-jwt')) {
+        return Response.json({ id: 'uid-super-1', email: 'owner@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      }
+      if (authHeader.includes('admin-jwt')) {
+        return Response.json({ id: 'uid-admin-1', email: 'ops@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      }
+      if (authHeader.includes('wrong-uid-jwt')) {
+        return Response.json({ id: 'uid-wrong', email: 'other@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      }
+      return Response.json({ id: 'uid-missing', email: 'nobody@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+    }
+    if (u.pathname === '/rest/v1/admins') {
+      if (simulateDbFailure) {
+        return new Response(JSON.stringify({ message: 'permission denied for table admins' }), { status: 403 });
+      }
+      if (u.search.includes('uid=eq.uid-super-1')) {
+        return Response.json([{ uid: 'uid-super-1', role: 'super_admin' }]);
+      }
+      if (u.search.includes('uid=eq.uid-admin-1')) {
+        return Response.json([{ uid: 'uid-admin-1', role: 'admin' }]);
+      }
+      return Response.json([]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    // Missing service role key on /api/admin/verify -> 503
+    const verifyMissingKey = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer super-jwt' },
+      }),
+      prodNoServiceEnv
+    );
+    assert.equal(verifyMissingKey.status, 503);
+    const missingBody = (await verifyMissingKey.json()) as { reason?: string; isAdmin?: boolean };
+    assert.equal(missingBody.isAdmin, false);
+    assert.equal(missingBody.reason, 'missing_service_role');
+
+    // Missing service role key on protected /api/admin/orders -> 503
+    const ordersMissingKey = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/orders', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer super-jwt' },
+      }),
+      prodNoServiceEnv
+    );
+    assert.equal(ordersMissingKey.status, 503);
+    assert.equal(((await ordersMissingKey.json()) as { reason?: string }).reason, 'missing_service_role');
+
+    // DB query error -> 503 db_query_failed
+    simulateDbFailure = true;
+    const verifyDbErr = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer super-jwt' },
+      }),
+      prodEnv
+    );
+    assert.equal(verifyDbErr.status, 503);
+    assert.equal(((await verifyDbErr.json()) as { reason?: string }).reason, 'db_query_failed');
+    simulateDbFailure = false;
+
+    // Matching UID + super_admin -> 200
+    const superOk = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer super-jwt' },
+      }),
+      prodEnv
+    );
+    assert.equal(superOk.status, 200);
+    assert.equal(((await superOk.json()) as { role?: string }).role, 'super_admin');
+
+    // Matching UID + admin -> 200
+    const adminOk = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer admin-jwt' },
+      }),
+      prodEnv
+    );
+    assert.equal(adminOk.status, 200);
+    assert.equal(((await adminOk.json()) as { role?: string }).role, 'admin');
+
+    // Wrong UID / no row -> 403 no_matching_row
+    const wrongUid = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer wrong-uid-jwt' },
+      }),
+      prodEnv
+    );
+    assert.equal(wrongUid.status, 403);
+    assert.equal(((await wrongUid.json()) as { reason?: string }).reason, 'no_matching_row');
   } finally {
     globalThis.fetch = originalFetch;
   }

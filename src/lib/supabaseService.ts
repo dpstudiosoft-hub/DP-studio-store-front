@@ -509,64 +509,159 @@ function mergePublicCms(rawCms?: Partial<SiteCMSConfig>): SiteCMSConfig {
 
 const MOCK_UID_BLOCKLIST = new Set(['demo-admin-1', 'demo-cust-1', 'mock-admin-1']);
 
-export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
-  if (!user || !user.uid) return false;
+export interface AdminAccessCheckResult {
+  isAdmin: boolean;
+  role: AdminRole | null;
+  reason: string;
+  httpStatus?: number;
+  error?: string;
+}
+
+async function resolveFreshAccessToken(user: AppAuthUser): Promise<string | undefined> {
+  try {
+    const fresh = await user.getIdToken();
+    if (fresh && fresh.trim()) return fresh.trim();
+  } catch {
+    // fall back to cached accessToken if present
+  }
+  return user.accessToken?.trim() || undefined;
+}
+
+export async function checkAdminAccessDetailed(
+  user: AppAuthUser | null
+): Promise<AdminAccessCheckResult> {
+  if (!user || !user.uid) {
+    return { isAdmin: false, role: null, reason: 'unauthenticated' };
+  }
 
   // Mock users only: never let mock identities touch real admin checks
   if (isMockUserObject(user) || MOCK_UID_BLOCKLIST.has(user.uid)) {
-    return isLocalMockModeEnabled() && user.uid === 'demo-admin-1';
+    const ok = isLocalMockModeEnabled() && user.uid === 'demo-admin-1';
+    return {
+      isAdmin: ok,
+      role: ok ? 'super_admin' : null,
+      reason: ok ? 'ok_mock' : 'mock_blocked',
+    };
   }
+
+  let clientDbError: string | undefined;
 
   // Real Supabase users ALWAYS query the real Supabase database / backend, bypassing mock mode
-  if (!supabase) {
-    const serverCheck = await verifyAdminSessionWithBackend(user.accessToken, {
-      forceLive: true,
-    }).catch(() => null);
-    return Boolean(serverCheck?.ok && serverCheck.isAdmin);
-  }
-  try {
-    const { data: uidData, error: uidError } = await supabase
-      .from('admins')
-      .select('uid, email, role')
-      .eq('uid', user.uid);
-
-    if (!uidError && uidData) {
-      if (uidData.length === 1) {
-        const r = (uidData[0] as { role?: string }).role;
-        return r === 'super_admin' || r === 'admin';
-      }
-      if (uidData.length > 1) {
-        return false;
-      }
-    }
-
-    if (user.email && user.emailVerified) {
-      const { data: emailData, error: emailError } = await supabase
+  if (supabase) {
+    try {
+      const { data: uidData, error: uidError } = await supabase
         .from('admins')
         .select('uid, email, role')
-        .eq('email', user.email.toLowerCase());
+        .eq('uid', user.uid);
 
-      if (!emailError && emailData) {
-        if (emailData.length === 1) {
-          const r = (emailData[0] as { role?: string }).role;
-          return r === 'super_admin' || r === 'admin';
+      if (uidError) {
+        clientDbError = uidError.message || 'admins_uid_query_failed';
+      } else if (uidData) {
+        if (uidData.length === 1) {
+          const r = (uidData[0] as { role?: string }).role;
+          if (r === 'super_admin' || r === 'admin') {
+            return { isAdmin: true, role: r, reason: 'ok' };
+          }
+          return {
+            isAdmin: false,
+            role: null,
+            reason: 'invalid_role',
+            error: 'Account record contains an unrecognized admin role.',
+          };
         }
-        if (emailData.length > 1) {
-          return false;
+        if (uidData.length > 1) {
+          return {
+            isAdmin: false,
+            role: null,
+            reason: 'duplicate_rows',
+            error: 'Ambiguous duplicate administrator records detected.',
+          };
         }
       }
-    }
 
-    const serverCheck = await verifyAdminSessionWithBackend(user.accessToken, {
-      forceLive: true,
-    }).catch(() => null);
-    return Boolean(serverCheck?.ok && serverCheck.isAdmin);
-  } catch {
-    const serverCheck = await verifyAdminSessionWithBackend(user.accessToken, {
-      forceLive: true,
-    }).catch(() => null);
-    return Boolean(serverCheck?.ok && serverCheck.isAdmin);
+      if (user.email && user.emailVerified) {
+        const { data: emailData, error: emailError } = await supabase
+          .from('admins')
+          .select('uid, email, role')
+          .eq('email', user.email.toLowerCase());
+
+        if (emailError) {
+          clientDbError = clientDbError || emailError.message || 'admins_email_query_failed';
+        } else if (emailData) {
+          if (emailData.length === 1) {
+            const r = (emailData[0] as { role?: string }).role;
+            if (r === 'super_admin' || r === 'admin') {
+              return { isAdmin: true, role: r, reason: 'ok' };
+            }
+            return {
+              isAdmin: false,
+              role: null,
+              reason: 'invalid_role',
+              error: 'Account record contains an unrecognized admin role.',
+            };
+          }
+          if (emailData.length > 1) {
+            return {
+              isAdmin: false,
+              role: null,
+              reason: 'duplicate_rows',
+              error: 'Ambiguous duplicate administrator records detected.',
+            };
+          }
+        }
+      }
+    } catch (err) {
+      clientDbError = err instanceof Error ? err.message : 'admins_client_query_exception';
+    }
   }
+
+  const token = await resolveFreshAccessToken(user);
+  const serverCheck = await verifyAdminSessionWithBackend(token, {
+    forceLive: true,
+  }).catch(() => null);
+
+  if (serverCheck?.ok && serverCheck.isAdmin) {
+    const role =
+      serverCheck.role === 'super_admin' || serverCheck.role === 'admin'
+        ? serverCheck.role
+        : null;
+    if (role) {
+      return { isAdmin: true, role, reason: serverCheck.reason || 'ok', httpStatus: serverCheck.httpStatus };
+    }
+  }
+
+  if (serverCheck?.reason && serverCheck.reason !== 'no_matching_row') {
+    return {
+      isAdmin: false,
+      role: null,
+      reason: serverCheck.reason,
+      httpStatus: serverCheck.httpStatus,
+      error: serverCheck.error,
+    };
+  }
+
+  if (clientDbError) {
+    return {
+      isAdmin: false,
+      role: null,
+      reason: 'db_query_failed',
+      httpStatus: serverCheck?.httpStatus,
+      error: 'Administrator role lookup failed due to a database or permission error.',
+    };
+  }
+
+  return {
+    isAdmin: false,
+    role: null,
+    reason: serverCheck?.reason || 'no_matching_row',
+    httpStatus: serverCheck?.httpStatus,
+    error: serverCheck?.error,
+  };
+}
+
+export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
+  const result = await checkAdminAccessDetailed(user);
+  return result.isAdmin;
 }
 
 export async function ensureAdminRecordAndSeed(user: AppAuthUser): Promise<void> {
@@ -2308,6 +2403,8 @@ export interface AdminVerifyResponse {
   email?: string | null;
   emailVerified?: boolean;
   source?: string;
+  reason?: string;
+  httpStatus?: number;
   error?: string;
 }
 
@@ -2323,6 +2420,8 @@ export async function verifyAdminSessionWithBackend(
       role: 'super_admin',
       permissions: ['*'],
       source: 'mock',
+      reason: 'ok_mock',
+      httpStatus: 200,
     };
   }
   const token = authToken || (await getActiveBearerToken());
@@ -2335,7 +2434,17 @@ export async function verifyAdminSessionWithBackend(
     },
     8000
   ).catch(() => null);
-  return res?.data || null;
+  if (!res) return null;
+  return {
+    ...(res.data || {
+      ok: false,
+      authenticated: false,
+      isAdmin: false,
+      role: null,
+      permissions: [],
+    }),
+    httpStatus: res.status,
+  };
 }
 
 export interface DbReconcileAuditResponse {

@@ -1,0 +1,28 @@
+# Supabase local/project configuration (no secrets stored here)
+project_id = "tyeebvrgypbjcuivyezz"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "https://dp-studio-store-front.dpstudio-soft.workers.dev"
+additional_redirect_urls = [
+  "https://dp-studio-store-front.dpstudio-soft.workers.dev/account",
+  "http://localhost:3000/account"
+]
+jwt_expiry = 3600
+enable_signup = true

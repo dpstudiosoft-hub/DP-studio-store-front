@@ -1,0 +1,96 @@
+name: Supabase Database Migrations
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'supabase/migrations/*.sql'
+      - 'scripts/apply-supabase-migrations.ts'
+      - '.github/workflows/supabase-migrations.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Migration mode'
+        required: true
+        default: 'apply'
+        type: choice
+        options:
+          - apply
+          - dry_run
+          - baseline
+      baseline_through:
+        description: 'When mode=baseline, mark migrations through this filename as already applied (e.g. 008_production_readiness.sql)'
+        required: false
+        type: string
+
+concurrency:
+  group: supabase-migrations-main
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Apply & Verify Supabase Migrations
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install PostgreSQL client (psql)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Verify migration syntax and RPC cross-references
+        run: npm run db:health
+
+      - name: Apply Supabase migrations
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          MODE: ${{ github.event.inputs.mode || 'apply' }}
+          BASELINE_THROUGH: ${{ github.event.inputs.baseline_through || '' }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::Missing GitHub repository secret SUPABASE_DB_URL. Add your Supabase Session pooler Postgres URL in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          case "$MODE" in
+            dry_run)
+              npx tsx scripts/apply-supabase-migrations.ts --dry-run
+              ;;
+            baseline)
+              if [ -z "$BASELINE_THROUGH" ]; then
+                echo "::error::baseline_through input is required when mode=baseline (e.g. 008_production_readiness.sql)."
+                exit 1
+              fi
+              npx tsx scripts/apply-supabase-migrations.ts --baseline "$BASELINE_THROUGH"
+              ;;
+            apply)
+              npx tsx scripts/apply-supabase-migrations.ts
+              ;;
+            *)
+              echo "::error::Unsupported mode: $MODE"
+              exit 1
+              ;;
+          esac
+
+      - name: Run live read-only DB health probe (if API secrets configured)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            npm run db:health
+          else
+            echo "Skipping live REST health probe (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY secrets not set)."
+          fi

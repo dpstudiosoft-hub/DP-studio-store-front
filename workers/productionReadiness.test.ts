@@ -2048,13 +2048,13 @@ test('Worker document route handler injects per-route SSR SEO HTML, HTTP 404, st
   }
 });
 
-test('SQL migrations 001–011 have balanced $$ dollar-quoting, zero $; DO-block typos, and required Phase 2/3 DDL symbols', () => {
+test('SQL migrations 001–012 have balanced $$ dollar-quoting, zero $; DO-block typos, and required Phase 2/3 DDL symbols', () => {
   const migrationsDir = path.resolve(process.cwd(), 'supabase/migrations');
   const files = fs
     .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
-  assert.equal(files.length, 11, 'Expected 11 ordered SQL migration files');
+  assert.equal(files.length, 12, 'Expected 12 ordered SQL migration files');
 
   const combinedSql = files
     .map((file) => {
@@ -2176,10 +2176,10 @@ test('wrangler.jsonc run_worker_first avoids redundant positive routes, bypasses
   assert.equal(parsed.assets?.not_found_handling, 'single-page-application');
   assert.equal(parsed.vars?.ENVIRONMENT, 'production');
   assert.equal(parsed.vars?.ENABLE_MOCK_FALLBACK, 'false');
-  assert.equal(parsed.vars?.APP_URL, 'https://dpfashion.com');
+  assert.equal(parsed.vars?.APP_URL, 'https://dp-studio-store-front.dpstudio-soft.workers.dev');
   assert.equal(parsed.vars?.EMAIL_FROM, 'no-reply@mail.trisutro.bond');
   assert.equal(parsed.vars?.EMAIL_SENDER_NAME, 'DP Fashion');
-  assert.equal(parsed.vars?.ALLOWED_ORIGINS, 'https://dpfashion.com,https://www.dpfashion.com');
+  assert.equal(parsed.vars?.ALLOWED_ORIGINS, 'https://dp-studio-store-front.dpstudio-soft.workers.dev');
   assert.ok('STAGING_HOSTNAMES' in (parsed.vars || {}), 'Expected STAGING_HOSTNAMES var for custom staging subdomain safety');
   assert.ok(parsed.ratelimits?.some((r) => r.name === 'RATE_LIMITER'));
 

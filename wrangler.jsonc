@@ -45,8 +45,8 @@
   "vars": {
     "ENVIRONMENT": "production",
     "ENABLE_MOCK_FALLBACK": "false",
-    "APP_URL": "https://dpfashion.com",
-    "ALLOWED_ORIGINS": "https://dpfashion.com,https://www.dpfashion.com",
+    "APP_URL": "https://dp-studio-store-front.dpstudio-soft.workers.dev",
+    "ALLOWED_ORIGINS": "https://dp-studio-store-front.dpstudio-soft.workers.dev",
     "STAGING_HOSTNAMES": "",
     "EMAIL_FROM": "no-reply@mail.trisutro.bond",
     "EMAIL_SENDER_NAME": "DP Fashion",

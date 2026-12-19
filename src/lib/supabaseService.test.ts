@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { setTestSupabaseClient, type AppAuthUser } from './supabaseClient';
-import { checkIsAdmin, fetchCurrentAdminRole } from './supabaseService';
+import { checkAdminAccessDetailed, checkIsAdmin, fetchCurrentAdminRole } from './supabaseService';
 
 interface QueryCall {
   table: string;
@@ -367,6 +367,77 @@ test('real Supabase user ALWAYS bypasses mock mode even when stale mock session 
     else process.env.ENVIRONMENT = prevEnv;
     if (prevFlag === undefined) delete process.env.ENABLE_MOCK_FALLBACK;
     else process.env.ENABLE_MOCK_FALLBACK = prevFlag;
+  }
+});
+
+test('checkAdminAccessDetailed: surfaces missing_service_role and db_query_failed while failing closed and refreshing JWT', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedAuthHeader = '';
+
+  const failingClient = createMockSupabase(() => ({
+    data: [],
+    error: { message: 'permission denied for table admins' },
+  }));
+  setTestSupabaseClient(failingClient);
+
+  try {
+    const user: AppAuthUser = {
+      uid: 'uid-real-admin',
+      email: 'owner@dpfashion.com',
+      displayName: 'Owner',
+      photoURL: null,
+      emailVerified: true,
+      isMock: false,
+      accessToken: 'stale-token',
+      getIdToken: async () => 'fresh-jwt-token',
+    };
+
+    // Case 1: client DB error + Worker missing SUPABASE_SERVICE_ROLE_KEY (503)
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedAuthHeader = String((init?.headers as Record<string, string>)?.Authorization || '');
+      return Response.json(
+        {
+          ok: false,
+          authenticated: true,
+          isAdmin: false,
+          role: null,
+          permissions: [],
+          reason: 'missing_service_role',
+          error: 'Server administrator verification is not configured (missing SUPABASE_SERVICE_ROLE_KEY).',
+        },
+        { status: 503 }
+      );
+    }) as typeof fetch;
+
+    const missingSecretRes = await checkAdminAccessDetailed(user);
+    assert.equal(missingSecretRes.isAdmin, false);
+    assert.equal(missingSecretRes.role, null);
+    assert.equal(missingSecretRes.reason, 'missing_service_role');
+    assert.equal(missingSecretRes.httpStatus, 503);
+    assert.equal(capturedAuthHeader, 'Bearer fresh-jwt-token');
+
+    // Case 2: client DB error + Worker returns 403 no_matching_row -> keep db_query_failed honest
+    globalThis.fetch = (async () =>
+      Response.json(
+        {
+          ok: false,
+          authenticated: true,
+          isAdmin: false,
+          role: null,
+          permissions: [],
+          reason: 'no_matching_row',
+          error: 'Admin role required.',
+        },
+        { status: 403 }
+      )) as typeof fetch;
+
+    const dbErrRes = await checkAdminAccessDetailed(user);
+    assert.equal(dbErrRes.isAdmin, false);
+    assert.equal(dbErrRes.role, null);
+    assert.equal(dbErrRes.reason, 'db_query_failed');
+  } finally {
+    globalThis.fetch = originalFetch;
+    setTestSupabaseClient(null);
   }
 });
 

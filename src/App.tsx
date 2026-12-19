@@ -65,7 +65,7 @@ import {
 } from './lib/mockStore';
 import { buildJsonLdGraphs, buildRouteSeo, type SeoRoute } from './lib/seo';
 import {
-  checkIsAdmin,
+  checkAdminAccessDetailed,
   ensureAdminRecordAndSeed,
   fetchCustomerOrders,
   isLocalMockModeEnabled,
@@ -203,8 +203,14 @@ export default function App() {
   const [customer, setCustomer] = useState<CustomerPublic | null>(null);
   const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
   const [isAdminUser, setIsAdminUser] = useState(false);
+  const [checkingAdmin, setCheckingAdmin] = useState(false);
+  const [adminAccessDiagnostic, setAdminAccessDiagnostic] = useState<{
+    reason: string;
+    message?: string;
+  } | null>(null);
   const [adminName, setAdminName] = useState<string | null>(null);
   const [passwordRecoveryActive, setPasswordRecoveryActive] = useState(false);
+  const authSyncSeqRef = useRef(0);
 
   useEffect(() => {
     try {
@@ -325,6 +331,8 @@ export default function App() {
   }, []);
 
   const syncSignedInUser = useCallback(async (user: AppAuthUser | null) => {
+    const seq = ++authSyncSeqRef.current;
+
     if (user && !isMockUserObject(user)) {
       // Clear stale mock session & DB cache so mock mode never intercepts a real Supabase user.
       setLiveSupabaseSessionActive(true);
@@ -338,15 +346,27 @@ export default function App() {
       setCustomer(null);
       setCustomerOrders([]);
       setIsAdminUser(false);
+      setCheckingAdmin(false);
+      setAdminAccessDiagnostic(null);
       setAdminName(null);
       setWishlistIds(readGuestWishlist());
       return;
     }
 
-    const adminFlag = await checkIsAdmin(user);
-    setIsAdminUser(adminFlag);
-    setAdminName(adminFlag ? user.displayName || user.email || 'Admin' : null);
-    if (adminFlag) {
+    setCheckingAdmin(true);
+    setAdminAccessDiagnostic(null);
+    const adminResult = await checkAdminAccessDetailed(user);
+    if (seq !== authSyncSeqRef.current) return;
+
+    setIsAdminUser(adminResult.isAdmin);
+    setCheckingAdmin(false);
+    setAdminAccessDiagnostic(
+      adminResult.isAdmin
+        ? null
+        : { reason: adminResult.reason, message: adminResult.error }
+    );
+    setAdminName(adminResult.isAdmin ? user.displayName || user.email || 'Admin' : null);
+    if (adminResult.isAdmin) {
       ensureAdminRecordAndSeed(user).catch((err) =>
         console.warn('Bootstrap seed note:', err)
       );
@@ -359,6 +379,7 @@ export default function App() {
         fetchCustomerOrders(user.uid),
         mergeCustomerWishlistOnLogin(user.uid, guestIds),
       ]);
+      if (seq !== authSyncSeqRef.current) return;
       setCustomer(cust);
       setCustomerOrders(ords);
       setWishlistIds(mergedWishlist);
@@ -436,6 +457,7 @@ export default function App() {
   }, [syncSignedInUser]);
 
   const handleLogout = useCallback(async () => {
+    authSyncSeqRef.current += 1;
     setLiveSupabaseSessionActive(false);
     if (isLocalMockModeEnabled()) setMockSessionRole('none');
     await signOutSupabase();
@@ -443,6 +465,8 @@ export default function App() {
     setCustomer(null);
     setCustomerOrders([]);
     setIsAdminUser(false);
+    setCheckingAdmin(false);
+    setAdminAccessDiagnostic(null);
     setAdminName(null);
     setPasswordRecoveryActive(false);
     setWishlistIds(readGuestWishlist());
@@ -2220,6 +2244,8 @@ export default function App() {
               lang={lang}
               authUser={authUser}
               isAdmin={isAdminUser}
+              checkingAdmin={checkingAdmin}
+              adminAccessDiagnostic={adminAccessDiagnostic}
               adminName={adminName}
               passwordRecoveryActive={passwordRecoveryActive}
               onClearPasswordRecovery={() => setPasswordRecoveryActive(false)}

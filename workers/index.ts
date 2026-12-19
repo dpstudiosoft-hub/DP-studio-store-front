@@ -22,7 +22,7 @@ import {
   supabaseRestSelectPaged,
   supabaseRestUpsert,
   supabaseServiceRpc,
-  verifyAdminAccess,
+  verifyAdminRoleDetailed,
   verifySupabaseToken,
   verifyTurnstileToken,
   type WorkerEnv,
@@ -213,9 +213,12 @@ async function handleStorefrontPurge(
   if (!user) {
     return Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS });
   }
-  const isAdmin = await verifyAdminAccess(user, env, reqHost);
-  if (!isAdmin) {
-    return Response.json({ error: 'Admin role required.' }, { status: 403, headers: NO_STORE_HEADERS });
+  const check = await verifyAdminRoleDetailed(user, env, reqHost);
+  if (!check.ok) {
+    return Response.json(
+      { error: check.error || 'Admin role required.', reason: check.reason },
+      { status: check.httpStatus, headers: NO_STORE_HEADERS }
+    );
   }
 
   await purgeStorefrontCaches(ctx);
@@ -385,9 +388,12 @@ async function handleAnalyticsSummary(request: Request, env: WorkerEnv): Promise
   if (!authUser) {
     return Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS });
   }
-  const isAdmin = await verifyAdminAccess(authUser, env, reqHost);
-  if (!isAdmin) {
-    return Response.json({ error: 'Admin role required.' }, { status: 403, headers: NO_STORE_HEADERS });
+  const check = await verifyAdminRoleDetailed(authUser, env, reqHost);
+  if (!check.ok) {
+    return Response.json(
+      { error: check.error || 'Admin role required.', reason: check.reason },
+      { status: check.httpStatus, headers: NO_STORE_HEADERS }
+    );
   }
 
   const url = new URL(request.url);
@@ -470,9 +476,15 @@ async function requireAdmin(request: Request, env: WorkerEnv) {
   if (!authUser) {
     return { ok: false as const, res: Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS }) };
   }
-  const isAdmin = await verifyAdminAccess(authUser, env, reqHost);
-  if (!isAdmin) {
-    return { ok: false as const, res: Response.json({ error: 'Admin role required.' }, { status: 403, headers: NO_STORE_HEADERS }) };
+  const check = await verifyAdminRoleDetailed(authUser, env, reqHost);
+  if (!check.ok) {
+    return {
+      ok: false as const,
+      res: Response.json(
+        { error: check.error || 'Admin role required.', reason: check.reason },
+        { status: check.httpStatus, headers: NO_STORE_HEADERS }
+      ),
+    };
   }
   return { ok: true as const, user: authUser };
 }

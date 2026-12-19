@@ -117,6 +117,8 @@ interface AdminPortalProps {
   lang: Language;
   authUser: AppAuthUser | null;
   isAdmin: boolean;
+  checkingAdmin?: boolean;
+  adminAccessDiagnostic?: { reason: string; message?: string } | null;
   adminName: string | null;
   passwordRecoveryActive?: boolean;
   onClearPasswordRecovery?: () => void;
@@ -171,6 +173,8 @@ export function AdminPortal({
   lang,
   authUser,
   isAdmin,
+  checkingAdmin = false,
+  adminAccessDiagnostic = null,
   adminName,
   passwordRecoveryActive = false,
   onClearPasswordRecovery,
@@ -1457,7 +1461,22 @@ export function AdminPortal({
 
             {authUser && !isAdmin ? (
               <div className="space-y-4">
-                {bootstrapStatus?.eligible ? (
+                {checkingAdmin ? (
+                  <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-ink/15 text-xs text-dp-ink space-y-1.5">
+                    <div className="flex items-center gap-2 font-semibold">
+                      <ShieldCheck className="w-4 h-4 text-dp-accent-deep" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'অ্যাডমিন অনুমতি যাচাই হচ্ছে...'
+                          : 'Verifying Administrator Access...'}
+                      </span>
+                    </div>
+                    <p className="leading-relaxed text-dp-ink-soft">
+                      Checking Supabase <span className="font-mono-num">public.admins</span> role
+                      for UID <span className="font-mono-num text-dp-ink">{authUser.uid}</span>.
+                    </p>
+                  </div>
+                ) : bootstrapStatus?.eligible ? (
                   <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-accent/50 text-xs text-dp-ink space-y-3">
                     <div className="flex items-center gap-2 font-semibold text-dp-accent-deep">
                       <ShieldCheck className="w-4 h-4" />
@@ -1479,6 +1498,29 @@ export function AdminPortal({
                         : 'Activate Primary Super Admin'}
                     </button>
                   </div>
+                ) : adminAccessDiagnostic &&
+                  (adminAccessDiagnostic.reason === 'missing_service_role' ||
+                    adminAccessDiagnostic.reason === 'db_query_failed') ? (
+                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1.5">
+                    <div className="flex items-center gap-2 font-semibold">
+                      <ShieldAlert className="w-4 h-4 text-amber-700" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'সার্ভার অ্যাডমিন যাচাইকরণ সাময়িকভাবে অনুপলব্ধ'
+                          : 'Administrator Verification Unavailable'}
+                      </span>
+                    </div>
+                    <p className="leading-relaxed">
+                      Signed in as <span className="font-mono-num">{authUser.email}</span> (UID:{' '}
+                      <span className="font-mono-num">{authUser.uid}</span>), but the server could
+                      not verify your role in <span className="font-mono-num">public.admins</span> (
+                      <span className="font-mono-num">{adminAccessDiagnostic.reason}</span>).
+                    </p>
+                    <p className="leading-relaxed text-amber-900">
+                      {adminAccessDiagnostic.message ||
+                        'Check Cloudflare Worker SUPABASE_SERVICE_ROLE_KEY secret and Supabase RLS/grants.'}
+                    </p>
+                  </div>
                 ) : (
                   <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1.5">
                     <div className="flex items-center gap-2 font-semibold text-red-900">
@@ -1489,6 +1531,14 @@ export function AdminPortal({
                       Signed in as <span className="font-mono-num">{authUser.email}</span> (UID:{' '}
                       <span className="font-mono-num">{authUser.uid}</span>), which does not hold
                       an admin role in Supabase.
+                      {adminAccessDiagnostic?.reason &&
+                        adminAccessDiagnostic.reason !== 'no_matching_row' && (
+                          <>
+                            {' '}
+                            (Reason:{' '}
+                            <span className="font-mono-num">{adminAccessDiagnostic.reason}</span>)
+                          </>
+                        )}
                     </p>
                     {!authUser.emailVerified && (
                       <p className="leading-relaxed text-red-900 font-medium">
