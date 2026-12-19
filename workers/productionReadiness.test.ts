@@ -2048,13 +2048,13 @@ test('Worker document route handler injects per-route SSR SEO HTML, HTTP 404, st
   }
 });
 
-test('SQL migrations 001–012 have balanced $$ dollar-quoting, zero $; DO-block typos, and required Phase 2/3 DDL symbols', () => {
+test('SQL migrations 001–012 and 20261215074230 have balanced $$ dollar-quoting, zero $; DO-block typos, and required Phase 2/3 DDL symbols', () => {
   const migrationsDir = path.resolve(process.cwd(), 'supabase/migrations');
   const files = fs
     .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
-  assert.equal(files.length, 12, 'Expected 12 ordered SQL migration files');
+  assert.equal(files.length, 13, 'Expected 13 ordered SQL migration files');
 
   const combinedSql = files
     .map((file) => {
