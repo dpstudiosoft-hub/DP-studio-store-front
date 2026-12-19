@@ -463,3 +463,49 @@ test('verifyAdminRoleDetailed & protected routes return 503 with safe reason on 
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Supabase API Keys: sb_secret_ keys omit Authorization Bearer header while legacy JWT keys include it', async () => {
+  const originalFetch = globalThis.fetch;
+  const seenHeaders: Array<{ apikey?: string; authorization?: string }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    if (u.pathname === '/rest/v1/admins') {
+      const h = new Headers(init?.headers);
+      seenHeaders.push({
+        apikey: h.get('apikey') ?? undefined,
+        authorization: h.get('authorization') ?? undefined,
+      });
+      return Response.json([{ uid: '55360bae-bd34-4736-beaf-9734d2f8cb39', role: 'super_admin' }]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const newKeyEnv = makeEnv({
+      SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_example_opaque_key',
+    });
+    const resNew = await verifyAdminRoleDetailed(
+      { uid: '55360bae-bd34-4736-beaf-9734d2f8cb39', emailVerified: true, accessToken: 'user-jwt' },
+      newKeyEnv
+    );
+    assert.equal(resNew.ok, true);
+    assert.equal(resNew.role, 'super_admin');
+    assert.equal(seenHeaders[0]?.apikey, 'sb_secret_example_opaque_key');
+    assert.equal(seenHeaders[0]?.authorization, undefined);
+
+    const legacyJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.sig';
+    const legacyEnv = makeEnv({
+      SUPABASE_SERVICE_ROLE_KEY: legacyJwt,
+    });
+    const resLegacy = await verifyAdminRoleDetailed(
+      { uid: '55360bae-bd34-4736-beaf-9734d2f8cb39', emailVerified: true, accessToken: 'user-jwt' },
+      legacyEnv
+    );
+    assert.equal(resLegacy.ok, true);
+    assert.equal(seenHeaders[1]?.apikey, legacyJwt);
+    assert.equal(seenHeaders[1]?.authorization, `Bearer ${legacyJwt}`);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

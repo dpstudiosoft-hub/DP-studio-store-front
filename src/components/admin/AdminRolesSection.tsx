@@ -101,7 +101,7 @@ export function AdminRolesSection({
             </span>{' '}
             · UID: <span className="font-mono-num text-dp-ink">{currentUserUid}</span> · Role:{' '}
             <span className="font-mono-num uppercase text-dp-accent-deep font-semibold">
-              {currentRole || 'admin'}
+              {currentRole || (loadingAdmins ? 'verifying...' : 'unavailable')}
             </span>
           </p>
         </div>
@@ -135,8 +135,18 @@ export function AdminRolesSection({
 
           {!isSuperAdmin && (
             <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-              Your account has standard <span className="font-mono-num">admin</span> privileges.
-              Role modifications require a <span className="font-mono-num">super_admin</span>.
+              {currentRole === 'admin' ? (
+                <>
+                  Your account has standard <span className="font-mono-num">admin</span> privileges.
+                  Role modifications require a <span className="font-mono-num">super_admin</span>.
+                </>
+              ) : (
+                <>
+                  {loadingAdmins
+                    ? 'Verifying your administrator role...'
+                    : 'Administrator role has not loaded yet. Click Refresh List to retry.'}
+                </>
+              )}
             </div>
           )}
 

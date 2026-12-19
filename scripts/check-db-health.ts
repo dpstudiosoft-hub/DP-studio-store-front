@@ -185,7 +185,7 @@ async function runLiveReadOnlyProbe(): Promise<{ attempted: boolean; ok: boolean
       method: 'POST',
       headers: {
         apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+        ...(!serviceKey.startsWith('sb_') ? { Authorization: `Bearer ${serviceKey}` } : {}),
         'Content-Type': 'application/json',
       },
       body: '{}',

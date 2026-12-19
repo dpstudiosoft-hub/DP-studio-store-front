@@ -170,15 +170,26 @@ export async function withPromiseTimeout<T>(
   }
 }
 
+export function buildSupabaseKeyHeaders(
+  apiKey: string,
+  extra: Record<string, string> = {}
+): Record<string, string> {
+  const key = apiKey.trim();
+  const isOpaqueSupabaseKey = key.startsWith('sb_');
+  return {
+    apikey: key,
+    ...(key && !isOpaqueSupabaseKey ? { Authorization: `Bearer ${key}` } : {}),
+    ...extra,
+  };
+}
+
 function getSupabaseHeaders(env: WorkerEnv, preferService = true): Record<string, string> {
   const key = preferService
     ? (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '').trim()
     : (env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  return {
-    apikey: key,
-    Authorization: `Bearer ${key}`,
+  return buildSupabaseKeyHeaders(key, {
     'Content-Type': 'application/json',
-  };
+  });
 }
 
 export async function verifySupabaseToken(

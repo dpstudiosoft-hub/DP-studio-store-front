@@ -314,6 +314,7 @@ export function AdminPortal({
   async function loadDashboard() {
     if (!authUser || !isAdmin) return;
     setLoadingDash(true);
+    setErrorMsg('');
     try {
       const token = await authUser.getIdToken();
       const now = new Date();
@@ -321,7 +322,7 @@ export function AdminPortal({
       const todayEndIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).toISOString();
 
       const [
-        bootstrap,
+        bootstrapRes,
         ordersRes,
         customersRes,
         ticketsRes,
@@ -329,7 +330,7 @@ export function AdminPortal({
         roleRes,
         adminsRes,
         emailLogsRes,
-      ] = await Promise.all([
+      ] = await Promise.allSettled([
         fetchAdminBootstrapData(),
         fetchAdminOrdersPage({
           page: 1,
@@ -346,43 +347,91 @@ export function AdminPortal({
           authUser.email || undefined,
           authUser.emailVerified,
           isMockUserObject(authUser)
-        ).catch(() => null),
-        fetchAdminAccounts().catch(() => [] as AdminAccountRecord[]),
-        fetchAdminEmailLogs(25).catch(() => [] as EmailLogRecord[]),
+        ),
+        fetchAdminAccounts(),
+        fetchAdminEmailLogs(25),
       ]);
-      setCurrentAdminRole(roleRes);
-      setAdminAccounts(adminsRes);
-      setEmailLogs(emailLogsRes);
-      setCms(bootstrap.cms);
-      setCmsVersions(bootstrap.cmsVersions || []);
-      setCategories(bootstrap.categories);
-      setProducts(bootstrap.products);
-      setPromoPages(bootstrap.promoPages);
-      setPromoCodes(bootstrap.promoCodes || []);
-      setTracking(bootstrap.tracking);
-      setAgentConfig(bootstrap.agentConfig);
 
-      setOrders(ordersRes.rows);
-      setOrdersPage(ordersRes.page);
-      setOrdersTotal(ordersRes.total);
+      const errors: string[] = [];
+      const collectError = (reason: unknown) => {
+        const msg = parseError(reason);
+        if (msg && !errors.includes(msg)) errors.push(msg);
+      };
 
-      setCustomers(customersRes.rows);
-      setCustomersPage(customersRes.page);
-      setCustomersTotal(customersRes.total);
-
-      setSupportTickets(ticketsRes.rows);
-      setTicketsPage(ticketsRes.page);
-      setTicketsTotal(ticketsRes.total);
-
-      setOrderAnalytics(analyticsRes.orderAnalytics);
-      setTrafficSummary(analyticsRes.trafficSummary);
-
-      if (bootstrap.categories[0]) {
-        setProdCatId((prev) => prev || bootstrap.categories[0].id);
-        setSeoCategoryName((prev) => prev || bootstrap.categories[0].nameEn);
+      if (roleRes.status === 'fulfilled') {
+        setCurrentAdminRole(roleRes.value);
+      } else {
+        setCurrentAdminRole(null);
+        collectError(roleRes.reason);
       }
-      if (bootstrap.products[0]) {
-        setNewPromoProductId((prev) => prev || bootstrap.products[0].id);
+
+      if (adminsRes.status === 'fulfilled') {
+        setAdminAccounts(adminsRes.value);
+      } else {
+        collectError(adminsRes.reason);
+      }
+
+      if (emailLogsRes.status === 'fulfilled') {
+        setEmailLogs(emailLogsRes.value);
+      } else {
+        collectError(emailLogsRes.reason);
+      }
+
+      if (bootstrapRes.status === 'fulfilled') {
+        const bootstrap = bootstrapRes.value;
+        setCms(bootstrap.cms);
+        setCmsVersions(bootstrap.cmsVersions || []);
+        setCategories(bootstrap.categories);
+        setProducts(bootstrap.products);
+        setPromoPages(bootstrap.promoPages);
+        setPromoCodes(bootstrap.promoCodes || []);
+        setTracking(bootstrap.tracking);
+        setAgentConfig(bootstrap.agentConfig);
+
+        if (bootstrap.categories[0]) {
+          setProdCatId((prev) => prev || bootstrap.categories[0].id);
+          setSeoCategoryName((prev) => prev || bootstrap.categories[0].nameEn);
+        }
+        if (bootstrap.products[0]) {
+          setNewPromoProductId((prev) => prev || bootstrap.products[0].id);
+        }
+      } else {
+        collectError(bootstrapRes.reason);
+      }
+
+      if (ordersRes.status === 'fulfilled') {
+        setOrders(ordersRes.value.rows);
+        setOrdersPage(ordersRes.value.page);
+        setOrdersTotal(ordersRes.value.total);
+      } else {
+        collectError(ordersRes.reason);
+      }
+
+      if (customersRes.status === 'fulfilled') {
+        setCustomers(customersRes.value.rows);
+        setCustomersPage(customersRes.value.page);
+        setCustomersTotal(customersRes.value.total);
+      } else {
+        collectError(customersRes.reason);
+      }
+
+      if (ticketsRes.status === 'fulfilled') {
+        setSupportTickets(ticketsRes.value.rows);
+        setTicketsPage(ticketsRes.value.page);
+        setTicketsTotal(ticketsRes.value.total);
+      } else {
+        collectError(ticketsRes.reason);
+      }
+
+      if (analyticsRes.status === 'fulfilled') {
+        setOrderAnalytics(analyticsRes.value.orderAnalytics);
+        setTrafficSummary(analyticsRes.value.trafficSummary);
+      } else {
+        collectError(analyticsRes.reason);
+      }
+
+      if (errors.length > 0) {
+        setErrorMsg(errors.join(' · '));
       }
     } catch (err) {
       setErrorMsg(parseError(err));

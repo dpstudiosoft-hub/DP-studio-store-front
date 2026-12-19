@@ -1,4 +1,5 @@
 import {
+  buildSupabaseKeyHeaders,
   fetchWithTimeout,
   hasSupabaseServiceRole,
   logWorkerEvent,
@@ -196,12 +197,10 @@ export async function handleAdminMediaUpload(
     `${supabaseBase}/storage/v1/object/fuglu-media/${objectPath}`,
     {
       method: 'POST',
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+      headers: buildSupabaseKeyHeaders(serviceKey, {
         'Content-Type': sig.mimeType,
         'x-upsert': 'true',
-      },
+      }),
       body: bytes,
     },
     15000
@@ -366,12 +365,10 @@ export async function uploadPrivatePaymentProof(params: {
     `${supabaseBase}/storage/v1/object/${PAYMENT_PROOF_BUCKET}/${objectPath}`,
     {
       method: 'POST',
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
+      headers: buildSupabaseKeyHeaders(serviceKey, {
         'Content-Type': params.sig.mimeType,
         'x-upsert': 'false',
-      },
+      }),
       body: params.bytes as unknown as BodyInit,
     },
     15000
@@ -429,10 +426,7 @@ export async function fetchPrivatePaymentProof(params: {
     `${supabaseBase}/storage/v1/object/authenticated/${PAYMENT_PROOF_BUCKET}/${encodedPath}`,
     {
       method: 'GET',
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-      },
+      headers: buildSupabaseKeyHeaders(serviceKey),
     },
     15000
   );
