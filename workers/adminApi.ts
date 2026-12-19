@@ -15,7 +15,8 @@ import {
 import { purgeStorefrontCaches } from './cacheHelper';
 import { dispatchTransactionalEmail, type EmailTemplateKey } from './emailService';
 import { resolveCanonicalAppOrigin } from '../src/lib/domainConfig';
-import { handleAdminMediaUpload } from './mediaPipeline';
+import { fetchPrivatePaymentProof, handleAdminMediaUpload } from './mediaPipeline';
+import { canDispatchOrderWithPayment } from './payments';
 import { buildOrderInvoicePdfBytes } from './pdfInvoice';
 import {
   hasSupabaseServiceRole,
@@ -195,7 +196,7 @@ async function handleAdminBootstrapRoute(
     );
   }
 
-  const rpcRes = await supabaseServiceRpc<Record<string, unknown>>(
+  let rpcRes = await supabaseServiceRpc<Record<string, unknown>>(
     'initialize_first_super_admin',
     {
       p_uid: authUser.uid,
@@ -204,6 +205,20 @@ async function handleAdminBootstrapRoute(
     env,
     10000
   );
+
+  // Preserve compatibility with live DBs still running Migration 003's 1-arg signature (DEF-01).
+  // Server-side checks above already enforced emailConfigured, emailVerified, emailMatches, and !bootstrapped.
+  if (
+    !rpcRes.ok &&
+    (rpcRes.status === 404 || /pgrst202|could not find the function/i.test(rpcRes.error || ''))
+  ) {
+    rpcRes = await supabaseServiceRpc<Record<string, unknown>>(
+      'initialize_first_super_admin',
+      { p_uid: authUser.uid },
+      env,
+      10000
+    );
+  }
 
   if (!rpcRes.ok) {
     const errMsg = rpcRes.error || 'Failed to initialize primary Super Admin.';
@@ -229,6 +244,212 @@ async function handleAdminBootstrapRoute(
   );
 }
 
+const ADMIN_SCOPED_PERMISSIONS = [
+  'catalog:read',
+  'catalog:write',
+  'orders:read',
+  'orders:write',
+  'customers:read',
+  'tickets:read',
+  'tickets:write',
+  'cms:read',
+  'cms:write',
+  'media:upload',
+  'analytics:read',
+] as const;
+
+async function handleAdminVerifyRoute(request: Request, env: WorkerEnv): Promise<Response> {
+  if (request.method !== 'GET') {
+    return Response.json({ error: 'Method not allowed.' }, { status: 405, headers: NO_STORE_HEADERS });
+  }
+
+  const reqHost = resolveRequestMockHostname(request, env);
+  const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
+  if (!authUser) {
+    return Response.json(
+      {
+        ok: false,
+        authenticated: false,
+        isAdmin: false,
+        role: null,
+        permissions: [],
+        error: 'Authentication required.',
+      },
+      { status: 401, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const role = await verifyAdminRole(authUser, env, reqHost);
+  if (!role) {
+    return Response.json(
+      {
+        ok: false,
+        authenticated: true,
+        isAdmin: false,
+        role: null,
+        permissions: [],
+        uid: authUser.uid,
+        email: authUser.email || null,
+        emailVerified: Boolean(authUser.emailVerified),
+        source: 'admins',
+        error: 'Admin role required.',
+      },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  return Response.json(
+    {
+      ok: true,
+      authenticated: true,
+      isAdmin: true,
+      role,
+      permissions: role === 'super_admin' ? ['*'] : [...ADMIN_SCOPED_PERMISSIONS],
+      uid: authUser.uid,
+      email: authUser.email || null,
+      emailVerified: Boolean(authUser.emailVerified),
+      source: isMockAuthUser(authUser) ? 'mock' : 'admins',
+    },
+    { status: 200, headers: NO_STORE_HEADERS }
+  );
+}
+
+const CORE_FOUNDATION_TABLES = [
+  'admins',
+  'categories',
+  'products',
+  'product_stock',
+  'promo_pages',
+  'promo_codes',
+  'customers',
+  'orders',
+  'order_tracking',
+  'support_tickets',
+  'site_settings',
+  'wishlists',
+  'site_analytics_events',
+  'payment_transactions',
+  'email_logs',
+  'media_assets',
+] as const;
+
+export async function handleDbReconcileAuditRoute(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response> {
+  if (request.method !== 'POST') {
+    return Response.json({ error: 'Method not allowed.' }, { status: 405, headers: NO_STORE_HEADERS });
+  }
+
+  const auth = await requireAuthenticatedAdmin(request, env);
+  if (!auth.ok) return auth.res;
+
+  if (auth.role !== 'super_admin') {
+    return Response.json(
+      { error: 'Super Admin role is required to run database health reconciliation checks.' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (!hasSupabaseServiceRole(env)) {
+    return Response.json(
+      { error: 'Database reconciliation checks require SUPABASE_SERVICE_ROLE_KEY on the server.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const body = (await request.json().catch(() => ({}))) as { mode?: string };
+  const mode = body.mode === 'dry_run' ? 'dry_run' : 'audit';
+
+  const tableChecks = await Promise.all(
+    CORE_FOUNDATION_TABLES.map(async (table) => {
+      try {
+        await supabaseRestSelect(table, 'select=*&limit=0', env);
+        return { table, ok: true };
+      } catch {
+        return { table, ok: false };
+      }
+    })
+  );
+
+  const [m010ColsOk, analyticsRpc, orderAnalyticsRpc, foundationRpc] = await Promise.all([
+    supabaseRestSelect(
+      'orders',
+      'select=payment_proof_path,payment_verified_by,payment_verified_at,payment_rejection_reason&limit=0',
+      env
+    )
+      .then(() => true)
+      .catch(() => false),
+    supabaseServiceRpc<Record<string, unknown>>(
+      'get_analytics_summary',
+      { p_from: null, p_to: null },
+      env,
+      8000
+    ),
+    supabaseServiceRpc<Record<string, unknown>>(
+      'get_admin_order_analytics',
+      { p_from: null, p_to: null },
+      env,
+      8000
+    ),
+    supabaseServiceRpc<Record<string, unknown>>('check_dp_foundation_health', {}, env, 8000),
+  ]);
+
+  const driftNotes: string[] = [];
+  const missingTables = tableChecks.filter((t) => !t.ok).map((t) => t.table);
+  if (missingTables.length > 0) {
+    driftNotes.push(`Missing or inaccessible core tables: ${missingTables.join(', ')}.`);
+  }
+  if (!m010ColsOk) {
+    driftNotes.push(
+      'Migration 010 evidence columns missing on public.orders. Stage supabase/migrations/010_manual_payment_evidence.sql in Supabase SQL Editor.'
+    );
+  }
+  if (!analyticsRpc.ok) {
+    driftNotes.push('RPC public.get_analytics_summary unavailable. Verify Migration 003.');
+  }
+  if (!orderAnalyticsRpc.ok) {
+    driftNotes.push('RPC public.get_admin_order_analytics unavailable. Verify Migration 003.');
+  }
+  if (!foundationRpc.ok) {
+    driftNotes.push(
+      'RPC public.check_dp_foundation_health not installed yet. Stage supabase/migrations/011_foundation_recovery_hardening.sql in Supabase SQL Editor.'
+    );
+  }
+
+  logWorkerEvent('info', 'db_reconcile_audit_executed', {
+    uid: auth.user.uid,
+    role: auth.role,
+    mode,
+    driftCount: driftNotes.length,
+  });
+
+  return Response.json(
+    {
+      ok: driftNotes.length === 0,
+      mode,
+      readOnly: true,
+      checkedAt: new Date().toISOString(),
+      tables: tableChecks,
+      migration010ColumnsReady: m010ColsOk,
+      rpcs: {
+        get_analytics_summary: analyticsRpc.ok,
+        get_admin_order_analytics: orderAnalyticsRpc.ok,
+        check_dp_foundation_health: foundationRpc.ok,
+      },
+      foundationHealth: foundationRpc.ok ? foundationRpc.data : null,
+      driftNotes,
+      stagedMigrations: [
+        'supabase/migrations/009_super_admin_bootstrap_hardening.sql',
+        'supabase/migrations/010_manual_payment_evidence.sql',
+        'supabase/migrations/011_foundation_recovery_hardening.sql',
+        'docs/db-reconciliation/01_verify_live_drift.sql',
+      ],
+    },
+    { status: 200, headers: NO_STORE_HEADERS }
+  );
+}
+
 export async function handleAdminMutationOrQuery(
   request: Request,
   env: WorkerEnv,
@@ -239,6 +460,10 @@ export async function handleAdminMutationOrQuery(
 
   if (pathname === '/api/admin/bootstrap-super-admin') {
     return handleAdminBootstrapRoute(request, env);
+  }
+
+  if (pathname === '/api/admin/verify') {
+    return handleAdminVerifyRoute(request, env);
   }
 
   // Match only new Admin mutation/media/email/invoice routes; existing GET endpoints remain in workers/index.ts
@@ -257,7 +482,8 @@ export async function handleAdminMutationOrQuery(
     pathname === '/api/admin/tickets/status' ||
     pathname === '/api/admin/media/upload' ||
     pathname === '/api/admin/email-logs' ||
-    (pathname.startsWith('/api/admin/orders/') && pathname.endsWith('/invoice'));
+    (pathname.startsWith('/api/admin/orders/') &&
+      (pathname.endsWith('/invoice') || pathname.endsWith('/payment-proof')));
 
   if (!isNewAdminRoute) return null;
 
@@ -363,6 +589,60 @@ export async function handleAdminMutationOrQuery(
         ...NO_STORE_HEADERS,
         'Content-Type': 'application/pdf',
         'Content-Disposition': `attachment; filename="DP-Fashion-Invoice-${order.orderNumber}.pdf"`,
+      },
+    });
+  }
+
+  // 3b. Admin Authenticated Payment Proof Viewer/Downloader
+  if (
+    pathname.startsWith('/api/admin/orders/') &&
+    pathname.endsWith('/payment-proof') &&
+    request.method === 'GET'
+  ) {
+    const seg = pathname.slice('/api/admin/orders/'.length, -'/payment-proof'.length);
+    const decodedSeg = safeDecodeURIComponent(seg);
+    if (decodedSeg === null) {
+      return Response.json(
+        { error: 'Malformed URL parameter encoding.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    const orderNumber = decodedSeg.trim().toUpperCase();
+    if (!/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber)) {
+      return Response.json(
+        { error: 'Valid order number (e.g. DP-2026-10421) is required.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    const row = await supabaseRestGetOne(
+      'orders',
+      `order_number=eq.${encodeURIComponent(orderNumber)}&select=order_number,payment_proof_path`,
+      env
+    );
+    if (!row) {
+      return Response.json({ error: 'Order not found.' }, { status: 404, headers: NO_STORE_HEADERS });
+    }
+    const proofPath =
+      typeof row.payment_proof_path === 'string' ? row.payment_proof_path.trim() : '';
+    if (!proofPath) {
+      return Response.json(
+        { error: 'No payment receipt proof was attached to this order.' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
+    }
+    const proofRes = await fetchPrivatePaymentProof({ objectPath: proofPath, env });
+    if (!proofRes.ok) {
+      return Response.json(
+        { error: proofRes.error },
+        { status: proofRes.status, headers: NO_STORE_HEADERS }
+      );
+    }
+    return new Response(proofRes.bytes, {
+      status: 200,
+      headers: {
+        ...NO_STORE_HEADERS,
+        'Content-Type': proofRes.contentType,
+        'Content-Disposition': `inline; filename="DP-Fashion-Proof-${orderNumber}"`,
       },
     });
   }
@@ -928,13 +1208,14 @@ export async function handleAdminMutationOrQuery(
     return Response.json({ ok: true }, { status: 200, headers: NO_STORE_HEADERS });
   }
 
-  // 10. Order Status & Payment Verification Update (+ Automatic Transactional Email)
+  // 10. Order Status & Payment Verification Update (+ MFS Dispatch Guard + Audit + Email)
   if (pathname === '/api/admin/orders/status' && request.method === 'POST') {
     const body = (await request.json().catch(() => ({}))) as {
       orderId?: string;
       orderNumber?: string;
       status?: OrderStatus;
       paymentVerificationStatus?: PaymentVerificationStatus;
+      paymentRejectionReason?: string;
     };
 
     if (!body.orderId && !body.orderNumber) {
@@ -959,17 +1240,71 @@ export async function handleAdminMutationOrQuery(
       return Response.json({ error: 'Order not found.' }, { status: 404 });
     }
 
-    const now = new Date().toISOString();
-    const patch: Record<string, unknown> = { updated_at: now };
-    if (body.status) patch.status = body.status;
-    if (body.paymentVerificationStatus) {
-      patch.payment_verification_status = body.paymentVerificationStatus;
-      if (body.paymentVerificationStatus === 'verified' && !existingRow.paid_at) {
-        patch.paid_at = now;
-      }
+    const effectiveVerificationStatus = (body.paymentVerificationStatus ||
+      String(existingRow.payment_verification_status || 'pending_cod')) as PaymentVerificationStatus;
+
+    const dispatchCheck = canDispatchOrderWithPayment({
+      paymentMethod: String(existingRow.payment_method || 'cod'),
+      paymentVerificationStatus: effectiveVerificationStatus,
+      targetStatus: body.status,
+    });
+    if (!dispatchCheck.allowed) {
+      return Response.json({ error: dispatchCheck.error }, { status: 400, headers: NO_STORE_HEADERS });
     }
 
-    const ordUpdate = await supabaseRestUpdate({ table: 'orders', filterQuery: filter, patch, env });
+    const now = new Date().toISOString();
+    const verifierLabel = (auth.user.email || auth.user.uid).slice(0, 160);
+    const cleanReason =
+      typeof body.paymentRejectionReason === 'string'
+        ? body.paymentRejectionReason.trim().slice(0, 300)
+        : undefined;
+
+    const basePatch: Record<string, unknown> = { updated_at: now };
+    const auditPatch: Record<string, unknown> = {};
+    if (body.status) basePatch.status = body.status;
+    if (body.paymentVerificationStatus) {
+      basePatch.payment_verification_status = body.paymentVerificationStatus;
+      if (body.paymentVerificationStatus === 'verified') {
+        if (!existingRow.paid_at) basePatch.paid_at = now;
+        auditPatch.payment_verified_by = verifierLabel;
+        auditPatch.payment_verified_at = now;
+        auditPatch.payment_rejection_reason = null;
+      } else if (body.paymentVerificationStatus === 'failed') {
+        auditPatch.payment_verified_by = verifierLabel;
+        auditPatch.payment_verified_at = now;
+        if (cleanReason !== undefined) {
+          auditPatch.payment_rejection_reason = cleanReason || null;
+        }
+      } else if (cleanReason !== undefined) {
+        auditPatch.payment_rejection_reason = cleanReason || null;
+      }
+    } else if (cleanReason !== undefined) {
+      auditPatch.payment_rejection_reason = cleanReason || null;
+    }
+
+    let ordUpdate = await supabaseRestUpdate({
+      table: 'orders',
+      filterQuery: filter,
+      patch: { ...basePatch, ...auditPatch },
+      env,
+    });
+    // Graceful fallback if Migration 010 columns have not been applied to live DB yet
+    if (
+      !ordUpdate.ok &&
+      Object.keys(auditPatch).length > 0 &&
+      (ordUpdate.error || '').toLowerCase().includes('payment_')
+    ) {
+      logWorkerEvent('warn', 'orders_audit_columns_pending_010', {
+        orderId: existingRow.id,
+        error: ordUpdate.error,
+      });
+      ordUpdate = await supabaseRestUpdate({
+        table: 'orders',
+        filterQuery: filter,
+        patch: basePatch,
+        env,
+      });
+    }
     if (!ordUpdate.ok) {
       return Response.json({ error: ordUpdate.error || 'Failed to update order.' }, { status: 500 });
     }

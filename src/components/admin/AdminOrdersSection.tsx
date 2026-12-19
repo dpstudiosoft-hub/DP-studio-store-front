@@ -1,4 +1,5 @@
-import { Download, Mail, Printer } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Download, Eye, Mail, Printer, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import {
   formatBDT,
   type CustomerPublic,
@@ -9,7 +10,10 @@ import {
   type PaymentVerificationStatus,
   type SupportTicket,
 } from '../../lib/commerce';
-import { downloadOrderInvoicePdf } from '../../lib/supabaseService';
+import {
+  downloadOrderInvoicePdf,
+  fetchOrderPaymentProofObjectUrl,
+} from '../../lib/supabaseService';
 import { OrderStatusTimeline } from '../OrderStatusTimeline';
 
 interface AdminOrdersSectionProps {
@@ -33,7 +37,11 @@ interface AdminOrdersSectionProps {
   handleExportAllOrdersCsv: () => Promise<void>;
   handleOrderUpdate: (
     order: Order,
-    patch: { status?: OrderStatus; paymentVerificationStatus?: PaymentVerificationStatus }
+    patch: {
+      status?: OrderStatus;
+      paymentVerificationStatus?: PaymentVerificationStatus;
+      paymentRejectionReason?: string;
+    }
   ) => Promise<void>;
   inspectOrder: Order | null;
   setInspectOrder: (order: Order | null) => void;
@@ -90,6 +98,54 @@ export function AdminOrdersSection({
   onRefreshEmailLogs,
   onError,
 }: AdminOrdersSectionProps) {
+  const [proofPreview, setProofPreview] = useState<{
+    orderNumber: string;
+    objectUrl: string;
+  } | null>(null);
+  const [proofLoadingOrder, setProofLoadingOrder] = useState<string | null>(null);
+  const [rejectionDraft, setRejectionDraft] = useState('');
+
+  useEffect(() => {
+    setRejectionDraft(inspectOrder?.paymentRejectionReason || '');
+  }, [inspectOrder?.id, inspectOrder?.paymentRejectionReason]);
+
+  useEffect(() => {
+    return () => {
+      if (proofPreview?.objectUrl) {
+        URL.revokeObjectURL(proofPreview.objectUrl);
+      }
+    };
+  }, [proofPreview]);
+
+  function closeProofPreview() {
+    setProofPreview((prev) => {
+      if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+      return null;
+    });
+  }
+
+  async function openProofPreview(orderNumber: string) {
+    setProofLoadingOrder(orderNumber);
+    try {
+      const res = await fetchOrderPaymentProofObjectUrl({ orderNumber, isAdmin: true });
+      setProofPreview((prev) => {
+        if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+        return { orderNumber, objectUrl: res.objectUrl };
+      });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Unable to load payment receipt proof.');
+    } finally {
+      setProofLoadingOrder(null);
+    }
+  }
+
+  function normalizePhoneDigits(raw: string): string {
+    const digits = (raw || '').replace(/\D+/g, '');
+    if (digits.startsWith('880') && digits.length >= 13) return digits.slice(2);
+    if (digits.startsWith('88') && digits.length >= 12) return digits.slice(2);
+    return digits;
+  }
+
   return (
     <div className="space-y-8">
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -210,9 +266,29 @@ export function AdminOrdersSection({
                     </div>
                   </td>
                   <td className="px-4 py-3.5 text-xs space-y-1.5">
-                    <div className="uppercase text-dp-ink font-mono-num">
-                      {ord.paymentMethod}
-                      {ord.paymentReference ? ` · ${ord.paymentReference}` : ''}
+                    <div className="uppercase text-dp-ink font-mono-num flex flex-wrap items-center gap-1.5">
+                      <span>{ord.paymentMethod}</span>
+                      {ord.paymentReference && (
+                        <span className="text-dp-accent-deep font-semibold">
+                          · TrxID: {ord.paymentReference}
+                        </span>
+                      )}
+                      {ord.paymentProofPath && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInspectOrder(ord);
+                            void openProofPreview(ord.orderNumber);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-dp-accent/15 border border-dp-accent/40 text-[10px] text-dp-ink normal-case inline-flex items-center gap-1 hover:bg-dp-accent/25"
+                        >
+                          <Eye className="w-3 h-3 text-dp-accent-deep" />
+                          <span>{proofLoadingOrder === ord.orderNumber ? '...' : 'Receipt'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-dp-ink-soft font-mono-num">
+                      Submitted: {new Date(ord.createdAt).toLocaleString()}
                     </div>
                     <select
                       aria-label={`Payment verification for ${ord.orderNumber}`}
@@ -232,6 +308,16 @@ export function AdminOrdersSection({
                       <option value="failed">Payment Failed</option>
                       <option value="refunded">Refunded</option>
                     </select>
+                    {ord.paymentVerifiedBy && (
+                      <div className="text-[10px] text-dp-ink-soft">
+                        By {ord.paymentVerifiedBy}
+                      </div>
+                    )}
+                    {ord.paymentRejectionReason && (
+                      <div className="text-[10px] text-red-700">
+                        Reason: {ord.paymentRejectionReason}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3.5 text-right font-mono-num font-semibold text-dp-ink whitespace-nowrap">
                     {formatBDT(ord.totalBDT, lang)}
@@ -261,7 +347,7 @@ export function AdminOrdersSection({
                       className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
                     >
                       <Printer className="w-3.5 h-3.5 text-dp-accent-deep" />
-                      <span>Invoice</span>
+                      <span>Inspect / Invoice</span>
                     </button>
                   </td>
                 </tr>
@@ -339,6 +425,125 @@ export function AdminOrdersSection({
             {inspectOrder.customerName} · {inspectOrder.customerPhone} · {inspectOrder.address},{' '}
             {inspectOrder.city}
           </div>
+
+          <div className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/12 space-y-3 text-xs no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-dp-ink uppercase tracking-wider text-[11px]">
+                Payment Verification &amp; Receipt Evidence
+              </div>
+              <span className="font-mono-num text-[11px] uppercase px-2 py-0.5 rounded border border-dp-ink/15 bg-white">
+                {inspectOrder.paymentMethod} · {inspectOrder.paymentVerificationStatus || 'pending_cod'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+              <div>
+                <span className="text-dp-ink-soft">TrxID / Reference:</span>{' '}
+                <span className="font-mono-num font-semibold text-dp-ink">
+                  {inspectOrder.paymentReference || '—'}
+                </span>
+              </div>
+              <div>
+                <span className="text-dp-ink-soft">Submitted:</span>{' '}
+                <span className="font-mono-num text-dp-ink">
+                  {new Date(inspectOrder.createdAt).toLocaleString()}
+                </span>
+              </div>
+              <div>
+                <span className="text-dp-ink-soft">Reviewed By:</span>{' '}
+                <span className="text-dp-ink">
+                  {inspectOrder.paymentVerifiedBy
+                    ? `${inspectOrder.paymentVerifiedBy}${
+                        inspectOrder.paymentVerifiedAt
+                          ? ` (${new Date(inspectOrder.paymentVerifiedAt).toLocaleString()})`
+                          : ''
+                      }`
+                    : 'Not reviewed yet'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  void handleOrderUpdate(inspectOrder, {
+                    paymentVerificationStatus: 'verified',
+                    paymentRejectionReason: '',
+                  })
+                }
+                className="atelier-btn-primary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Mark Verified Paid</span>
+              </button>
+
+              {inspectOrder.paymentProofPath ? (
+                <button
+                  type="button"
+                  disabled={proofLoadingOrder === inspectOrder.orderNumber}
+                  onClick={() => void openProofPreview(inspectOrder.orderNumber)}
+                  className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
+                  <span>
+                    {proofLoadingOrder === inspectOrder.orderNumber
+                      ? 'Loading Receipt...'
+                      : 'View Payment Receipt'}
+                  </span>
+                </button>
+              ) : (
+                <span className="text-[11px] text-dp-ink-soft">
+                  No receipt screenshot attached (TrxID-only submission).
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <input
+                value={rejectionDraft}
+                onChange={(e) => setRejectionDraft(e.target.value)}
+                placeholder="Rejection reason (e.g. TrxID mismatch / wrong amount)..."
+                className="atelier-input text-xs py-1.5 px-2.5 flex-1 min-w-[220px]"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  void handleOrderUpdate(inspectOrder, {
+                    paymentVerificationStatus: 'failed',
+                    paymentRejectionReason: rejectionDraft.trim() || 'Payment verification failed',
+                  })
+                }
+                className="atelier-btn-secondary px-3 py-1.5 text-xs text-red-700 border-red-300 hover:bg-red-50 inline-flex items-center gap-1.5"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>Mark Failed with Reason</span>
+              </button>
+            </div>
+          </div>
+
+          {proofPreview && proofPreview.orderNumber === inspectOrder.orderNumber && (
+            <div className="p-4 rounded-lg border border-dp-accent/45 bg-dp-paper-muted space-y-2.5 no-print">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-dp-ink">
+                  Authenticated Payment Receipt · {proofPreview.orderNumber}
+                </span>
+                <button
+                  type="button"
+                  onClick={closeProofPreview}
+                  className="atelier-btn-secondary px-2.5 py-1 text-[11px] inline-flex items-center gap-1"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Close Receipt</span>
+                </button>
+              </div>
+              <img
+                src={proofPreview.objectUrl}
+                alt={`Payment receipt for ${proofPreview.orderNumber}`}
+                className="max-h-96 rounded-lg border border-dp-ink/15 object-contain bg-white"
+              />
+            </div>
+          )}
+
           <div className="divide-y divide-dp-ink/10 text-xs">
             {inspectOrder.items.map((it, i) => (
               <div key={i} className="py-2.5 flex justify-between">
@@ -410,19 +615,54 @@ export function AdminOrdersSection({
           {customers.length === 0 ? (
             <p className="text-xs text-dp-ink-soft">No signed-in customer profiles recorded yet.</p>
           ) : (
-            <div className="divide-y divide-dp-ink/10 text-xs max-h-72 overflow-y-auto pr-1">
-              {customers.map((c) => (
-                <div key={c.id} className="py-3 flex justify-between gap-3">
-                  <div>
-                    <div className="text-dp-ink font-medium">{c.name}</div>
-                    <div className="text-dp-ink-soft">{c.email}</div>
+            <div className="divide-y divide-dp-ink/10 text-xs max-h-80 overflow-y-auto pr-1">
+              {customers.map((c) => {
+                const normCustPhone = normalizePhoneDigits(c.phone || '');
+                const matchedOrders = orders.filter(
+                  (ord) =>
+                    (c.uid && ord.customerUid === c.uid) ||
+                    (normCustPhone.length >= 6 &&
+                      normalizePhoneDigits(ord.customerPhone) === normCustPhone)
+                );
+                return (
+                  <div key={c.id} className="py-3 space-y-1.5">
+                    <div className="flex justify-between gap-3">
+                      <div>
+                        <div className="text-dp-ink font-medium">{c.name}</div>
+                        <div className="text-dp-ink-soft">{c.email}</div>
+                      </div>
+                      <div className="text-right font-mono-num text-dp-ink-soft">
+                        <div>{c.phone || '—'}</div>
+                        <div>{c.defaultCity || '—'}</div>
+                      </div>
+                    </div>
+                    {matchedOrders.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="text-[10px] text-dp-ink-soft">
+                          Linked Orders ({matchedOrders.length}):
+                        </span>
+                        {matchedOrders.slice(0, 4).map((ord) => (
+                          <button
+                            key={ord.id}
+                            type="button"
+                            onClick={() => {
+                              setInspectOrder(ord);
+                              if (ord.paymentProofPath) {
+                                void openProofPreview(ord.orderNumber);
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded bg-dp-paper-muted border border-dp-ink/15 hover:border-dp-accent text-[10px] font-mono-num text-dp-ink"
+                          >
+                            {ord.orderNumber} · {ord.paymentMethod.toUpperCase()}
+                            {ord.paymentReference ? ` (${ord.paymentReference})` : ''}
+                            {ord.paymentProofPath ? ' · Proof' : ''}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-right font-mono-num text-dp-ink-soft">
-                    <div>{c.phone || '—'}</div>
-                    <div>{c.defaultCity || '—'}</div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

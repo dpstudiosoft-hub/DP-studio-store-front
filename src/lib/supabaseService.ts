@@ -53,6 +53,7 @@ import {
   mockGetAdminRole,
   mockGetAnalyticsSummary,
   mockGetCustomerOrders,
+  mockGetPaymentProofDataUrl,
   mockGetWishlist,
   mockManageAdminAccount,
   mockMergeWishlist,
@@ -284,7 +285,11 @@ interface DbOrderRow {
   total_bdt: number;
   payment_method: PaymentMethod;
   payment_reference?: string | null;
+  payment_proof_path?: string | null;
   payment_verification_status?: PaymentVerificationStatus | null;
+  payment_verified_by?: string | null;
+  payment_verified_at?: string | null;
+  payment_rejection_reason?: string | null;
   payment_gateway?: string | null;
   payment_tx_id?: string | null;
   paid_at?: string | null;
@@ -413,7 +418,11 @@ function mapOrderFromRow(row: DbOrderRow): Order {
     totalBDT: Number(row.total_bdt),
     paymentMethod: row.payment_method,
     paymentReference: row.payment_reference || undefined,
+    paymentProofPath: row.payment_proof_path || undefined,
     paymentVerificationStatus: row.payment_verification_status || 'pending_cod',
+    paymentVerifiedBy: row.payment_verified_by || undefined,
+    paymentVerifiedAt: row.payment_verified_at || undefined,
+    paymentRejectionReason: row.payment_rejection_reason || undefined,
     paymentGateway: row.payment_gateway || undefined,
     paymentTxId: row.payment_tx_id || undefined,
     paidAt: row.paid_at || undefined,
@@ -538,9 +547,11 @@ export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
       }
     }
 
-    return false;
+    const serverCheck = await verifyAdminSessionWithBackend().catch(() => null);
+    return Boolean(serverCheck?.ok && serverCheck.isAdmin);
   } catch {
-    return false;
+    const serverCheck = await verifyAdminSessionWithBackend().catch(() => null);
+    return Boolean(serverCheck?.ok && serverCheck.isAdmin);
   }
 }
 
@@ -1130,6 +1141,7 @@ export async function placeOrderInSupabase(params: {
   shippingZone: ShippingZone;
   paymentMethod: PaymentMethod;
   paymentReference?: string;
+  paymentProofDataUrl?: string;
   promoCode?: string;
   notes?: string;
   idempotencyKey?: string;
@@ -1140,7 +1152,7 @@ export async function placeOrderInSupabase(params: {
   items: { productId: string; variantId: string; color?: string; quantity: number; promoPageId?: string }[];
   products: Product[];
   cms: SiteCMSConfig;
-}): Promise<Order & { gatewayUrl?: string }> {
+}): Promise<Order & { gatewayUrl?: string; paymentProofWarning?: string }> {
   if (shouldUseMockMode()) {
     return mockPlaceOrder(params);
   }
@@ -1155,6 +1167,7 @@ export async function placeOrderInSupabase(params: {
     order?: Order;
     gatewayUrl?: string;
     paymentGateway?: string;
+    paymentProofWarning?: string;
     error?: string;
   }>(
     '/api/orders/place',
@@ -1173,6 +1186,7 @@ export async function placeOrderInSupabase(params: {
         shippingZone: params.shippingZone,
         paymentMethod: params.paymentMethod,
         paymentReference: params.paymentReference,
+        ...(params.paymentProofDataUrl ? { paymentProofDataUrl: params.paymentProofDataUrl } : {}),
         promoCode: params.promoCode,
         notes: params.notes,
         idempotencyKey: params.idempotencyKey,
@@ -1189,7 +1203,7 @@ export async function placeOrderInSupabase(params: {
         })),
       }),
     },
-    15000
+    20000
   );
 
   if (!res.ok || !res.data.order) {
@@ -1198,9 +1212,11 @@ export async function placeOrderInSupabase(params: {
     throw new Error(msg);
   }
 
-  return res.data.gatewayUrl
-    ? { ...res.data.order, gatewayUrl: res.data.gatewayUrl }
-    : res.data.order;
+  return {
+    ...res.data.order,
+    ...(res.data.gatewayUrl ? { gatewayUrl: res.data.gatewayUrl } : {}),
+    ...(res.data.paymentProofWarning ? { paymentProofWarning: res.data.paymentProofWarning } : {}),
+  };
 }
 
 export async function trackOrderByNumber(
@@ -1938,6 +1954,7 @@ export async function updateOrderStatusInSupabase(params: {
   orderNumber: string;
   status?: OrderStatus;
   paymentVerificationStatus?: PaymentVerificationStatus;
+  paymentRejectionReason?: string;
 }): Promise<void> {
   if (shouldUseMockMode()) {
     mockUpdateOrderStatus(params);
@@ -2090,6 +2107,59 @@ export async function downloadOrderInvoicePdf(params: {
   setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
 }
 
+export async function fetchOrderPaymentProofObjectUrl(params: {
+  orderNumber: string;
+  phone?: string;
+  isAdmin?: boolean;
+}): Promise<{ objectUrl: string; contentType: string }> {
+  const cleanNum = params.orderNumber.trim().toUpperCase();
+  if (shouldUseMockMode()) {
+    const dataUrl = mockGetPaymentProofDataUrl(cleanNum);
+    if (!dataUrl) {
+      throw new Error('No payment receipt screenshot was uploaded for this order.');
+    }
+    const blobRes = await fetch(dataUrl);
+    const blob = await blobRes.blob();
+    return {
+      objectUrl: URL.createObjectURL(blob),
+      contentType: blob.type || 'image/jpeg',
+    };
+  }
+
+  const token = await getActiveBearerToken();
+  let res: Response;
+  if (params.isAdmin) {
+    if (!token) throw new Error('Admin authentication required.');
+    res = await fetch(`/api/admin/orders/${encodeURIComponent(cleanNum)}/payment-proof`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } else {
+    res = await fetch('/api/orders/payment-proof', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        orderNumber: cleanNum,
+        ...(params.phone ? { phone: params.phone } : {}),
+      }),
+    });
+  }
+
+  if (!res.ok) {
+    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errPayload.error || 'Unable to load payment receipt image.');
+  }
+
+  const blob = await res.blob();
+  return {
+    objectUrl: URL.createObjectURL(blob),
+    contentType: blob.type || 'image/jpeg',
+  };
+}
+
 export async function fetchAdminEmailLogs(limit = 30): Promise<EmailLogRecord[]> {
   if (shouldUseMockMode()) return [];
   const token = await getActiveBearerToken();
@@ -2183,10 +2253,102 @@ export async function fetchCurrentAdminRole(uid: string, email?: string, emailVe
       }
     }
 
+    const serverCheck = await verifyAdminSessionWithBackend().catch(() => null);
+    if (serverCheck?.ok && (serverCheck.role === 'super_admin' || serverCheck.role === 'admin')) {
+      return serverCheck.role;
+    }
+
     return null;
   } catch {
+    const serverCheck = await verifyAdminSessionWithBackend().catch(() => null);
+    if (serverCheck?.ok && (serverCheck.role === 'super_admin' || serverCheck.role === 'admin')) {
+      return serverCheck.role;
+    }
     return null;
   }
+}
+
+export interface AdminVerifyResponse {
+  ok: boolean;
+  authenticated: boolean;
+  isAdmin: boolean;
+  role: AdminRole | null;
+  permissions: string[];
+  uid?: string;
+  email?: string | null;
+  emailVerified?: boolean;
+  source?: string;
+  error?: string;
+}
+
+export async function verifyAdminSessionWithBackend(
+  authToken?: string
+): Promise<AdminVerifyResponse | null> {
+  if (shouldUseMockMode()) {
+    return {
+      ok: true,
+      authenticated: true,
+      isAdmin: true,
+      role: 'super_admin',
+      permissions: ['*'],
+      source: 'mock',
+    };
+  }
+  const token = authToken || (await getActiveBearerToken());
+  if (!token) return null;
+  const res = await fetchJsonWithTimeout<AdminVerifyResponse>(
+    '/api/admin/verify',
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    8000
+  ).catch(() => null);
+  return res?.data || null;
+}
+
+export interface DbReconcileAuditResponse {
+  ok: boolean;
+  mode: 'audit' | 'dry_run';
+  readOnly: boolean;
+  checkedAt: string;
+  tables: Array<{ table: string; ok: boolean }>;
+  migration010ColumnsReady: boolean;
+  rpcs: {
+    get_analytics_summary: boolean;
+    get_admin_order_analytics: boolean;
+    check_dp_foundation_health: boolean;
+  };
+  foundationHealth: Record<string, unknown> | null;
+  driftNotes: string[];
+  stagedMigrations: string[];
+  error?: string;
+}
+
+export async function runAdminDbHealthCheck(
+  mode: 'audit' | 'dry_run' = 'audit',
+  authToken?: string
+): Promise<DbReconcileAuditResponse> {
+  const token = authToken || (await getActiveBearerToken());
+  if (!token) {
+    throw new Error('Super Admin authentication required.');
+  }
+  const res = await fetchJsonWithTimeout<DbReconcileAuditResponse>(
+    '/api/db/reconcile',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ mode }),
+    },
+    12000
+  );
+  if (!res.ok) {
+    throw new Error(res.data?.error || 'Database health audit failed.');
+  }
+  return res.data;
 }
 
 export interface AdminBootstrapStatus {

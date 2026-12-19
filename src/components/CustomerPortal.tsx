@@ -1,5 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Download, Heart, LogOut, Package, Save, ShieldCheck, User as UserIcon } from 'lucide-react';
+import {
+  Download,
+  Eye,
+  Heart,
+  LogOut,
+  Package,
+  Save,
+  ShieldCheck,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
 import {
   formatBDT,
   resolveColorHex,
@@ -19,6 +29,7 @@ import {
 } from '../lib/supabaseClient';
 import {
   downloadOrderInvoicePdf,
+  fetchOrderPaymentProofObjectUrl,
   isLocalMockModeEnabled,
   updateCustomerProfile,
 } from '../lib/supabaseService';
@@ -77,6 +88,11 @@ export function CustomerPortal({
   const [savingProfile, setSavingProfile] = useState(false);
   const [downloadingOrderNum, setDownloadingOrderNum] = useState<string | null>(null);
   const [invoiceError, setInvoiceError] = useState('');
+  const [proofPreview, setProofPreview] = useState<{
+    orderNumber: string;
+    objectUrl: string;
+  } | null>(null);
+  const [loadingProofOrderNum, setLoadingProofOrderNum] = useState<string | null>(null);
 
   useEffect(() => {
     if (customer) {
@@ -86,6 +102,45 @@ export function CustomerPortal({
       setEditAddress(customer.defaultAddress || '');
     }
   }, [customer]);
+
+  useEffect(() => {
+    return () => {
+      if (proofPreview?.objectUrl) {
+        URL.revokeObjectURL(proofPreview.objectUrl);
+      }
+    };
+  }, [proofPreview]);
+
+  function closeCustomerProofPreview() {
+    setProofPreview((prev) => {
+      if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+      return null;
+    });
+  }
+
+  async function handleToggleCustomerProof(ord: Order) {
+    if (proofPreview?.orderNumber === ord.orderNumber) {
+      closeCustomerProofPreview();
+      return;
+    }
+    setInvoiceError('');
+    setLoadingProofOrderNum(ord.orderNumber);
+    try {
+      const res = await fetchOrderPaymentProofObjectUrl({
+        orderNumber: ord.orderNumber,
+        phone: ord.customerPhone || customer?.phone,
+        isAdmin: false,
+      });
+      setProofPreview((prev) => {
+        if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+        return { orderNumber: ord.orderNumber, objectUrl: res.objectUrl };
+      });
+    } catch (err) {
+      setInvoiceError(err instanceof Error ? err.message : 'Unable to load receipt screenshot.');
+    } finally {
+      setLoadingProofOrderNum(null);
+    }
+  }
 
   async function handleGoogleSignIn() {
     setError('');
@@ -491,46 +546,105 @@ export function CustomerPortal({
                         </div>
                       ))}
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-dp-ink/10 text-sm">
-                      <span className="text-xs text-dp-ink-soft uppercase font-mono-num">
-                        {ord.paymentMethod} ({ord.paymentVerificationStatus || 'pending'})
-                      </span>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          disabled={downloadingOrderNum === ord.orderNumber}
-                          onClick={() => {
-                            setDownloadingOrderNum(ord.orderNumber);
-                            setInvoiceError('');
-                            void downloadOrderInvoicePdf({
-                              orderNumber: ord.orderNumber,
-                              phone: ord.customerPhone || customer.phone,
-                              mockOrder: ord,
-                            })
-                              .catch((err) =>
-                                setInvoiceError(
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Unable to download PDF invoice.'
+                    <div className="space-y-2 pt-3 border-t border-dp-ink/10 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-xs text-dp-ink-soft space-y-0.5">
+                          <div className="uppercase font-mono-num">
+                            {ord.paymentMethod} ({ord.paymentVerificationStatus || 'pending'})
+                            {ord.paymentReference ? ` · TrxID: ${ord.paymentReference}` : ''}
+                          </div>
+                          <div className="font-mono-num text-[11px]">
+                            Submitted: {new Date(ord.createdAt).toLocaleString()}
+                          </div>
+                          {ord.paymentRejectionReason && (
+                            <div className="text-[11px] text-red-700">
+                              {lang === 'bn' ? 'নোট:' : 'Verification note:'}{' '}
+                              {ord.paymentRejectionReason}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {ord.paymentProofPath && (
+                            <button
+                              type="button"
+                              disabled={loadingProofOrderNum === ord.orderNumber}
+                              onClick={() => void handleToggleCustomerProof(ord)}
+                              className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
+                              <span>
+                                {loadingProofOrderNum === ord.orderNumber
+                                  ? '...'
+                                  : proofPreview?.orderNumber === ord.orderNumber
+                                    ? lang === 'bn'
+                                      ? 'রিসিট লুকান'
+                                      : 'Hide Receipt'
+                                    : lang === 'bn'
+                                      ? 'পেমেন্ট রিসিট'
+                                      : 'View Receipt'}
+                              </span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={downloadingOrderNum === ord.orderNumber}
+                            onClick={() => {
+                              setDownloadingOrderNum(ord.orderNumber);
+                              setInvoiceError('');
+                              void downloadOrderInvoicePdf({
+                                orderNumber: ord.orderNumber,
+                                phone: ord.customerPhone || customer.phone,
+                                mockOrder: ord,
+                              })
+                                .catch((err) =>
+                                  setInvoiceError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Unable to download PDF invoice.'
+                                  )
                                 )
-                              )
-                              .finally(() => setDownloadingOrderNum(null));
-                          }}
-                          className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
-                        >
-                          <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
-                          <span>
-                            {downloadingOrderNum === ord.orderNumber
-                              ? '...'
-                              : lang === 'bn'
-                                ? 'PDF ইনভয়েস'
-                                : 'PDF Invoice'}
+                                .finally(() => setDownloadingOrderNum(null));
+                            }}
+                            className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
+                            <span>
+                              {downloadingOrderNum === ord.orderNumber
+                                ? '...'
+                                : lang === 'bn'
+                                  ? 'PDF ইনভয়েস'
+                                  : 'PDF Invoice'}
+                            </span>
+                          </button>
+                          <span className="font-mono-num text-base font-semibold text-dp-ink">
+                            {formatBDT(ord.totalBDT, lang)}
                           </span>
-                        </button>
-                        <span className="font-mono-num text-base font-semibold text-dp-ink">
-                          {formatBDT(ord.totalBDT, lang)}
-                        </span>
+                        </div>
                       </div>
+                      {proofPreview?.orderNumber === ord.orderNumber && (
+                        <div className="p-3 rounded-lg bg-dp-paper-muted border border-dp-ink/12 space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-dp-ink">
+                              {lang === 'bn'
+                                ? `পেমেন্ট রিসিট · ${ord.orderNumber}`
+                                : `Payment Receipt · ${ord.orderNumber}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={closeCustomerProofPreview}
+                              className="atelier-btn-secondary px-2 py-0.5 text-[11px] inline-flex items-center gap-1"
+                            >
+                              <X className="w-3 h-3" />
+                              <span>{lang === 'bn' ? 'বন্ধ করুন' : 'Close'}</span>
+                            </button>
+                          </div>
+                          <img
+                            src={proofPreview.objectUrl}
+                            alt={`Payment receipt for ${ord.orderNumber}`}
+                            className="max-h-72 rounded border border-dp-ink/15 object-contain bg-white"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}

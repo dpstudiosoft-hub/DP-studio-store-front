@@ -131,6 +131,7 @@ export interface MockDatabaseState {
   promoCodes: PromoCode[];
   orders: Order[];
   orderTracking: Record<string, OrderTrackingSummary>;
+  paymentProofs: Record<string, string>;
   customers: CustomerPublic[];
   adminAccounts: AdminAccountRecord[];
   wishlists: Record<string, string[]>;
@@ -303,6 +304,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
     promoCodes: clone(DEFAULT_PROMO_CODES),
     orders: sampleOrders,
     orderTracking,
+    paymentProofs: {},
     customers: [
       {
         id: 'demo-cust-1',
@@ -373,6 +375,10 @@ function readPersistedState(): MockDatabaseState {
           promoCodes: Array.isArray(parsed.promoCodes) ? parsed.promoCodes : defaults.promoCodes,
           orders: Array.isArray(parsed.orders) ? parsed.orders : defaults.orders,
           orderTracking: parsed.orderTracking || defaults.orderTracking,
+          paymentProofs:
+            parsed.paymentProofs && typeof parsed.paymentProofs === 'object'
+              ? parsed.paymentProofs
+              : defaults.paymentProofs,
           customers: Array.isArray(parsed.customers) ? parsed.customers : defaults.customers,
           adminAccounts: Array.isArray(parsed.adminAccounts)
             ? parsed.adminAccounts
@@ -598,6 +604,7 @@ export function mockPlaceOrder(params: {
   shippingZone: ShippingZone;
   paymentMethod: PaymentMethod;
   paymentReference?: string;
+  paymentProofDataUrl?: string;
   promoCode?: string;
   notes?: string;
   items: { productId: string; variantId: string; color?: string; quantity: number }[];
@@ -605,6 +612,14 @@ export function mockPlaceOrder(params: {
 }): Order {
   if (params.items.length === 0 || params.items.length > 50) {
     throw new Error('Shopping bag must contain between 1 and 50 line items.');
+  }
+  if (
+    (params.paymentMethod === 'bkash' ||
+      params.paymentMethod === 'nagad' ||
+      params.paymentMethod === 'rocket') &&
+    (params.paymentReference || '').trim().length < 4
+  ) {
+    throw new Error('Please enter your Transaction ID or sender number (at least 4 characters).');
   }
 
   const state = readPersistedState();
@@ -726,6 +741,17 @@ export function mockPlaceOrder(params: {
         : 'gateway_not_integrated';
   }
 
+  const isMfsPayment =
+    params.paymentMethod === 'bkash' ||
+    params.paymentMethod === 'nagad' ||
+    params.paymentMethod === 'rocket';
+  const attachedProofUrl =
+    isMfsPayment &&
+    typeof params.paymentProofDataUrl === 'string' &&
+    params.paymentProofDataUrl.startsWith('data:image/')
+      ? params.paymentProofDataUrl
+      : undefined;
+
   const createdAt = new Date().toISOString();
   const order: Order = {
     id: orderId,
@@ -745,6 +771,7 @@ export function mockPlaceOrder(params: {
     totalBDT: totals.totalBDT,
     paymentMethod: params.paymentMethod,
     paymentReference: params.paymentReference?.trim().slice(0, 120) || undefined,
+    paymentProofPath: attachedProofUrl ? `mock-proof://${orderNumber}` : undefined,
     paymentVerificationStatus,
     status: 'pending',
     notes: params.notes?.trim().slice(0, 500) || undefined,
@@ -774,6 +801,10 @@ export function mockPlaceOrder(params: {
     createdAt,
   };
 
+  const nextProofs = attachedProofUrl
+    ? { ...(state.paymentProofs || {}), [orderNumber]: attachedProofUrl }
+    : state.paymentProofs || {};
+
   writePersistedState({
     ...state,
     products: nextProducts,
@@ -783,9 +814,17 @@ export function mockPlaceOrder(params: {
       ...state.orderTracking,
       [orderNumber]: summary,
     },
+    paymentProofs: nextProofs,
   });
 
   return clone(order);
+}
+
+export function mockGetPaymentProofDataUrl(orderNumber: string): string | null {
+  assertMockStoreAllowed();
+  const clean = orderNumber.trim().toUpperCase();
+  const state = readPersistedState();
+  return state.paymentProofs?.[clean] || null;
 }
 
 export function mockTrackOrder(orderNumber: string): OrderTrackingSummary | null {
@@ -1112,16 +1151,59 @@ export function mockUpdateOrderStatus(params: {
   orderNumber: string;
   status?: OrderStatus;
   paymentVerificationStatus?: PaymentVerificationStatus;
+  paymentRejectionReason?: string;
 }): void {
   const state = readPersistedState();
+  const target = state.orders.find((o) => o.id === params.orderId);
+  if (target) {
+    const effectiveVerification =
+      params.paymentVerificationStatus || target.paymentVerificationStatus || 'pending_cod';
+    const isPrepaid =
+      target.paymentMethod === 'bkash' ||
+      target.paymentMethod === 'nagad' ||
+      target.paymentMethod === 'rocket' ||
+      target.paymentMethod === 'card';
+    if (
+      (params.status === 'shipped' || params.status === 'delivered') &&
+      isPrepaid &&
+      effectiveVerification !== 'verified'
+    ) {
+      throw new Error(
+        `Manual MFS or online card orders (${target.paymentMethod.toUpperCase()}) must be marked Verified Paid before shipping or delivery.`
+      );
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanReason =
+    typeof params.paymentRejectionReason === 'string'
+      ? params.paymentRejectionReason.trim().slice(0, 300)
+      : undefined;
+
   const orders = state.orders.map((o) => {
     if (o.id !== params.orderId) return o;
+    const auditUpdates: Partial<Order> = {};
+    if (params.paymentVerificationStatus === 'verified') {
+      auditUpdates.paymentVerifiedBy = 'demo-admin@dpstudio.test';
+      auditUpdates.paymentVerifiedAt = nowIso;
+      auditUpdates.paymentRejectionReason = undefined;
+      if (!o.paidAt) auditUpdates.paidAt = nowIso;
+    } else if (params.paymentVerificationStatus === 'failed') {
+      auditUpdates.paymentVerifiedBy = 'demo-admin@dpstudio.test';
+      auditUpdates.paymentVerifiedAt = nowIso;
+      if (cleanReason !== undefined) {
+        auditUpdates.paymentRejectionReason = cleanReason || undefined;
+      }
+    } else if (cleanReason !== undefined) {
+      auditUpdates.paymentRejectionReason = cleanReason || undefined;
+    }
     return {
       ...o,
       ...(params.status ? { status: params.status } : {}),
       ...(params.paymentVerificationStatus
         ? { paymentVerificationStatus: params.paymentVerificationStatus }
         : {}),
+      ...auditUpdates,
     };
   });
 

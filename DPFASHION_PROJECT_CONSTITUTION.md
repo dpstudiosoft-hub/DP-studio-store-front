@@ -2,10 +2,10 @@
 
 **File:** `DPFASHION_PROJECT_CONSTITUTION.md`  
 **Document ID:** DPF-ARCH-001  
-**Status:** ACTIVE — Canonical project reference  
+**Status:** ACTIVE — Canonical project reference (Aligned with Architecture Freeze v1.4)  
 **Owner:** DP Fashion project owner  
-**Last updated:** 14 December 2026  
-**Repository currently reviewed:** `dpstudiosoft-hub/DP-studio-store-front` (`main`)  
+**Last updated:** 18 December 2026  
+**Repository currently reviewed:** `dpstudiosoft-hub/DP-studio-store-front` (`main`)
 
 ---
 
@@ -22,53 +22,56 @@ Every future feature request, code change, refactor, deployment, AI-generated im
 4. Never treat a visible UI element, placeholder, mock response, local-only behavior, or unverified configuration as a completed feature.
 
 ## 2. Project identity and scope boundary
-- Active project name: **DP Fashion** (formerly DP Studio / Digital Point Fashion).
-- Canonical domain: `dpfashion.com` (**PENDING** owner domain registration/verification; configurable via environment variables).
-- Brand Crest Logo: Official embroidered faceted "dp" crest logo (`src/assets/images/dp_fashion_crest_logo.jpg`).
-- Scope: One DP Fashion retail website only. Wholesale is inquiry-form only (no B2B portal, bulk cart, or wholesale pricing login).
-- **Excluded:** AI-generated product image creation and AI promotional video generation are strictly out of scope.
+- **Active project name:** **DP Fashion** (formerly DP Studio / Digital Point Fashion).
+- **Canonical domain:** `dpfashion.com` (**PENDING** owner domain registration/verification; configurable via environment variables).
+- **Transactional Email Domain Boundary:** `trisutro.bond` (`no-reply@mail.trisutro.bond`) is strictly for outbound email/auth notifications via Resend; storefront, Worker URLs, and canonical SEO belong exclusively to `dpfashion.com`.
+- **Brand Crest Logo:** Official embroidered faceted "dp" crest logo (`src/assets/images/dp_fashion_crest_logo.jpg`).
+- **Scope:** One DP Fashion retail website only. Wholesale is inquiry-form only (no B2B portal, bulk cart, or wholesale pricing login).
+- **Permanent Backward-Compatible Aliases (`DEF-03`):** Internal identifiers (`fuglu-media`, `is_fuglu_admin()`, `002_fuglu_master_enhancements.sql`, `X-Fuglu-Cache`, `fuglu-live-stock`, and historical `FC-` order lookup regex) remain permanently for live compatibility while customer-facing output uses **DP Fashion** and `DP-YYYY-NNNNN`.
+- **Excluded:** AI-generated product image creation, AI promotional video generation, and AI audio generation are strictly out of scope.
 
 ## 3. Approved technology architecture
 | Layer | Approved technology | Responsibility |
 |---|---|---|
 | Application development | Google AI Studio | Primary environment for building and evolving the application. |
 | Frontend/application | TypeScript + React + Vite + Tailwind | Storefront, customer experience, admin interface and client-side workflows. |
-| Backend/data/auth | Supabase | PostgreSQL database, authentication, user management, storage and backend data services. |
-| Hosting/delivery/infrastructure | Cloudflare | Production hosting/deployment, edge Worker/API delivery, routing, security and rate-limiting. |
-| AI services | Google Gemini API (via server-side proxy routes `/api/agent-a` and `/api/agent-b`) | Exactly two AI agents: Customer Service (Agent A) and Website Administration (Agent B). |
-| Payments | SSLCommerz + Manual MFS (bKash, Nagad, Rocket) + Manual Bank + COD | Payment initiation, webhook/IPN verification, manual reference verification, and COD state. |
+| Backend/data/auth | Supabase | PostgreSQL database, authentication, user management, storage (`fuglu-media` public catalog, `order-payment-proofs` private receipts) and backend data services. |
+| Hosting/delivery/infrastructure | Cloudflare + Cloudflare R2 | Production Worker hosting (`/api/*`), dynamic `robots.txt` / `sitemap.xml`, Turnstile verification, rate limiting, and offsite R2 encrypted backups. |
+| AI services | Google Gemini API (via server-side proxy routes `/api/agent-a` and `/api/agent-b`) | Exactly two AI agents: Agent A — CMS Operations (`/api/agent-a`) and Agent B — Customer Support (`/api/agent-b`). |
+| Payments | Isolated Payment Adapters (`workers/payments/`): COD + Manual MFS (bKash, Nagad, Rocket) + SSLCommerz (+ disabled Direct Merchant API adapter slot) | Order placement, manual TrxID + optional non-public receipt verification, IPN verification, and strict pre-dispatch payment gate. |
 | Marketing/analytics | Meta Pixel/CAPI, TikTok Pixel, GTM, GA4 | Consent-aware analytics and conversion tracking. |
 
 ## 4. The Two Approved AI Agents
 
 DP Fashion features **exactly two AI agents** with strict access boundaries:
 
-### Agent A — Customer Service Agent
-- **Responsibility:** Answer customer questions about products, stock availability, order status, and business policies in Bengali and English.
-- **Access Restrictions:** Read-only access to published public products, categories, CMS, and authenticated customer's own order status. Cannot modify data or execute administrative commands.
+### Agent A — CMS Operations Agent (`/api/agent-a`)
+- **Responsibility:** Assist authenticated `admin` / `super_admin` staff in managing products, inventory, pricing, SEO metadata packs, and catalog copy.
+- **Permission & Safety Rules:** Server-side admin verification via `admins` table is required. High-risk catalog mutations require explicit admin confirmation (`confirmHighRisk`). Strictly prohibited from generating product images, videos, or audio, and cannot verify payments or dispatch orders autonomously.
 
-### Agent B — Website Administration and Data Management Agent
-- **Responsibility:** Assist the owner/admin in managing website content, product catalog, inventory, and merchandising.
-- **Permission & Safety Rules:** Must request explicit owner permission before executing any database mutation, content update, or media upload. Server-side role checks (`super_admin` / `admin`) and audit logging are strictly enforced.
+### Agent B — Customer Support Agent (`/api/agent-b`)
+- **Responsibility:** Answer customer questions about published products, stock availability, order status (`orderNumber` + phone check), and store policies in Bengali and English.
+- **Access Restrictions:** Read-only access to published public catalog, CMS policies, and customer-verified order status summaries. Cannot modify database records, perform admin actions, or access private payment receipt proofs. Escalates unresolved queries via `support_tickets`.
 
 ## 5. Order Number Format (DEC-10)
 - **New Orders:** Must use format `DP-YYYY-NNNNN` (e.g. `DP-2026-10421`).
 - **Legacy Compatibility:** Existing historical orders using the `FC-YYYY-NNNNN` prefix remain fully supported across order tracking, invoice generation, Agent B lookup, and webhook callbacks.
 
-## 6. Payment Methods (DEC-02 / DEC-03)
-Supported options:
-1. SSLCommerz (online gateway).
-2. Manual Bank Transfer.
-3. Manual bKash.
-4. Manual Nagad.
-5. Manual Rocket.
-6. Cash on Delivery (COD).
-*Rule:* Submitting a transaction reference or manual receipt does not automatically mark an order as paid; manual verification by an authorized admin is required.
+## 6. Payment Methods & Verification Rules (Architecture Freeze v1.4)
+Active checkout options:
+1. **Cash on Delivery (COD)** — verified upon courier delivery (`pending_cod`).
+2. **Manual MFS (bKash, Nagad, Rocket)** — mandatory customer Transaction ID (`TrxID`), optional non-public receipt screenshot upload stored in private `order-payment-proofs`, initialized as `manual_unverified`.
+3. **SSLCommerz (Online Gateway)** — when `SSLCZ_STORE_ID` / `SSLCZ_STORE_PASSWD` or CMS gateway configuration is active.
+4. *(Disabled / Future Adapter Slot)* Direct MFS Merchant APIs under `workers/payments/directMerchantAdapter.ts` (`enabledInCheckout: false`).
+5. *(Deferred / Not Enabled)* Manual Bank Transfer is deferred and excluded from active checkout options per Architecture Freeze v1.4.
+
+**Strict Dispatch Rule:** Submitting a `TrxID` or optional receipt proof never marks an order as paid automatically. All `bkash`, `nagad`, `rocket`, and `card` orders are blocked from transitioning to `shipped` or `delivered` until staff marks `paymentVerificationStatus = 'verified'` with verifier/timestamp/reason audit fields.
 
 ## 7. Change log
 | Date | Change | Evidence / reference |
 |---|---|---|
-| 2026-12-14 | Updated root Constitution to incorporate final owner decisions: exact 2-agent scope, removal of AI media generation, 6 approved payment options, and `DP-` order number prefix with legacy `FC-` support. | Owner Constitution directives (14 Dec 2026). |
+| 2026-12-18 | Aligned Agent A (`/api/agent-a` CMS Operations) & Agent B (`/api/agent-b` Customer Support) labels, deferred Bank Transfer per Architecture Freeze v1.4, and codified non-public MFS proof & dispatch-gate boundaries (`DEF-04`, `DEF-06`). | Architecture Freeze v1.4 & implementation sprint. |
+| 2026-12-14 | Updated root Constitution to incorporate final owner decisions: exact 2-agent scope, removal of AI media generation, and `DP-` order number prefix with legacy `FC-` support. | Owner Constitution directives (14 Dec 2026). |
 | 2026-12-14 | Replaced brand name and logo across storefront, CMS defaults, HTML headers, metadata, and test assertions to **DP Fashion**, integrating the official embroidered faceted crest logo asset. | Owner branding instruction & new logo asset. |
 
 ---

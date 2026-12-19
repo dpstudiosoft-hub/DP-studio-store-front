@@ -1,13 +1,15 @@
-import { handleAdminMutationOrQuery } from './adminApi';
+import { handleAdminMutationOrQuery, handleDbReconcileAuditRoute } from './adminApi';
 import { handleAgentA } from './agentA';
 import { handleAgentB } from './agentB';
 import {
+  handleCustomerPaymentProofDownload,
   handleOrderInvoicePdf,
   handleOrderPlace,
   handleOrderTrack,
   handlePromoValidate,
   validatePaymentSubmission,
 } from './ordersApi';
+import { getPaymentAdaptersHealth } from './payments';
 import {
   fetchWithTimeout,
   hasSupabaseServiceRole,
@@ -697,6 +699,7 @@ export async function handleWorkerRequest(
         runtime: 'dp-fashion-worker',
         geminiModel: env.GEMINI_MODEL || 'gemini-4-hydrogen',
         sslcommerz: getSslCommerzConfigStatus(env),
+        paymentAdapters: getPaymentAdaptersHealth(env),
         emailConfigured: Boolean(
           resolveConfiguredSenderEmail(env.EMAIL_FROM) &&
             ((env.RESEND_API_KEY || '').trim() ||
@@ -782,6 +785,33 @@ export async function handleWorkerRequest(
       );
     }
     return attachCors(await handleOrderInvoicePdf(request, env), cors);
+  }
+
+  if (
+    (url.pathname === '/api/orders/payment-proof' && request.method === 'POST') ||
+    (url.pathname.startsWith('/api/orders/') &&
+      url.pathname.endsWith('/payment-proof') &&
+      request.method === 'GET')
+  ) {
+    const rl = await checkDistributedRateLimit({
+      ip,
+      bucket: 'orders-proof',
+      max: 25,
+      windowSeconds: 60,
+      env,
+      ctx,
+    });
+    if (!rl.allowed) {
+      return attachCors(
+        rateLimitExceededResponse(rl, 'Too many payment proof requests.', NO_STORE_HEADERS),
+        cors
+      );
+    }
+    const routeOrderNum =
+      url.pathname.startsWith('/api/orders/') && url.pathname.endsWith('/payment-proof')
+        ? url.pathname.slice('/api/orders/'.length, -'/payment-proof'.length)
+        : undefined;
+    return attachCors(await handleCustomerPaymentProofDownload(request, env, routeOrderNum), cors);
   }
 
   if (url.pathname === '/api/support/ticket' && request.method === 'POST') {
@@ -919,6 +949,24 @@ export async function handleWorkerRequest(
 
   if (url.pathname === '/api/admin/analytics-report' && request.method === 'GET') {
     return attachCors(await handleAdminAnalyticsReport(request, env), cors);
+  }
+
+  if (url.pathname === '/api/db/reconcile') {
+    const rl = await checkDistributedRateLimit({
+      ip,
+      bucket: 'db-reconcile',
+      max: 10,
+      windowSeconds: 60,
+      env,
+      ctx,
+    });
+    if (!rl.allowed) {
+      return attachCors(
+        rateLimitExceededResponse(rl, 'Too many database audit requests.', NO_STORE_HEADERS),
+        cors
+      );
+    }
+    return attachCors(await handleDbReconcileAuditRoute(request, env), cors);
   }
 
   if (url.pathname === '/api/telemetry/client-error' && request.method === 'POST') {

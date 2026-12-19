@@ -1,0 +1,207 @@
+name: Offsite Backup to Cloudflare R2
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Validate environment & connectivity without uploading to R2'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+jobs:
+  backup:
+    name: Encrypted Supabase Dump & Storage Sync to R2
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install PostgreSQL client & AWS CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client awscli openssl jq
+
+      - name: Validate required backup secrets
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          for v in SUPABASE_DB_URL SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY BACKUP_ENCRYPTION_PASSPHRASE; do
+            if [ -z "${!v:-}" ]; then
+              echo "Missing required secret: $v"
+              exit 1
+            fi
+          done
+
+      - name: Run encrypted dump, Storage sync, and manifest generation
+        id: pack
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          STAMP="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+          WORKDIR="/tmp/dp-backup-${STAMP}"
+          mkdir -p "${WORKDIR}/storage-sync"
+          echo "stamp=${STAMP}" >> "$GITHUB_OUTPUT"
+          echo "workdir=${WORKDIR}" >> "$GITHUB_OUTPUT"
+
+          # 1. Authoritative Postgres logical dump
+          pg_dump --format=custom --no-owner --no-privileges \
+            --file="${WORKDIR}/db.dump" "${SUPABASE_DB_URL}"
+
+          openssl enc -aes-256-cbc -pbkdf2 -salt \
+            -in "${WORKDIR}/db.dump" \
+            -out "${WORKDIR}/db-tyeebvrgypbjcuivyezz.dump.enc" \
+            -pass env:BACKUP_ENCRYPTION_PASSPHRASE
+          rm -f "${WORKDIR}/db.dump"
+
+          # 2. Authenticated Supabase Storage mirror (public + private evidence buckets)
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const baseUrl = process.env.SUPABASE_URL.replace(/\/+$/, '');
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          const workdir = process.env.WORKDIR;
+          const buckets = ['fuglu-media', 'order-payment-proofs'];
+
+          async function listPrefix(bucket, prefix = '') {
+            const out = [];
+            let offset = 0;
+            while (true) {
+              const res = await fetch(`${baseUrl}/storage/v1/object/list/${bucket}`, {
+                method: 'POST',
+                headers: {
+                  apikey: key,
+                  Authorization: `Bearer ${key}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ prefix, limit: 100, offset }),
+              });
+              if (res.status === 404 || res.status === 400) break;
+              if (!res.ok) throw new Error(`Failed listing bucket ${bucket}: ${res.status}`);
+              const items = await res.json();
+              if (!Array.isArray(items) || items.length === 0) break;
+              for (const item of items) {
+                const name = item.name || '';
+                const full = prefix ? `${prefix}/${name}` : name;
+                if (!item.id) {
+                  out.push(...(await listPrefix(bucket, full)));
+                } else {
+                  out.push(full);
+                }
+              }
+              if (items.length < 100) break;
+              offset += items.length;
+            }
+            return out;
+          }
+
+          (async () => {
+            let objectCount = 0;
+            let totalBytes = 0;
+            for (const bucket of buckets) {
+              const paths = await listPrefix(bucket);
+              for (const objPath of paths) {
+                const res = await fetch(
+                  `${baseUrl}/storage/v1/object/authenticated/${bucket}/${objPath.split('/').map(encodeURIComponent).join('/')}`,
+                  { headers: { apikey: key, Authorization: `Bearer ${key}` } }
+                );
+                if (!res.ok) continue;
+                const buf = Buffer.from(await res.arrayBuffer());
+                const dest = path.join(workdir, 'storage-sync', bucket, objPath);
+                fs.mkdirSync(path.dirname(dest), { recursive: true });
+                fs.writeFileSync(dest, buf);
+                objectCount += 1;
+                totalBytes += buf.length;
+              }
+            }
+            fs.writeFileSync(
+              path.join(workdir, 'storage-stats.json'),
+              JSON.stringify({ buckets, objectCount, totalBytes })
+            );
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
+
+          # 3. Manifest & SHA-256 Checksums
+          DB_SHA=$(sha256sum "${WORKDIR}/db-tyeebvrgypbjcuivyezz.dump.enc" | awk '{print $1}')
+          DB_BYTES=$(stat -c%s "${WORKDIR}/db-tyeebvrgypbjcuivyezz.dump.enc")
+          STORAGE_COUNT=$(jq -r '.objectCount' "${WORKDIR}/storage-stats.json")
+          STORAGE_BYTES=$(jq -r '.totalBytes' "${WORKDIR}/storage-stats.json")
+          rm -f "${WORKDIR}/storage-stats.json"
+
+          jq -n \
+            --arg stamp "${STAMP}" \
+            --arg sha "${GIT_SHA}" \
+            --arg db_sha "${DB_SHA}" \
+            --argjson db_bytes "${DB_BYTES}" \
+            --argjson storage_count "${STORAGE_COUNT}" \
+            --argjson storage_bytes "${STORAGE_BYTES}" \
+            '{
+              schemaVersion: "1.0",
+              project: "dp-fashion",
+              supabaseProjectRef: "tyeebvrgypbjcuivyezz",
+              timestampUtc: $stamp,
+              gitCommit: $sha,
+              databaseDump: {
+                filename: "db-tyeebvrgypbjcuivyezz.dump.enc",
+                format: "pg_dump_custom_aes256",
+                sha256: $db_sha,
+                bytes: $db_bytes
+              },
+              storageSync: {
+                buckets: ["fuglu-media", "order-payment-proofs"],
+                objectCount: $storage_count,
+                totalBytes: $storage_bytes
+              },
+              retentionPolicy: {
+                dailyDays: 30,
+                weeklyWeeks: 12
+              }
+            }' > "${WORKDIR}/manifest.json"
+
+          (cd "${WORKDIR}" && sha256sum db-tyeebvrgypbjcuivyezz.dump.enc manifest.json > SHA256SUMS)
+
+      - name: Upload encrypted archive to private Cloudflare R2
+        if: ${{ inputs.dry_run != 'true' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME || 'dp-fashion-backups' }}
+        run: |
+          aws s3 cp "${{ steps.pack.outputs.workdir }}/" \
+            "s3://${R2_BUCKET_NAME}/${{ steps.pack.outputs.stamp }}/" \
+            --recursive \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+
+      - name: Clean temporary workspace
+        if: always()
+        run: |
+          if [ -n "${{ steps.pack.outputs.workdir }}" ]; then
+            rm -rf "${{ steps.pack.outputs.workdir }}"
+          fi

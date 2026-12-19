@@ -252,3 +252,205 @@ export async function handleAdminMediaUpload(
     { status: 200 }
   );
 }
+
+const PAYMENT_PROOF_BUCKET = 'order-payment-proofs';
+
+export function decodeAndValidateBase64Image(
+  rawInput: string
+):
+  | {
+      ok: true;
+      bytes: Uint8Array;
+      sig: ParsedImageSignature;
+    }
+  | { ok: false; error: string } {
+  const trimmed = (rawInput || '').trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Payment proof image payload is empty.' };
+  }
+
+  let base64Body = trimmed;
+  if (trimmed.startsWith('data:')) {
+    const commaIdx = trimmed.indexOf(',');
+    if (commaIdx <= 5) {
+      return { ok: false, error: 'Invalid image data URL.' };
+    }
+    const meta = trimmed.slice(5, commaIdx).toLowerCase();
+    const mimeDecl = meta.split(';')[0]?.trim() || '';
+    if (
+      mimeDecl !== 'image/jpeg' &&
+      mimeDecl !== 'image/jpg' &&
+      mimeDecl !== 'image/png' &&
+      mimeDecl !== 'image/webp'
+    ) {
+      return {
+        ok: false,
+        error: 'Unsupported receipt image format. Only JPEG, PNG, and WebP images are allowed.',
+      };
+    }
+    if (!meta.includes(';base64')) {
+      return { ok: false, error: 'Receipt upload must be base64-encoded image data.' };
+    }
+    base64Body = trimmed.slice(commaIdx + 1).trim();
+  }
+
+  // Approximate decoded size check before allocating full buffer (~4/3 expansion)
+  const approxDecodedLen = Math.floor((base64Body.length * 3) / 4);
+  if (approxDecodedLen <= 0 || approxDecodedLen > MAX_IMAGE_BYTES + 1024) {
+    return {
+      ok: false,
+      error: 'Receipt image must be between 1 byte and 5 MB.',
+    };
+  }
+
+  let binary: string;
+  try {
+    binary = atob(base64Body);
+  } catch {
+    return { ok: false, error: 'Malformed base64 receipt image payload.' };
+  }
+
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+
+  if (bytes.length <= 0 || bytes.length > MAX_IMAGE_BYTES) {
+    return { ok: false, error: 'Receipt image must be between 1 byte and 5 MB.' };
+  }
+
+  const sig = detectImageSignatureAndDimensions(bytes);
+  if (!sig) {
+    return {
+      ok: false,
+      error:
+        'Invalid or unsupported receipt image. Only verified JPEG, PNG, or WebP screenshots are accepted.',
+    };
+  }
+
+  return { ok: true, bytes, sig };
+}
+
+export async function uploadPrivatePaymentProof(params: {
+  bytes: Uint8Array;
+  sig: ParsedImageSignature;
+  orderNumber: string;
+  customerUid: string | null;
+  env: WorkerEnv;
+}): Promise<
+  | { ok: true; objectPath: string }
+  | { ok: false; status: number; error: string; bucketMissing?: boolean }
+> {
+  if (!hasSupabaseServiceRole(params.env)) {
+    return { ok: false, status: 503, error: 'Storage credentials are not configured.' };
+  }
+
+  const ext =
+    params.sig.mimeType === 'image/png'
+      ? 'png'
+      : params.sig.mimeType === 'image/webp'
+        ? 'webp'
+        : 'jpg';
+  const safeOrderNum = params.orderNumber
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .slice(0, 32) || 'order';
+  const ownerSegment = params.customerUid
+    ? `customers/${params.customerUid.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64)}`
+    : 'guest';
+  const objectPath = `${ownerSegment}/${safeOrderNum}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+
+  const supabaseBase = (params.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const serviceKey = (params.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+
+  const uploadRes = await fetchWithTimeout(
+    `${supabaseBase}/storage/v1/object/${PAYMENT_PROOF_BUCKET}/${objectPath}`,
+    {
+      method: 'POST',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': params.sig.mimeType,
+        'x-upsert': 'false',
+      },
+      body: params.bytes as unknown as BodyInit,
+    },
+    15000
+  );
+
+  if (!uploadRes.ok) {
+    const errText = await uploadRes.text().catch(() => '');
+    const lower = errText.toLowerCase();
+    const bucketMissing =
+      uploadRes.status === 404 ||
+      lower.includes('bucket not found') ||
+      lower.includes('does not exist');
+    return {
+      ok: false,
+      status: uploadRes.status,
+      error: errText.slice(0, 200) || `Storage upload returned ${uploadRes.status}`,
+      bucketMissing,
+    };
+  }
+
+  return { ok: true, objectPath };
+}
+
+export async function fetchPrivatePaymentProof(params: {
+  objectPath: string;
+  env: WorkerEnv;
+}): Promise<
+  | { ok: true; bytes: ArrayBuffer; contentType: string }
+  | { ok: false; status: number; error: string }
+> {
+  if (!hasSupabaseServiceRole(params.env)) {
+    return { ok: false, status: 503, error: 'Storage credentials are not configured.' };
+  }
+
+  const cleanPath = (params.objectPath || '').trim();
+  if (
+    !cleanPath ||
+    cleanPath.startsWith('/') ||
+    cleanPath.includes('..') ||
+    cleanPath.includes('\\')
+  ) {
+    return { ok: false, status: 400, error: 'Invalid payment proof storage path.' };
+  }
+
+  const encodedPath = cleanPath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+
+  const supabaseBase = (params.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const serviceKey = (params.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+
+  const res = await fetchWithTimeout(
+    `${supabaseBase}/storage/v1/object/authenticated/${PAYMENT_PROOF_BUCKET}/${encodedPath}`,
+    {
+      method: 'GET',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+      },
+    },
+    15000
+  );
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status === 404 ? 404 : 502,
+      error: res.status === 404 ? 'Payment proof file not found.' : 'Unable to retrieve payment proof.',
+    };
+  }
+
+  const rawType = (res.headers.get('Content-Type') || '').split(';')[0]?.trim().toLowerCase();
+  const safeType =
+    rawType === 'image/png' || rawType === 'image/jpeg' || rawType === 'image/webp'
+      ? rawType
+      : 'application/octet-stream';
+  const bytes = await res.arrayBuffer();
+  return { ok: true, bytes, contentType: safeType };
+}
+

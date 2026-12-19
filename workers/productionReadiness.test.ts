@@ -2048,13 +2048,13 @@ test('Worker document route handler injects per-route SSR SEO HTML, HTTP 404, st
   }
 });
 
-test('SQL migrations 001–009 have balanced $$ dollar-quoting, zero $; DO-block typos, and required Phase 2 DDL symbols', () => {
+test('SQL migrations 001–011 have balanced $$ dollar-quoting, zero $; DO-block typos, and required Phase 2/3 DDL symbols', () => {
   const migrationsDir = path.resolve(process.cwd(), 'supabase/migrations');
   const files = fs
     .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
-  assert.equal(files.length, 9, 'Expected 9 ordered SQL migration files');
+  assert.equal(files.length, 11, 'Expected 11 ordered SQL migration files');
 
   const combinedSql = files
     .map((file) => {
@@ -2085,6 +2085,12 @@ test('SQL migrations 001–009 have balanced $$ dollar-quoting, zero $; DO-block
     'email_logs',
     'media_assets',
     'sync_order_tracking_from_orders',
+    'payment_proof_path',
+    'payment_verified_by',
+    'payment_verified_at',
+    'payment_rejection_reason',
+    'order-payment-proofs',
+    'check_dp_foundation_health',
   ]) {
     assert.ok(combinedSql.includes(requiredSymbol), `Missing required SQL symbol: ${requiredSymbol}`);
   }

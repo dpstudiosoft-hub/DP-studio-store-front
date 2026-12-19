@@ -989,7 +989,11 @@ export function AdminPortal({
   // ---------- ORDERS & SUPPORT TICKETS ----------
   async function handleOrderUpdate(
     order: Order,
-    patch: { status?: OrderStatus; paymentVerificationStatus?: PaymentVerificationStatus }
+    patch: {
+      status?: OrderStatus;
+      paymentVerificationStatus?: PaymentVerificationStatus;
+      paymentRejectionReason?: string;
+    }
   ) {
     try {
       await updateOrderStatusInSupabase({
@@ -997,10 +1001,22 @@ export function AdminPortal({
         orderNumber: order.orderNumber,
         status: patch.status,
         paymentVerificationStatus: patch.paymentVerificationStatus,
+        paymentRejectionReason: patch.paymentRejectionReason,
       });
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...patch } : o)));
+      const nowIso = new Date().toISOString();
+      const verifier = authUser?.email || adminName || authUser?.uid || 'Admin';
+      const auditPatch: Partial<Order> = { ...patch };
+      if (patch.paymentVerificationStatus === 'verified') {
+        auditPatch.paymentVerifiedBy = verifier;
+        auditPatch.paymentVerifiedAt = nowIso;
+        auditPatch.paymentRejectionReason = undefined;
+      } else if (patch.paymentVerificationStatus === 'failed') {
+        auditPatch.paymentVerifiedBy = verifier;
+        auditPatch.paymentVerifiedAt = nowIso;
+      }
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...auditPatch } : o)));
       if (inspectOrder?.id === order.id) {
-        setInspectOrder({ ...inspectOrder, ...patch });
+        setInspectOrder({ ...inspectOrder, ...auditPatch });
       }
       showNotice('Order status synced to Orders & Tracking.');
     } catch (err) {

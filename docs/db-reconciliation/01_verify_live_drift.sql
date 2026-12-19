@@ -55,7 +55,20 @@ select id, name, public, file_size_limit, allowed_mime_types
 from storage.buckets
 order by id;
 
--- 6. Check current admin bootstrap state (row count only; no PII exposed)
+-- 6. Verify Migration 010 columns on public.orders (non-destructive read)
+select column_name, data_type, is_nullable
+from information_schema.columns
+where table_schema = 'public'
+  and table_name = 'orders'
+  and column_name in (
+    'payment_proof_path',
+    'payment_verified_by',
+    'payment_verified_at',
+    'payment_rejection_reason'
+  )
+order by column_name;
+
+-- 7. Check current admin bootstrap state (row count only; no PII exposed)
 select role, count(*) as admin_count
 from public.admins
 group by role;

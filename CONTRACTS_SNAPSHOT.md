@@ -98,12 +98,12 @@
 
 | Location | Identifier / Copy | Classification | Phase 3 Action |
 |---|---|---|---|
-| `supabase/migrations/001_initial_schema.sql`, `006_...sql`, `008_...sql`, `workers/mediaPipeline.ts`, `src/lib/supabaseStorage.ts` | `fuglu-media` Storage bucket & RLS policy names | Risky DB/Storage alias | **DEFER** (`DEFERRED_ISSUES.md`) |
-| `supabase/migrations/001_initial_schema.sql` | `public.is_fuglu_admin()` | Risky SQL function alias | **DEFER** |
-| `supabase/migrations/002_fuglu_master_enhancements.sql` | Applied migration filename | Applied migration (immutable) | **DEFER / NEVER RENAME** |
-| `workers/index.ts` | `X-Fuglu-Cache` response header | Edge cache diagnostic header | **DEFER** |
-| `src/lib/supabaseService.ts` | `.channel('fuglu-live-stock')` | Realtime subscription topic | **DEFER** |
-| `workers/index.ts`, `InfoPages.tsx` | `FC-YYYY-NNNNN` regex/placeholder support | Historical order prefix parity | **KEEP** for backward compatibility |
-| `src/lib/mockAccess.ts`, `workers/mockFallback.ts`, `*.test.ts` | `'fuglucollection.com'` domain blocklist & test fixtures | Security guardrail & tests | **KEEP** |
-| `src/components/LogoSlot.tsx` | `!logoImageUrl.includes('fuglu_crest_logo')` | Legacy crest asset guard | **KEEP** |
-| `server/*`, `data/fuglu-store.json`, `FUGLU_BLUEPRINT.md` | Legacy local Express JSON store | Dead / superseded code | **QUARANTINE** (`_legacy_quarantine/`) |
+| `supabase/migrations/001_initial_schema.sql`, `006_...sql`, `008_...sql`, `workers/mediaPipeline.ts`, `src/lib/supabaseStorage.ts` | `fuglu-media` Storage bucket & RLS policy names | Internal DB/Storage alias | **KEEP PERMANENTLY** (`DEF-03`) |
+| `supabase/migrations/001_initial_schema.sql` | `public.is_fuglu_admin()` | Internal SQL function alias | **KEEP PERMANENTLY** (`DEF-03`) |
+| `supabase/migrations/002_fuglu_master_enhancements.sql` | Applied migration filename | Applied migration (immutable) | **KEEP PERMANENTLY / NEVER RENAME** |
+| `workers/index.ts` | `X-Fuglu-Cache` response header | Edge cache diagnostic header | **KEEP PERMANENTLY** (`DEF-03`) |
+| `src/lib/supabaseService.ts` | `.channel('fuglu-live-stock')` | Realtime subscription topic | **KEEP PERMANENTLY** (`DEF-03`) |
+| `workers/ordersApi.ts`, `InfoPages.tsx` | `FC-YYYY-NNNNN` regex/placeholder support | Historical order prefix parity | **KEEP PERMANENTLY** (`DEF-03`) |
+| `src/lib/mockAccess.ts`, `workers/mockFallback.ts`, `*.test.ts` | `'fuglucollection.com'` domain blocklist & test fixtures | Security guardrail & tests | **KEEP PERMANENTLY** |
+| `src/components/LogoSlot.tsx` | `!logoImageUrl.includes('fuglu_crest_logo')` | Legacy crest asset guard | **KEEP PERMANENTLY** |
+| `server/*`, `data/fuglu-store.json`, `FUGLU_BLUEPRINT.md`, `blueprint.md`, `security_spec.md`, `walkthrough.md` | Legacy Express JSON store & superseded AI Studio draft docs | Dead / superseded files | **QUARANTINED** (`_legacy_quarantine/`) |

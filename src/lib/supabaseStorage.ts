@@ -28,6 +28,18 @@ export function validateMediaUploadFile(file: File): { ok: boolean; error?: stri
   return { ok: true };
 }
 
+export function validatePaymentProofFile(file: File): { ok: boolean; error?: string } {
+  return validateMediaUploadFile(file);
+}
+
+export function encodeFileAsDataUrl(file: File): Promise<string> {
+  const check = validateMediaUploadFile(file);
+  if (!check.ok) {
+    return Promise.reject(new Error(check.error || 'Invalid image upload.'));
+  }
+  return readFileAsDataUrl(file);
+}
+
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

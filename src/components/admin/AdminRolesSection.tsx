@@ -28,7 +28,10 @@ interface AdminRolesSectionProps {
 
 const SQL_BOOTSTRAP_SNIPPET = `-- Run in Supabase Dashboard → SQL Editor only if initializing manually via SQL
 SELECT id, email, email_confirmed_at FROM auth.users ORDER BY created_at DESC LIMIT 10;
-SELECT public.initialize_first_super_admin('<TARGET_AUTH_USER_UUID>'::uuid, '<INITIAL_SUPER_ADMIN_EMAIL>');`;
+-- Live DB (Migration 003 1-arg signature):
+SELECT public.initialize_first_super_admin('<TARGET_AUTH_USER_UUID>'::uuid);
+-- After Migration 009 is applied (2-arg signature):
+-- SELECT public.initialize_first_super_admin('<TARGET_AUTH_USER_UUID>'::uuid, '<INITIAL_SUPER_ADMIN_EMAIL>');`;
 
 export function AdminRolesSection({
   lang,

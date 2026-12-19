@@ -182,3 +182,148 @@ test('Production Configuration & Canonical Identity: canonical domain dpfashion.
   assert.equal(isMockFallbackAllowed(env, 'www.dpfashion.com'), false);
   assert.equal(isMockFallbackAllowed(env, 'localhost'), false); // production environment fails closed on localhost
 });
+
+test('Foundation Recovery: GET /api/admin/verify returns exact role & permissions and enforces 401/403', async () => {
+  const env = makeEnv();
+  const anonRes = await handleWorkerRequest(
+    new Request('https://dpfashion.com/api/admin/verify', { method: 'GET' }),
+    env
+  );
+  assert.equal(anonRes.status, 401);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const authHeader =
+      init?.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)
+        ? String((init.headers as Record<string, string>).Authorization || '')
+        : '';
+    if (u.pathname === '/auth/v1/user') {
+      if (authHeader.includes('super-jwt')) {
+        return Response.json({ id: 'uid-super', email: 'owner@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      }
+      if (authHeader.includes('ops-jwt')) {
+        return Response.json({ id: 'uid-ops', email: 'ops@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      }
+      return Response.json({ id: 'uid-cust', email: 'buyer@example.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+    }
+    if (u.pathname === '/rest/v1/admins') {
+      if (u.search.includes('uid=eq.uid-super')) return Response.json([{ uid: 'uid-super', role: 'super_admin' }]);
+      if (u.search.includes('uid=eq.uid-ops')) return Response.json([{ uid: 'uid-ops', role: 'admin' }]);
+      return Response.json([]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const custRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer cust-jwt' },
+      }),
+      env
+    );
+    assert.equal(custRes.status, 403);
+
+    const opsRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ops-jwt' },
+      }),
+      env
+    );
+    assert.equal(opsRes.status, 200);
+    const opsJson = (await opsRes.json()) as { role?: string; permissions?: string[]; isAdmin?: boolean };
+    assert.equal(opsJson.isAdmin, true);
+    assert.equal(opsJson.role, 'admin');
+    assert.ok(Array.isArray(opsJson.permissions) && !opsJson.permissions.includes('*'));
+
+    const superRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/admin/verify', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer super-jwt' },
+      }),
+      env
+    );
+    assert.equal(superRes.status, 200);
+    assert.equal(superRes.headers.get('Cache-Control'), 'private, no-store');
+    const superJson = (await superRes.json()) as { role?: string; permissions?: string[]; source?: string };
+    assert.equal(superJson.role, 'super_admin');
+    assert.deepEqual(superJson.permissions, ['*']);
+    assert.equal(superJson.source, 'admins');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Foundation Recovery: POST /api/db/reconcile is super_admin-only and strictly read-only', async () => {
+  const env = makeEnv();
+  const anonRes = await handleWorkerRequest(
+    new Request('https://dpfashion.com/api/db/reconcile', { method: 'POST' }),
+    env
+  );
+  assert.equal(anonRes.status, 401);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const authHeader =
+      init?.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)
+        ? String((init.headers as Record<string, string>).Authorization || '')
+        : '';
+    if (u.pathname === '/auth/v1/user') {
+      if (authHeader.includes('super-jwt')) {
+        return Response.json({ id: 'uid-super', email: 'owner@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      }
+      return Response.json({ id: 'uid-ops', email: 'ops@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+    }
+    if (u.pathname === '/rest/v1/admins' && u.search.includes('uid=eq.uid-super')) {
+      return Response.json([{ uid: 'uid-super', role: 'super_admin' }]);
+    }
+    if (u.pathname === '/rest/v1/admins' && u.search.includes('uid=eq.uid-ops')) {
+      return Response.json([{ uid: 'uid-ops', role: 'admin' }]);
+    }
+    if (u.pathname.startsWith('/rest/v1/rpc/')) {
+      return Response.json({ ok: true });
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const opsRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/db/reconcile', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ops-jwt' },
+      }),
+      env
+    );
+    assert.equal(opsRes.status, 403);
+
+    const superRes = await handleWorkerRequest(
+      new Request('https://dpfashion.com/api/db/reconcile', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer super-jwt',
+        },
+        body: JSON.stringify({ mode: 'dry_run' }),
+      }),
+      env
+    );
+    assert.equal(superRes.status, 200);
+    const json = (await superRes.json()) as {
+      ok?: boolean;
+      readOnly?: boolean;
+      mode?: string;
+      migration010ColumnsReady?: boolean;
+      driftNotes?: string[];
+    };
+    assert.equal(json.ok, true);
+    assert.equal(json.readOnly, true);
+    assert.equal(json.mode, 'dry_run');
+    assert.equal(json.migration010ColumnsReady, true);
+    assert.deepEqual(json.driftNotes, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

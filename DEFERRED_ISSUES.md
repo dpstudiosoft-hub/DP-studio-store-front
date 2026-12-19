@@ -25,79 +25,81 @@
 
 ---
 
-## DEF-01 · Phase 2 — Apply Migration `009_super_admin_bootstrap_hardening.sql` to Live Supabase
+## DEF-01 · Phase 2 — Migration `009_super_admin_bootstrap_hardening.sql` (Live DB Verified · Staged Only)
 
-- **ID & Phase:** `DEF-01` · Phase 2 (Database & Drift Readiness)
-- **Affected Files / DB Objects:** `supabase/migrations/009_super_admin_bootstrap_hardening.sql`, `public.initialize_first_super_admin(...)`, `workers/adminApi.ts`
-- **Why Deferred / Blocked:** Live Supabase SQL execution is intentionally blocked in this run (`tyeebvrgypbjcuivyezz`). Inspection shows `supabase/migrations/009_super_admin_bootstrap_hardening.sql` defines `public.initialize_first_super_admin(p_uid text, p_expected_email text DEFAULT NULL)` (2-arg), whereas `008_enterprise_hardening_and_rbac.sql` defined the 1-arg `public.initialize_first_super_admin(p_uid text)`. `workers/adminApi.ts` already invokes the 2-arg signature when bootstrapping the first super admin.
-- **Safe Current Behavior:** If `009` has not yet been applied to live Supabase, the bootstrap endpoint (`POST /api/admin/bootstrap-super-admin`) will fail cleanly with an RPC parameter error rather than elevating an unverified account, and existing super admin accounts remain unaffected.
-- **Exact Question for Owner:** Please run `docs/db-reconciliation/01_verify_live_drift.sql` in the Supabase SQL Editor for project `tyeebvrgypbjcuivyezz` and confirm if `009_super_admin_bootstrap_hardening.sql` (and optional Worker secret `BOOTSTRAP_SUPER_ADMIN_EMAIL`) should now be applied in live Supabase?
+- **ID & Phase:** `DEF-01` · Phase 2 (Database & Drift Readiness) · **Status:** `STAGED IN REPO (DO NOT EXECUTE YET)`
+- **Affected Files / DB Objects:** `supabase/migrations/009_super_admin_bootstrap_hardening.sql`, `public.initialize_first_super_admin(p_uid uuid)` (live), `workers/adminApi.ts`
+- **Live Verification & Current State:** Owner verified live Supabase (`tyeebvrgypbjcuivyezz`) already has **2 `super_admin` accounts** active and retains the 1-arg `public.initialize_first_super_admin(p_uid uuid)` signature from Migration `003`. Because `admins` is already populated, first-admin bootstrap is closed in production.
+- **Safe Current Behavior:** `supabase/migrations/009_super_admin_bootstrap_hardening.sql` remains staged in the repository without altering live DB objects. Existing `super_admin` and `admin` workflows remain unaffected, and unauthenticated or duplicate bootstrap calls cannot elevate accounts while `admins` rows already exist.
+- **Next Action (Deferred):** Apply `009_super_admin_bootstrap_hardening.sql` (and optionally set `BOOTSTRAP_SUPER_ADMIN_EMAIL`) only during a scheduled DB migration window if aligning live RPC signatures with `workers/adminApi.ts`.
 
 ---
 
 ## DEF-02 · Phase 2 — Reconcile Remote-Only Migration `20261215074230_security_hardening_trigger_functions`
 
-- **ID & Phase:** `DEF-02` · Phase 2 (Database & Drift Readiness)
+- **ID & Phase:** `DEF-02` · Phase 2 (Database & Drift Readiness) · **Status:** `DEFERRED`
 - **Affected Files / DB Objects:** Live `supabase_migrations.schema_migrations` row `20261215074230_security_hardening_trigger_functions`, trigger functions (`handle_updated_at`, `normalize_email_logs`, `prevent_audit_log_mutation`), and `supabase/migrations/`
-- **Why Deferred / Blocked:** Remote migration history contains `20261215074230_security_hardening_trigger_functions` which is missing from the local `supabase/migrations/` folder (`001`–`009`). Live database inspection is required to extract its exact SQL definition before committing a tracking SQL file to Git.
-- **Safe Current Behavior:** No existing local migration (`001`–`008`) was altered or reordered, and `docs/db-reconciliation/01_verify_live_drift.sql` provides read-only `SELECT` queries to inspect the live trigger definitions and `search_path` settings without modifying production.
-- **Exact Question for Owner:** After running `docs/db-reconciliation/01_verify_live_drift.sql` in Supabase SQL Editor, can you paste the returned `20261215074230` trigger definitions so we can record a matching non-destructive file in `supabase/migrations/`?
+- **Why Deferred / Blocked:** Remote migration history contains `20261215074230_security_hardening_trigger_functions` which is missing from the local `supabase/migrations/` folder (`001`–`009`). Live SQL definition capture is required before committing a matching tracking file to Git.
+- **Safe Current Behavior:** No existing local migration (`001`–`008`) was altered or reordered, and `docs/db-reconciliation/01_verify_live_drift.sql` provides read-only `SELECT` diagnostics to extract the live function definitions safely.
+- **Exact Question for Owner:** Whenever convenient, can you share the output from `docs/db-reconciliation/01_verify_live_drift.sql` for `20261215074230` so we can record a matching non-destructive file in `supabase/migrations/`?
 
 ---
 
-## DEF-03 · Phase 3 — Risky Technical `fuglu` Aliases (Storage Bucket, SQL Helpers, Headers, Realtime Channel, Order Prefix)
+## DEF-03 · Phase 3 — Internal `fuglu` Identifiers Locked Permanently as Backward-Compatible Aliases
 
-- **ID & Phase:** `DEF-03` · Phase 3 (Clean Modularization & Fuglu Branding Alignment)
+- **ID & Phase:** `DEF-03` · Phase 3 (Clean Modularization & Fuglu Branding Alignment) · **Status:** `RESOLVED (PERMANENT INTERNAL ALIASES)`
 - **Affected Files / DB Objects:**
-  - Storage bucket & RLS policies: `'fuglu-media'` in `001_init_schema.sql`, `006_security_and_consistency_hardening.sql`, `008_enterprise_hardening_and_rbac.sql`, `workers/mediaPipeline.ts`, `src/lib/supabaseStorage.ts`
-  - SQL function: `public.is_fuglu_admin()` in `001_init_schema.sql` (and any dependent RLS policies)
+  - Storage bucket & RLS policies: `'fuglu-media'` (`001_init_schema.sql`, `006_security_and_consistency_hardening.sql`, `008_enterprise_hardening_and_rbac.sql`, `workers/mediaPipeline.ts`, `src/lib/supabaseStorage.ts`)
+  - SQL function: `public.is_fuglu_admin()` (`001_init_schema.sql`)
   - Applied migration filename: `supabase/migrations/002_fuglu_master_enhancements.sql`
-  - Cache response header: `X-Fuglu-Cache` in `workers/index.ts`
-  - Realtime channel name: `.channel('fuglu-live-stock')` in `src/lib/supabaseService.ts`
-  - Legacy order prefix regex `/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/` in `workers/ordersApi.ts` and `src/components/InfoPages.tsx`
-  - Security blocklist entry: `'fuglucollection.com'` in `src/lib/mockAccess.ts` & `workers/mockFallback.ts`
-- **Why Deferred / Blocked:** Renaming live Supabase Storage bucket `'fuglu-media'`, SQL helper `public.is_fuglu_admin()`, or applied migration `002_fuglu_master_enhancements.sql` requires coordinated database migration, object URL backfilling, and live policy cutover; removing `FC-` prefix regex would break tracking/invoices for historical orders. Zero customer-facing `"Fuglu Collection"` copy remains in the storefront UI.
-- **Safe Current Behavior:** All customer-facing titles, meta tags, invoices, emails, and UI labels present **DP Fashion** (`DP-YYYY-NNNNN` for all new orders), while live Storage URLs, RLS helpers, historical `FC-` lookup compatibility, and `'fuglucollection.com'` mock guardrails continue operating cleanly without breakage.
-- **Exact Question for Owner:** Should we keep `'fuglu-media'`, `is_fuglu_admin()`, `002_fuglu_master_enhancements.sql`, and historical `FC-` order lookup permanently as backward-compatible internal identifiers, or schedule a separate maintenance window to migrate media objects to a `dp-fashion-media` bucket?
+  - Cache response header: `X-Fuglu-Cache` (`workers/index.ts`)
+  - Realtime channel name: `.channel('fuglu-live-stock')` (`src/lib/supabaseService.ts`)
+  - Legacy order prefix regex: `/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/` (`workers/ordersApi.ts`, `src/components/InfoPages.tsx`)
+  - Security blocklist entry: `'fuglucollection.com'` (`src/lib/mockAccess.ts`, `workers/mockFallback.ts`)
+- **Resolution Decision:** Owner confirmed all internal `fuglu` technical identifiers listed above are to remain **permanently as backward-compatible internal aliases** to protect live storage URLs, RLS helpers, historical `FC-` order lookups, and applied migrations.
+- **Safe Current Behavior:** Zero customer-facing `"Fuglu Collection"` branding remains in UI/SEO/emails/invoices (all customer-facing output uses **DP Fashion** and `DP-YYYY-NNNNN` for new orders), while internal aliases remain stable with zero migration risk.
+- **Next Action:** None required (`RESOLVED`).
 
 ---
 
-## DEF-04 · Phase 1 & Phase 5 — Legacy Docs Alignment (`DPFASHION_PROJECT_CONSTITUTION.md` Divergence) & Shadowed `public/robots.txt`
+## DEF-04 · Phase 1 & Phase 5 — Quarantined Legacy Docs, Dynamic `robots.txt` & Constitution Alignment
 
-- **ID & Phase:** `DEF-04` · Phase 1 / Phase 5 (Documentation & Routing Consistency)
-- **Affected Files / DB Objects:** `DPFASHION_PROJECT_CONSTITUTION.md`, `blueprint.md`, `security_spec.md`, `walkthrough.md`, `setup-instructions/05-backup-recovery-and-r2-guide.txt`, `public/robots.txt` vs `wrangler.jsonc` (`run_worker_first`)
-- **Why Deferred / Blocked:**
-  1. `DPFASHION_PROJECT_CONSTITUTION.md` contains conflicting instructions vs `DP-FASHION-EXECUTION-MASTER-v1.4.md` (e.g., Bank Transfer DEC-02/03 and swapped Agent A / Agent B labels). Per Section 0 of `DP-FASHION-EXECUTION-MASTER-v1.4.md`, v1.4 is authoritative, so `DPFASHION_PROJECT_CONSTITUTION.md` was left untouched rather than silently rewritten.
-  2. `public/robots.txt` exists in static `public/` while `wrangler.jsonc` routes `/robots.txt` through `workers/index.ts` via `run_worker_first` (`buildRobotsTxt`). Deleting static files was avoided per Phase 1 non-deletion rules.
-- **Safe Current Behavior:** `CheckoutModal.tsx`, `workers/ordersApi.ts`, `workers/agentA.ts`, `workers/agentB.ts`, and `AdminAgentSection.tsx` strictly follow Architecture Freeze v1.4 (no Bank Transfer; Agent A = CMS, Agent B = Customer Support), and Cloudflare Workers dynamically serves `/robots.txt` with `Disallow` rules for staging/admin routes.
-- **Exact Question for Owner:** Would you like us to quarantine `blueprint.md`, `security_spec.md`, `walkthrough.md`, and remove `public/robots.txt` (since `workers/index.ts` serves `/robots.txt`), and update `DPFASHION_PROJECT_CONSTITUTION.md` to match v1.4?
+- **ID & Phase:** `DEF-04` · Phase 1 / Phase 5 (Documentation & Routing Consistency) · **Status:** `RESOLVED`
+- **Affected Files / DB Objects:**
+  - Quarantined into `_legacy_quarantine/`: `blueprint.md`, `security_spec.md`, `walkthrough.md`
+  - Removed static file: `public/robots.txt` (now served exclusively via `workers/index.ts` -> `buildRobotsTxt`)
+  - Updated canonical reference: `DPFASHION_PROJECT_CONSTITUTION.md` (Agent A = CMS Operations, Agent B = Customer Support, Bank Transfer deferred, private MFS receipt & R2 backup alignment)
+- **Action Taken:** Legacy docs were quarantined into `_legacy_quarantine/`, static `public/robots.txt` was removed, and `DPFASHION_PROJECT_CONSTITUTION.md` now matches Architecture Freeze v1.4 cleanly.
+- **Next Action:** None required (`RESOLVED`).
 
 ---
 
 ## DEF-05 · Phase 4 — Production Runtime Secrets & Turnstile Enforcement Readiness
 
-- **ID & Phase:** `DEF-05` · Phase 4 (Security & Integration Credentials)
-- **Affected Files / DB Objects:** `wrangler.jsonc`, `.env` / Cloudflare Worker Secrets (`TURNSTILE_SECRET_KEY`, `VITE_TURNSTILE_SITE_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`, `SSLCZ_STORE_ID`, `SSLCZ_STORE_PASSWD`, `GEMINI_API_KEY`, `META_CAPI_ACCESS_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`, `ALLOWED_ORIGINS`)
-- **Why Deferred / Blocked:** Live secrets cannot be read or provisioned from the workspace sandbox; `ENABLE_MOCK_FALLBACK` must remain `"false"` in production.
-- **Safe Current Behavior:** Production hosts fail closed cleanly: `ENABLE_MOCK_FALLBACK` defaults to `"false"`, missing Turnstile/Service Role/SSLCommerz/Resend secrets return explicit `503`/disabled statuses without silent fake success, and `CheckoutModal.tsx` disables the online card payment option unless SSLCommerz credentials are configured.
-- **Exact Question for Owner:** Which production secrets are currently set in Cloudflare Worker (`dp-studio-store-front`) and Vite build environment (especially `VITE_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `RESEND_API_KEY`, and `SSLCZ_STORE_ID`), and are you ready to enable SSLCommerz live/sandbox keys?
+- **ID & Phase:** `DEF-05` · Phase 4 (Security & Integration Credentials) · **Status:** `DEFERRED (OWNER CLOUDFLARE SECRETS)`
+- **Affected Files / DB Objects:** `wrangler.jsonc`, Cloudflare Worker Secrets (`TURNSTILE_SECRET_KEY`, `VITE_TURNSTILE_SITE_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`, `SSLCZ_STORE_ID`, `SSLCZ_STORE_PASSWD`, `GEMINI_API_KEY`, `META_CAPI_ACCESS_TOKEN`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_URL`, `ALLOWED_ORIGINS`)
+- **Why Deferred / Blocked:** Live secrets are managed by the owner in Cloudflare Worker / build settings; `ENABLE_MOCK_FALLBACK` remains `"false"` in production.
+- **Safe Current Behavior:** Production hosts fail closed cleanly: missing Turnstile/Service Role/SSLCommerz/Resend secrets return explicit `503`/disabled states without silent fake success, and `CheckoutModal.tsx` blocks online card checkout unless SSLCommerz credentials are configured.
+- **Exact Question for Owner:** Which production secrets are currently configured on Worker `dp-studio-store-front` (especially `VITE_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `RESEND_API_KEY`, and `SSLCZ_STORE_ID`), and are you ready to enable SSLCommerz live/sandbox keys?
 
 ---
 
 ## DEF-06 · Phase 4 — Optional Manual Payment Screenshot / Receipt Evidence Upload
 
-- **ID & Phase:** `DEF-06` · Phase 4 (Payments & Non-Public Evidence Boundaries)
-- **Affected Files / DB Objects:** `docs/db-reconciliation/02_draft_manual_payment_evidence_forward.sql`, `orders.payment_proof_path`, Supabase Storage bucket `order-payment-proofs`, `src/components/CheckoutModal.tsx`, `workers/ordersApi.ts`
-- **Why Deferred / Blocked:** Architecture Freeze v1.4 requires manual MFS (`bkash | nagad | rocket`) Transaction ID (`paymentReference`) to be mandatory and receipt screenshot uploads to be optional and stored **non-publicly** (never in public `fuglu-media`). Creating the private bucket (`order-payment-proofs`) and column `orders.payment_proof_path` requires live DB migration approval.
-- **Safe Current Behavior:** `CheckoutModal.tsx` enforces mandatory Transaction ID entry for `bkash`/`nagad`/`rocket`, displays a clear bilingual transparency note explaining receipt upload is gated behind private storage, `ordersApi.ts` marks manual orders `manual_unverified` separately from fulfillment `status`, and `docs/db-reconciliation/02_draft_manual_payment_evidence_forward.sql` provides the ready-to-review forward-only draft DDL.
-- **Exact Question for Owner:** Do you approve applying `docs/db-reconciliation/02_draft_manual_payment_evidence_forward.sql` to create the private `order-payment-proofs` bucket and `orders.payment_proof_path` column so we can wire signed Worker evidence uploads/previews in the next release?
+- **ID & Phase:** `DEF-06` · Phase 4 (Payments & Non-Public Evidence Boundaries) · **Status:** `CODE COMPLETE · AWAITING LIVE SQL 010`
+- **Affected Files / DB Objects:** `supabase/migrations/010_manual_payment_evidence.sql`, `docs/db-reconciliation/03_storage_bucket_hardening.sql`, `orders.payment_proof_path` / `payment_verified_by` / `payment_verified_at` / `payment_rejection_reason`, Storage bucket `order-payment-proofs`, `src/components/CheckoutModal.tsx`, `src/components/admin/AdminOrdersSection.tsx`, `src/components/CustomerPortal.tsx`, `workers/ordersApi.ts`, `workers/adminApi.ts`, `workers/mediaPipeline.ts`
+- **Action Taken:** Application code is implemented end-to-end (optional JPEG/PNG/WebP screenshot upload at checkout with magic-byte validation, private non-public Storage uploads, authenticated admin & customer proof viewer routes, TrxID guidance, customer-linked inspection, and strict pre-dispatch gate requiring `paymentVerificationStatus === 'verified'` before shipping/delivering MFS/card orders).
+- **Safe Current Behavior Until SQL 010 Applied:** If a live order attaches a receipt screenshot before `010_manual_payment_evidence.sql` is executed on Supabase, checkout validates and places the order cleanly with `TrxID` and logs a non-blocking `paymentProofWarning` rather than dropping the order.
+- **Exact Question for Owner:** Execute `supabase/migrations/010_manual_payment_evidence.sql` and `docs/db-reconciliation/03_storage_bucket_hardening.sql` in Supabase SQL Editor when ready to activate live private receipt persistence in `order-payment-proofs`.
 
 ---
 
 ## DEF-07 · Phase 4 — Cloudflare R2 Bucket & Scheduled Backup Runner Provisioning
 
-- **ID & Phase:** `DEF-07` · Phase 4 (Offsite Backups & Disaster Recovery)
-- **Affected Files / DB Objects:** `docs/backup-runner-contract.md`, external GitHub Actions workflow / CLI runner, Cloudflare R2 bucket (`dp-fashion-backups`)
-- **Why Deferred / Blocked:** Provisioning a private Cloudflare R2 bucket, S3 API tokens, `SUPABASE_DB_URL`, and `BACKUP_ENCRYPTION_PASSPHRASE` requires owner Cloudflare/Supabase credentials outside the workspace sandbox.
-- **Safe Current Behavior:** Synchronous ZIP bundling is explicitly excluded from `workers/index.ts` and `workers/adminApi.ts` (avoiding Cloudflare Worker timeouts/memory exhaustion), and `docs/backup-runner-contract.md` defines the exact encrypted `pg_dump` + Storage sync + monthly restore drill contract.
-- **Exact Question for Owner:** Once you create the private `dp-fashion-backups` R2 bucket and generate scoped S3 credentials, would you like us to add the scheduled `.github/workflows/offsite-backup.yml` runner implementing `docs/backup-runner-contract.md`?
+- **ID & Phase:** `DEF-07` · Phase 4 (Offsite Backups & Disaster Recovery) · **Status:** `WORKFLOW READY · AWAITING OWNER R2 & SECRETS`
+- **Affected Files / DB Objects:** `docs/backup-runner-contract.md`, `.github/workflows/offsite-backup.yml`, `.github/workflows/ci.yml`, Cloudflare R2 bucket (`dp-fashion-backups`)
+- **Action Taken:** Added manual `.github/workflows/offsite-backup.yml` (`workflow_dispatch`) implementing encrypted `pg_dump`, authenticated Supabase Storage mirroring (`fuglu-media` + `order-payment-proofs`), `manifest.json` + `SHA256SUMS`, and private R2 upload, alongside `.github/workflows/ci.yml`.
+- **Why Still Deferred Live:** Executing `.github/workflows/offsite-backup.yml` requires the owner to provision the private `dp-fashion-backups` R2 bucket and configure GitHub repository secrets (`SUPABASE_DB_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `BACKUP_ENCRYPTION_PASSPHRASE`).
+- **Exact Question for Owner:** Once the private `dp-fashion-backups` R2 bucket and GitHub Actions secrets are configured, dispatch `.github/workflows/offsite-backup.yml` (`dry_run: true` first) to verify offsite backups.
+
+

@@ -1,8 +1,16 @@
 import { phonesMatchForTracking } from './agentB';
 import { purgeStorefrontCaches } from './cacheHelper';
 import { dispatchTransactionalEmail } from './emailService';
+import {
+  decodeAndValidateBase64Image,
+  detectImageSignatureAndDimensions,
+  fetchPrivatePaymentProof,
+  uploadPrivatePaymentProof,
+  type ParsedImageSignature,
+} from './mediaPipeline';
+import { resolvePaymentAdapter } from './payments';
 import { buildOrderInvoicePdfBytes } from './pdfInvoice';
-import { getSslCommerzConfigStatus, initiateSslCommerzSession } from './sslcommerz';
+import { getSslCommerzConfigStatus } from './sslcommerz';
 import {
   hasSupabaseServiceRole,
   isMockAuthUser,
@@ -11,6 +19,7 @@ import {
   resolveRequestMockHostname,
   supabaseRestGetOne,
   supabaseRestSelect,
+  supabaseRestUpdate,
   supabaseRestUpsert,
   supabaseServiceRpc,
   verifySupabaseToken,
@@ -25,6 +34,7 @@ import {
   resolveColorHex,
   type Category,
   type Order,
+  type PaymentMethod,
   type ProductColorOption,
   type ProductVariant,
   type PromoCode,
@@ -213,7 +223,7 @@ export async function handleOrderPlace(
     );
   }
 
-  const body = (await request.json().catch(() => ({}))) as {
+  let body: {
     customerName?: string;
     customerPhone?: string;
     customerEmail?: string;
@@ -222,6 +232,8 @@ export async function handleOrderPlace(
     shippingZone?: string;
     paymentMethod?: string;
     paymentReference?: string;
+    paymentProofDataUrl?: string;
+    paymentProofBase64?: string;
     notes?: string;
     promoCode?: string;
     idempotencyKey?: string;
@@ -237,7 +249,36 @@ export async function handleOrderPlace(
       promoPageId?: string;
       unitPriceBDT?: number;
     }>;
-  };
+  } = {};
+
+  let multipartProofFile: File | null = null;
+  const contentType = (request.headers.get('Content-Type') || '').toLowerCase();
+  if (contentType.includes('multipart/form-data')) {
+    const form = await request.formData().catch(() => null);
+    if (!form) {
+      return Response.json(
+        { error: 'Invalid multipart checkout payload.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    const payloadRaw = form.get('payload');
+    if (typeof payloadRaw === 'string') {
+      try {
+        body = JSON.parse(payloadRaw) as typeof body;
+      } catch {
+        return Response.json(
+          { error: 'Invalid JSON payload field in multipart request.' },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+    }
+    const fileField = form.get('paymentProof');
+    if (fileField instanceof File && fileField.size > 0) {
+      multipartProofFile = fileField;
+    }
+  } else {
+    body = (await request.json().catch(() => ({}))) as typeof body;
+  }
 
   const reqHost = resolveRequestMockHostname(request, env);
   const turnstileCheck = await verifyTurnstileToken(body.turnstileToken, ip, env, reqHost);
@@ -297,6 +338,50 @@ export async function handleOrderPlace(
       { error: basicPaymentValidation.error },
       { status: 400, headers: NO_STORE_HEADERS }
     );
+  }
+
+  // Strictly validate optional Manual MFS payment receipt screenshot BEFORE order creation
+  const isManualMfsMethod =
+    paymentMethod === 'bkash' || paymentMethod === 'nagad' || paymentMethod === 'rocket';
+  let validatedProof: { bytes: Uint8Array; sig: ParsedImageSignature } | null = null;
+  const rawBase64Proof = (body.paymentProofDataUrl || body.paymentProofBase64 || '').trim();
+  if (multipartProofFile) {
+    if (!isManualMfsMethod) {
+      return Response.json(
+        { error: 'Payment receipt upload is only supported for Manual MFS payments.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    if (multipartProofFile.size <= 0 || multipartProofFile.size > 5 * 1024 * 1024) {
+      return Response.json(
+        { error: 'Payment receipt image must be between 1 byte and 5 MB.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    const bytes = new Uint8Array(await multipartProofFile.arrayBuffer());
+    const sig = detectImageSignatureAndDimensions(bytes);
+    if (!sig) {
+      return Response.json(
+        {
+          error:
+            'Invalid or unsupported receipt image. Only verified JPEG, PNG, or WebP screenshots are accepted.',
+        },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    validatedProof = { bytes, sig };
+  } else if (rawBase64Proof) {
+    if (!isManualMfsMethod) {
+      return Response.json(
+        { error: 'Payment receipt upload is only supported for Manual MFS payments.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    const decoded = decodeAndValidateBase64Image(rawBase64Proof);
+    if (!decoded.ok) {
+      return Response.json({ error: decoded.error }, { status: 400, headers: NO_STORE_HEADERS });
+    }
+    validatedProof = { bytes: decoded.bytes, sig: decoded.sig };
   }
 
   if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) {
@@ -632,6 +717,48 @@ export async function handleOrderPlace(
     placedOrder.invoiceNumber = `INV-${placedOrder.orderNumber}`;
   }
 
+  let paymentProofWarning: string | undefined;
+  if (validatedProof && !rpcRes.data.duplicate) {
+    const uploadRes = await uploadPrivatePaymentProof({
+      bytes: validatedProof.bytes,
+      sig: validatedProof.sig,
+      orderNumber: placedOrder.orderNumber || orderNumber,
+      customerUid: verifiedUid,
+      env,
+    });
+    if (uploadRes.ok) {
+      const proofPatch = await supabaseRestUpdate({
+        table: 'orders',
+        filterQuery: `id=eq.${encodeURIComponent(placedOrder.id || orderId)}`,
+        patch: {
+          payment_proof_path: uploadRes.objectPath,
+          updated_at: new Date().toISOString(),
+        },
+        env,
+      });
+      if (proofPatch.ok) {
+        placedOrder.paymentProofPath = uploadRes.objectPath;
+      } else {
+        logWorkerEvent('warn', 'payment_proof_column_pending', {
+          orderNumber: placedOrder.orderNumber,
+          error: proofPatch.error,
+        });
+        paymentProofWarning =
+          'Order and TrxID were saved, but attaching receipt proof awaits Migration 010 schema activation.';
+      }
+    } else {
+      logWorkerEvent('warn', 'payment_proof_storage_pending', {
+        orderNumber: placedOrder.orderNumber,
+        status: uploadRes.status,
+        bucketMissing: uploadRes.bucketMissing,
+        error: uploadRes.error,
+      });
+      paymentProofWarning = uploadRes.bucketMissing
+        ? 'Order and TrxID were saved, but private receipt storage awaits Migration 010 setup.'
+        : 'Order and TrxID were saved, though the optional receipt screenshot upload could not be completed.';
+    }
+  }
+
   const appOrigin = resolveCanonicalAppOrigin(request.url, env.APP_URL);
 
   if (placedOrder.customerEmail && !rpcRes.data.duplicate) {
@@ -649,10 +776,12 @@ export async function handleOrderPlace(
     orderNumber: placedOrder.orderNumber,
     duplicate: Boolean(rpcRes.data.duplicate),
     totalBDT: placedOrder.totalBDT,
+    hasPaymentProof: Boolean(placedOrder.paymentProofPath),
   });
 
   if (paymentMethod === 'card' && sslczStatus.configured) {
-    const sessionRes = await initiateSslCommerzSession({
+    const adapter = resolvePaymentAdapter(paymentMethod as PaymentMethod);
+    const sessionRes = await adapter.initiatePayment({
       order: placedOrder,
       appOrigin,
       env,
@@ -672,7 +801,7 @@ export async function handleOrderPlace(
         ok: true,
         order: placedOrder,
         gatewayUrl: sessionRes.gatewayUrl,
-        paymentGateway: 'sslcommerz',
+        paymentGateway: sessionRes.paymentGateway || 'sslcommerz',
         tranId: sessionRes.tranId,
       },
       { status: rpcRes.data.duplicate ? 200 : 201, headers: NO_STORE_HEADERS }
@@ -680,9 +809,110 @@ export async function handleOrderPlace(
   }
 
   return Response.json(
-    { ok: true, order: placedOrder },
+    {
+      ok: true,
+      order: placedOrder,
+      ...(paymentProofWarning ? { paymentProofWarning } : {}),
+    },
     { status: rpcRes.data.duplicate ? 200 : 201, headers: NO_STORE_HEADERS }
   );
+}
+
+export async function handleCustomerPaymentProofDownload(
+  request: Request,
+  env: WorkerEnv,
+  routeOrderNumber?: string
+): Promise<Response> {
+  if (!hasSupabaseServiceRole(env)) {
+    return Response.json(
+      { error: 'Payment proof lookup requires server database credentials.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  let orderNumber = (routeOrderNumber || '').trim().toUpperCase();
+  let phone = '';
+  if (request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      orderNumber?: string;
+      phone?: string;
+    };
+    if (body.orderNumber) orderNumber = body.orderNumber.trim().toUpperCase();
+    phone = (body.phone || '').trim();
+  }
+
+  if (!/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber)) {
+    return Response.json(
+      { error: 'Valid order number (e.g. DP-2026-10421) is required.' },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const reqHost = resolveRequestMockHostname(request, env);
+  const authHeader = request.headers.get('Authorization');
+  const authUser = authHeader
+    ? await verifySupabaseToken(authHeader, env, reqHost).catch(() => null)
+    : null;
+
+  let row: Record<string, unknown> | null = null;
+  try {
+    row = await supabaseRestGetOne(
+      'orders',
+      `order_number=eq.${encodeURIComponent(orderNumber)}&select=order_number,customer_uid,customer_phone,payment_proof_path`,
+      env
+    );
+  } catch {
+    return Response.json(
+      { error: 'Order database is temporarily unavailable.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (!row) {
+    return Response.json({ error: 'Order not found.' }, { status: 404, headers: NO_STORE_HEADERS });
+  }
+
+  const matchesUid = Boolean(
+    authUser &&
+      !isMockAuthUser(authUser) &&
+      row.customer_uid &&
+      authUser.uid === String(row.customer_uid)
+  );
+  const matchesPhone =
+    phone.replace(/\D+/g, '').length >= 6 &&
+    phonesMatchForTracking(phone, String(row.customer_phone || ''));
+
+  if (!matchesUid && !matchesPhone) {
+    return Response.json(
+      { error: 'Authorization failed for this payment proof.' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const proofPath = typeof row.payment_proof_path === 'string' ? row.payment_proof_path.trim() : '';
+  if (!proofPath) {
+    return Response.json(
+      { error: 'No payment proof image attached to this order.' },
+      { status: 404, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const proofRes = await fetchPrivatePaymentProof({ objectPath: proofPath, env });
+  if (!proofRes.ok) {
+    return Response.json(
+      { error: proofRes.error },
+      { status: proofRes.status, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  return new Response(proofRes.bytes, {
+    status: 200,
+    headers: {
+      ...NO_STORE_HEADERS,
+      'Content-Type': proofRes.contentType,
+      'Content-Disposition': `inline; filename="DP-Fashion-Proof-${orderNumber}"`,
+    },
+  });
 }
 
 export async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): Promise<Response> {

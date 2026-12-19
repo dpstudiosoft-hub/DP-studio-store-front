@@ -290,7 +290,11 @@ export interface Order {
   totalBDT: number;
   paymentMethod: PaymentMethod;
   paymentReference?: string;
+  paymentProofPath?: string;
   paymentVerificationStatus?: PaymentVerificationStatus;
+  paymentVerifiedBy?: string;
+  paymentVerifiedAt?: string;
+  paymentRejectionReason?: string;
   paymentGateway?: string;
   paymentTxId?: string;
   paidAt?: string;
