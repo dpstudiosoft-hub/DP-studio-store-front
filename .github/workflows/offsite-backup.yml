@@ -81,7 +81,11 @@ jobs:
           const path = require('node:path');
 
           const baseUrl = process.env.SUPABASE_URL.replace(/\/+$/, '');
-          const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY.trim();
+          const authHeaders = {
+            apikey: key,
+            ...(!key.startsWith('sb_') ? { Authorization: `Bearer ${key}` } : {}),
+          };
           const workdir = process.env.WORKDIR;
           const buckets = ['fuglu-media', 'order-payment-proofs'];
 
@@ -92,8 +96,7 @@ jobs:
               const res = await fetch(`${baseUrl}/storage/v1/object/list/${bucket}`, {
                 method: 'POST',
                 headers: {
-                  apikey: key,
-                  Authorization: `Bearer ${key}`,
+                  ...authHeaders,
                   'Content-Type': 'application/json',
                 },
                 body: JSON.stringify({ prefix, limit: 100, offset }),
@@ -125,7 +128,7 @@ jobs:
               for (const objPath of paths) {
                 const res = await fetch(
                   `${baseUrl}/storage/v1/object/authenticated/${bucket}/${objPath.split('/').map(encodeURIComponent).join('/')}`,
-                  { headers: { apikey: key, Authorization: `Bearer ${key}` } }
+                  { headers: authHeaders }
                 );
                 if (!res.ok) continue;
                 const buf = Buffer.from(await res.arrayBuffer());
