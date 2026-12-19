@@ -1,5 +1,5 @@
-export const STOREFRONT_CACHE_URL = 'https://cache.dpstudio.internal/v1/storefront';
-export const AGENT_B_CATALOG_CACHE_URL = 'https://cache.dpstudio.internal/v1/agent-b-catalog';
+export const STOREFRONT_CACHE_URL = 'https://cache.dpfashion.internal/v1/storefront';
+export const AGENT_B_CATALOG_CACHE_URL = 'https://cache.dpfashion.internal/v1/agent-b-catalog';
 
 interface WorkerCacheStorageLike {
   default?: {

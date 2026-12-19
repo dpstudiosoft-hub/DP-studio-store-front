@@ -55,8 +55,11 @@ import {
 } from './lib/metaTracking';
 // TODO: REMOVE BEFORE PRODUCTION
 import {
+  clearStaleMockStorage,
   getMockSessionUser,
   getMockState,
+  isMockUserObject,
+  setLiveSupabaseSessionActive,
   setMockSessionRole,
   subscribeMockSession,
 } from './lib/mockStore';
@@ -322,6 +325,14 @@ export default function App() {
   }, []);
 
   const syncSignedInUser = useCallback(async (user: AppAuthUser | null) => {
+    if (user && !isMockUserObject(user)) {
+      // Clear stale mock session & DB cache so mock mode never intercepts a real Supabase user.
+      setLiveSupabaseSessionActive(true);
+      clearStaleMockStorage();
+    } else if (!user) {
+      setLiveSupabaseSessionActive(false);
+    }
+
     setAuthUser(user);
     if (!user) {
       setCustomer(null);
@@ -366,10 +377,6 @@ export default function App() {
     if (!mockAllowed) {
       setMockSessionRole('none');
     }
-    const initialMock = mockAllowed ? getMockSessionUser() : null;
-    if (initialMock) {
-      void syncSignedInUser(initialMock);
-    }
 
     let hasLiveSupabaseUser = false;
     let unsubSupabase: (() => void) | undefined;
@@ -379,8 +386,14 @@ export default function App() {
         const session = data.session;
         if (session?.user) {
           hasLiveSupabaseUser = true;
-          if (mockAllowed) setMockSessionRole('none');
+          setLiveSupabaseSessionActive(true);
+          clearStaleMockStorage();
           void syncSignedInUser(toAppAuthUser(session.user, session.access_token));
+        } else if (mockAllowed) {
+          const initialMock = getMockSessionUser();
+          if (initialMock) {
+            void syncSignedInUser(initialMock);
+          }
         }
       });
 
@@ -390,15 +403,22 @@ export default function App() {
         }
         if (session?.user) {
           hasLiveSupabaseUser = true;
-          if (mockAllowed) setMockSessionRole('none');
+          setLiveSupabaseSessionActive(true);
+          clearStaleMockStorage();
           void syncSignedInUser(toAppAuthUser(session.user, session.access_token));
         } else {
           hasLiveSupabaseUser = false;
+          setLiveSupabaseSessionActive(false);
           setPasswordRecoveryActive(false);
           void syncSignedInUser(mockAllowed ? getMockSessionUser() : null);
         }
       });
       unsubSupabase = () => authListener.subscription.unsubscribe();
+    } else if (mockAllowed) {
+      const initialMock = getMockSessionUser();
+      if (initialMock) {
+        void syncSignedInUser(initialMock);
+      }
     }
 
     const unsubMock = mockAllowed
@@ -416,6 +436,7 @@ export default function App() {
   }, [syncSignedInUser]);
 
   const handleLogout = useCallback(async () => {
+    setLiveSupabaseSessionActive(false);
     if (isLocalMockModeEnabled()) setMockSessionRole('none');
     await signOutSupabase();
     setAuthUser(null);

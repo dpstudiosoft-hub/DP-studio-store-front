@@ -37,7 +37,7 @@ function createMemoryStorage(initial?: Record<string, string>) {
 }
 
 test('normalizeHostname strips ports, lowercases, and preserves bracketed IPv6', () => {
-  assert.equal(normalizeHostname('DPStudio.COM:443'), 'dpstudio.com');
+  assert.equal(normalizeHostname('DPFashion.COM:443'), 'dpfashion.com');
   assert.equal(normalizeHostname('  localhost:3000 '), 'localhost');
   assert.equal(normalizeHostname('[::1]:3000'), '[::1]');
   assert.equal(normalizeHostname('::1'), '::1');
@@ -47,14 +47,14 @@ test('normalizeHostname strips ports, lowercases, and preserves bracketed IPv6',
 
 test('hostname classification separates known/unknown production hosts from approved dev/preview hosts', () => {
   const prodHosts = [
-    'dpstudio.com',
-    'www.dpstudio.com',
+    'dpfashion.com',
+    'www.dpfashion.com',
     'digitalpointfashion.com',
     'www.digitalpointfashion.com',
-    'fuglucollection.com',
-    'www.fuglucollection.com',
+    'dpfashion.com',
+    'www.dpfashion.com',
     'shop.example.com',
-    'dp-studio-prod.web.app',
+    'dp-fashion-prod.web.app',
     'custom-prod-service.us-central1.run.app',
     '',
     undefined,
@@ -71,10 +71,10 @@ test('hostname classification separates known/unknown production hosts from appr
     '0.0.0.0',
     '::1',
     '[::1]',
-    'pr-18.dpstudio.pages.dev',
+    'pr-18.dpfashion.pages.dev',
     'preview.aistudio.google.com',
     'xyz.googleusercontent.com',
-    'dpstudio.local',
+    'dpfashion.local',
     'ais-dev-abc123.us-west1.run.app',
     'ais-pre-abc123.europe-west1.run.app',
   ];
@@ -85,10 +85,10 @@ test('hostname classification separates known/unknown production hosts from appr
 });
 
 test('custom approvedPreviewHosts rejects wildcards, bare TLDs, and known production hosts', () => {
-  const csv = '*,*.dpstudio.com,com,dpstudio.com,fuglucollection.com,qa-preview.dp-internal.net';
-  assert.equal(isApprovedPreviewHostname('dpstudio.com', csv), false);
-  assert.equal(isApprovedPreviewHostname('sub.dpstudio.com', csv), false);
-  assert.equal(isApprovedPreviewHostname('fuglucollection.com', csv), false);
+  const csv = '*,*.dpfashion.com,com,dpfashion.com,dpfashion.com,qa-preview.dp-internal.net';
+  assert.equal(isApprovedPreviewHostname('dpfashion.com', csv), false);
+  assert.equal(isApprovedPreviewHostname('sub.dpfashion.com', csv), false);
+  assert.equal(isApprovedPreviewHostname('dpfashion.com', csv), false);
   assert.equal(isApprovedPreviewHostname('random.example.com', csv), false);
   assert.equal(isApprovedPreviewHostname('qa-preview.dp-internal.net', csv), true);
   assert.equal(isProductionHostname('qa-preview.dp-internal.net', csv), false);
@@ -102,8 +102,8 @@ test('evaluateFrontendMockAccess strictly blocks production builds and productio
       isProdBuild: false,
       environment: 'development',
       enableMockFallback: 'true',
-      hostname: 'dpstudio.com',
-      approvedPreviewHosts: 'dpstudio.com',
+      hostname: 'dpfashion.com',
+      approvedPreviewHosts: 'dpfashion.com',
     }),
     false
   );
@@ -113,7 +113,7 @@ test('evaluateFrontendMockAccess strictly blocks production builds and productio
       isProdBuild: true,
       environment: 'preview',
       enableMockFallback: 'true',
-      hostname: 'www.dpstudio.com',
+      hostname: 'www.dpfashion.com',
     }),
     false
   );
@@ -145,7 +145,7 @@ test('evaluateFrontendMockAccess strictly blocks production builds and productio
       isProdBuild: true,
       environment: undefined,
       enableMockFallback: 'true',
-      hostname: 'pr-1.dpstudio.pages.dev',
+      hostname: 'pr-1.dpfashion.pages.dev',
     }),
     false
   );
@@ -155,7 +155,7 @@ test('evaluateFrontendMockAccess strictly blocks production builds and productio
       isProdBuild: true,
       environment: 'preview',
       enableMockFallback: 'false',
-      hostname: 'pr-1.dpstudio.pages.dev',
+      hostname: 'pr-1.dpfashion.pages.dev',
     }),
     false
   );
@@ -177,7 +177,7 @@ test('evaluateFrontendMockAccess strictly blocks production builds and productio
       isProdBuild: true,
       environment: 'preview',
       enableMockFallback: 'true',
-      hostname: 'pr-1.dpstudio.pages.dev',
+      hostname: 'pr-1.dpfashion.pages.dev',
     }),
     true
   );

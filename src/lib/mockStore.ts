@@ -104,7 +104,7 @@ export type MockSessionRole = 'none' | 'customer' | 'admin';
 
 export const MOCK_CUSTOMER_USER: MockAuthUser = {
   uid: 'demo-cust-1',
-  email: 'demo@dpstudio.test',
+  email: 'demo@dpfashion.test',
   displayName: 'Nadia Rahman (Test Customer)',
   photoURL: null,
   emailVerified: true,
@@ -114,7 +114,7 @@ export const MOCK_CUSTOMER_USER: MockAuthUser = {
 
 export const MOCK_ADMIN_USER: MockAuthUser = {
   uid: 'demo-admin-1',
-  email: 'admin@dpstudio.test',
+  email: 'admin@dpfashion.test',
   displayName: 'DP Fashion Admin (Test Mode)',
   photoURL: null,
   emailVerified: true,
@@ -161,7 +161,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       customerUid: 'demo-cust-1',
       customerName: 'Nadia Rahman',
       customerPhone: '01711000111',
-      customerEmail: 'demo@dpstudio.test',
+      customerEmail: 'demo@dpfashion.test',
       address: 'House 14, Road 7, Banani',
       city: 'Dhaka',
       shippingZone: 'dhaka',
@@ -230,7 +230,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       customerUid: 'demo-cust-1',
       customerName: 'Nadia Rahman',
       customerPhone: '01711000111',
-      customerEmail: 'demo@dpstudio.test',
+      customerEmail: 'demo@dpfashion.test',
       address: 'House 14, Road 7, Banani',
       city: 'Dhaka',
       shippingZone: 'dhaka',
@@ -310,7 +310,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
         id: 'demo-cust-1',
         uid: 'demo-cust-1',
         name: 'Nadia Rahman',
-        email: 'demo@dpstudio.test',
+        email: 'demo@dpfashion.test',
         phone: '01711000111',
         defaultAddress: 'House 14, Road 7, Banani',
         defaultCity: 'Dhaka',
@@ -320,7 +320,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
     adminAccounts: [
       {
         uid: 'demo-admin-1',
-        email: 'admin@dpstudio.test',
+        email: 'admin@dpfashion.test',
         role: 'super_admin',
         createdAt: isoDaysAgo(14, 9),
       },
@@ -448,8 +448,65 @@ export function resetMockStore(): MockDatabaseState {
 // ==================== MOCK AUTH SESSION HELPERS ====================
 
 let memorySessionRole: MockSessionRole = 'none';
+let liveSupabaseSessionActive = false;
+
+function hasPersistedSupabaseAuthToken(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const ls = window.localStorage;
+    if (!ls || typeof ls.length !== 'number' || typeof ls.key !== 'function') return false;
+    for (let i = 0; i < ls.length; i += 1) {
+      const k = ls.key(i);
+      if (k && /^sb-.*-auth-token$/i.test(k)) {
+        const raw = ls.getItem(k);
+        if (raw && raw.trim() && raw !== 'null') {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // ignore storage access errors
+  }
+  return false;
+}
+
+export function clearStaleMockStorage(): void {
+  memorySessionRole = 'none';
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(MOCK_SESSION_STORAGE_KEY);
+      window.localStorage.removeItem(MOCK_DB_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function setLiveSupabaseSessionActive(active: boolean): void {
+  liveSupabaseSessionActive = active;
+  if (active) {
+    clearStaleMockStorage();
+    sessionListeners.forEach((fn) => fn('none'));
+  }
+}
+
+export function isLiveSupabaseSessionActive(): boolean {
+  return liveSupabaseSessionActive;
+}
 
 export function getMockSessionRole(): MockSessionRole {
+  // Real Supabase sessions always take precedence over any mock/demo session state.
+  if (liveSupabaseSessionActive || hasPersistedSupabaseAuthToken()) {
+    memorySessionRole = 'none';
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(MOCK_SESSION_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    return 'none';
+  }
   if (!isMockStoreRuntimeAllowed()) {
     memorySessionRole = 'none';
     if (typeof window !== 'undefined') {
@@ -483,6 +540,11 @@ export function getMockSessionUser(): MockAuthUser | null {
 }
 
 export function setMockSessionRole(role: MockSessionRole): MockAuthUser | null {
+  if (role !== 'none' && liveSupabaseSessionActive) {
+    memorySessionRole = 'none';
+    sessionListeners.forEach((fn) => fn('none'));
+    return null;
+  }
   if (!isMockStoreRuntimeAllowed()) {
     memorySessionRole = 'none';
     if (typeof window !== 'undefined') {
@@ -1184,12 +1246,12 @@ export function mockUpdateOrderStatus(params: {
     if (o.id !== params.orderId) return o;
     const auditUpdates: Partial<Order> = {};
     if (params.paymentVerificationStatus === 'verified') {
-      auditUpdates.paymentVerifiedBy = 'demo-admin@dpstudio.test';
+      auditUpdates.paymentVerifiedBy = 'demo-admin@dpfashion.test';
       auditUpdates.paymentVerifiedAt = nowIso;
       auditUpdates.paymentRejectionReason = undefined;
       if (!o.paidAt) auditUpdates.paidAt = nowIso;
     } else if (params.paymentVerificationStatus === 'failed') {
-      auditUpdates.paymentVerifiedBy = 'demo-admin@dpstudio.test';
+      auditUpdates.paymentVerifiedBy = 'demo-admin@dpfashion.test';
       auditUpdates.paymentVerifiedAt = nowIso;
       if (cleanReason !== undefined) {
         auditUpdates.paymentRejectionReason = cleanReason || undefined;

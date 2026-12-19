@@ -994,7 +994,7 @@ export const DEFAULT_TRACKING: TrackingConfig = {
 };
 
 export const DEFAULT_AGENT_CONFIG: AgentPlatformConfig = {
-  tenantId: 'dp-studio',
+  tenantId: 'dp-fashion',
   managementMode: 'manual_and_assisted',
   agentA: {
     enabled: true,

@@ -135,7 +135,7 @@ async function handleStorefrontGet(
       status: 200,
       headers: {
         'Cache-Control': 'public, max-age=30, s-maxage=45, stale-while-revalidate=90',
-        'X-Fuglu-Cache': 'HIT',
+        'X-DP-Fashion-Cache': 'HIT',
       },
     });
   }
@@ -198,7 +198,7 @@ async function handleStorefrontGet(
     status: 200,
     headers: {
       'Cache-Control': 'public, max-age=30, s-maxage=45, stale-while-revalidate=90',
-      'X-Fuglu-Cache': 'MISS',
+      'X-DP-Fashion-Cache': 'MISS',
     },
   });
 }

@@ -195,7 +195,7 @@ export async function verifySupabaseToken(
     if (token === 'mock-admin-token' && isMockFallbackAllowed(env, requestHost)) {
       return {
         uid: 'mock-admin-1',
-        email: 'admin@dpstudio.local',
+        email: 'admin@dpfashion.local',
         emailVerified: true,
         accessToken: token,
       };

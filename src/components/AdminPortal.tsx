@@ -337,7 +337,12 @@ export function AdminPortal({
         fetchAdminCustomersPage({ page: 1, limit: 20, authToken: token }),
         fetchAdminTicketsPage({ page: 1, limit: 20, authToken: token }),
         fetchAdminAnalyticsReport({ fromIso: monthStartIso, toIso: todayEndIso, authToken: token }),
-        fetchCurrentAdminRole(authUser.uid, authUser.email || undefined, authUser.emailVerified).catch(() => null),
+        fetchCurrentAdminRole(
+          authUser.uid,
+          authUser.email || undefined,
+          authUser.emailVerified,
+          isMockUserObject(authUser)
+        ).catch(() => null),
         fetchAdminAccounts().catch(() => [] as AdminAccountRecord[]),
         fetchAdminEmailLogs(25).catch(() => [] as EmailLogRecord[]),
       ]);
@@ -1082,7 +1087,14 @@ export function AdminPortal({
     setLoadingAdmins(true);
     try {
       const [roleRes, accountsRes] = await Promise.all([
-        authUser ? fetchCurrentAdminRole(authUser.uid, authUser.email || undefined, authUser.emailVerified) : Promise.resolve(null),
+        authUser
+          ? fetchCurrentAdminRole(
+              authUser.uid,
+              authUser.email || undefined,
+              authUser.emailVerified,
+              isMockUserObject(authUser)
+            )
+          : Promise.resolve(null),
         fetchAdminAccounts(),
       ]);
       setCurrentAdminRole(roleRes);

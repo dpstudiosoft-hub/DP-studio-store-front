@@ -18,8 +18,8 @@ function makeProdEnv(overrides?: Partial<WorkerEnv>): WorkerEnv {
     SUPABASE_URL: 'https://sim.supabase.co',
     SUPABASE_ANON_KEY: 'anon-key',
     SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
-    ALLOWED_ORIGINS: 'https://dpstudio.com',
-    APP_URL: 'https://dpstudio.com',
+    ALLOWED_ORIGINS: 'https://dpfashion.com',
+    APP_URL: 'https://dpfashion.com',
     TURNSTILE_SECRET_KEY: 'turnstile-secret',
     RATE_LIMITER: {
       limit: async () => ({ success: true }),
@@ -29,7 +29,7 @@ function makeProdEnv(overrides?: Partial<WorkerEnv>): WorkerEnv {
 }
 
 test('resolveRequestMockHostname and isMockFallbackAllowed block header spoofing and enforce preview rules', () => {
-  const prodReqSpoofed = new Request('https://dpstudio.com/api/admin/orders', {
+  const prodReqSpoofed = new Request('https://dpfashion.com/api/admin/orders', {
     headers: {
       'X-Forwarded-Host': 'localhost:3000',
       Host: 'localhost:3000',
@@ -40,15 +40,15 @@ test('resolveRequestMockHostname and isMockFallbackAllowed block header spoofing
     ENABLE_MOCK_FALLBACK: 'true',
   };
   const resolvedProd = resolveRequestMockHostname(prodReqSpoofed, devEnv);
-  assert.equal(resolvedProd, 'dpstudio.com');
+  assert.equal(resolvedProd, 'dpfashion.com');
   assert.equal(isMockFallbackAllowed(devEnv, resolvedProd), false);
 
   // Local URL with production forwarded host still fails closed
   const localReqWithProdHeader = new Request('http://localhost:3000/api/storefront', {
-    headers: { 'X-Forwarded-Host': 'dpstudio.com' },
+    headers: { 'X-Forwarded-Host': 'dpfashion.com' },
   });
   const resolvedSpoofProd = resolveRequestMockHostname(localReqWithProdHeader, devEnv);
-  assert.equal(resolvedSpoofProd, 'dpstudio.com');
+  assert.equal(resolvedSpoofProd, 'dpfashion.com');
   assert.equal(isMockFallbackAllowed(devEnv, resolvedSpoofProd), false);
 
   // Unset ENVIRONMENT fails closed on localhost
@@ -61,19 +61,19 @@ test('resolveRequestMockHostname and isMockFallbackAllowed block header spoofing
   assert.equal(
     isMockFallbackAllowed(
       { ENVIRONMENT: 'production', ENABLE_MOCK_FALLBACK: 'true' },
-      'pr-14.dpstudio.pages.dev'
+      'pr-14.dpfashion.pages.dev'
     ),
     false
   );
 
   // Preview environment strictly requires ENABLE_MOCK_FALLBACK='true' and approved host
-  assert.equal(isMockFallbackAllowed({ ENVIRONMENT: 'preview' }, 'pr-14.dpstudio.pages.dev'), false);
+  assert.equal(isMockFallbackAllowed({ ENVIRONMENT: 'preview' }, 'pr-14.dpfashion.pages.dev'), false);
   assert.equal(
-    isMockFallbackAllowed({ ENVIRONMENT: 'preview', ENABLE_MOCK_FALLBACK: 'false' }, 'pr-14.dpstudio.pages.dev'),
+    isMockFallbackAllowed({ ENVIRONMENT: 'preview', ENABLE_MOCK_FALLBACK: 'false' }, 'pr-14.dpfashion.pages.dev'),
     false
   );
   assert.equal(
-    isMockFallbackAllowed({ ENVIRONMENT: 'preview', ENABLE_MOCK_FALLBACK: 'true' }, 'pr-14.dpstudio.pages.dev'),
+    isMockFallbackAllowed({ ENVIRONMENT: 'preview', ENABLE_MOCK_FALLBACK: 'true' }, 'pr-14.dpfashion.pages.dev'),
     true
   );
   assert.equal(
@@ -88,9 +88,9 @@ test('resolveRequestMockHostname and isMockFallbackAllowed block header spoofing
       {
         ENVIRONMENT: 'preview',
         ENABLE_MOCK_FALLBACK: 'true',
-        APPROVED_PREVIEW_HOSTS: 'dpstudio.com,qa-preview.dp-internal.net',
+        APPROVED_PREVIEW_HOSTS: 'dpfashion.com,qa-preview.dp-internal.net',
       },
-      'dpstudio.com'
+      'dpfashion.com'
     ),
     false
   );
@@ -99,7 +99,7 @@ test('resolveRequestMockHostname and isMockFallbackAllowed block header spoofing
       {
         ENVIRONMENT: 'preview',
         ENABLE_MOCK_FALLBACK: 'true',
-        APPROVED_PREVIEW_HOSTS: 'dpstudio.com,qa-preview.dp-internal.net',
+        APPROVED_PREVIEW_HOSTS: 'dpfashion.com,qa-preview.dp-internal.net',
       },
       'qa-preview.dp-internal.net'
     ),
@@ -113,20 +113,20 @@ test('verifySupabaseToken and verifyAdminRole reject mock tokens and mock UIDs i
 
   globalThis.fetch = (async () => {
     fetchCalled = true;
-    return Response.json({ id: 'demo-admin-1', email: 'fake@dpstudio.test', email_confirmed_at: '2026-01-01' });
+    return Response.json({ id: 'demo-admin-1', email: 'fake@dpfashion.test', email_confirmed_at: '2026-01-01' });
   }) as typeof fetch;
 
   try {
     const prodEnvWithMockFlag = makeProdEnv({ ENABLE_MOCK_FALLBACK: 'true' });
 
     // Mock tokens never reach Supabase Auth and fail closed in production
-    assert.equal(await verifySupabaseToken('Bearer mock-admin-token', prodEnvWithMockFlag, 'dpstudio.com'), null);
-    assert.equal(await verifySupabaseToken('Bearer mock-customer-token', prodEnvWithMockFlag, 'dpstudio.com'), null);
+    assert.equal(await verifySupabaseToken('Bearer mock-admin-token', prodEnvWithMockFlag, 'dpfashion.com'), null);
+    assert.equal(await verifySupabaseToken('Bearer mock-customer-token', prodEnvWithMockFlag, 'dpfashion.com'), null);
     assert.equal(await verifySupabaseToken('Bearer mock-admin-token', makeProdEnv(), 'localhost'), null);
     assert.equal(fetchCalled, false);
 
     // Even if Supabase Auth somehow returned a mock UID, block it
-    assert.equal(await verifySupabaseToken('Bearer real-looking-jwt', prodEnvWithMockFlag, 'dpstudio.com'), null);
+    assert.equal(await verifySupabaseToken('Bearer real-looking-jwt', prodEnvWithMockFlag, 'dpfashion.com'), null);
     assert.equal(fetchCalled, true);
 
     // Mock UIDs/tokens never pass verifyAdminRole in production
@@ -134,7 +134,7 @@ test('verifySupabaseToken and verifyAdminRole reject mock tokens and mock UIDs i
       await verifyAdminRole(
         { uid: 'mock-admin-1', emailVerified: true, accessToken: 'mock-admin-token' },
         prodEnvWithMockFlag,
-        'dpstudio.com'
+        'dpfashion.com'
       ),
       null
     );
@@ -178,7 +178,7 @@ test('Worker rejects mock admin tokens on protected routes even with spoofed loc
 
   for (const r of routes) {
     const res = await handleWorkerRequest(
-      new Request(`https://dpstudio.com${r.path}`, {
+      new Request(`https://dpfashion.com${r.path}`, {
         method: r.method,
         headers,
         body: r.body,
@@ -202,7 +202,7 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
     if (u.pathname === '/auth/v1/user') {
       return Response.json({
         id: 'real-admin-uuid',
-        email: 'owner@dpstudio.com',
+        email: 'owner@dpfashion.com',
         email_confirmed_at: '2026-01-01T00:00:00Z',
       });
     }
@@ -230,20 +230,20 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
 
     // 1. /api/storefront fails closed with 503
     const storefrontRes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/storefront'),
+      new Request('https://dpfashion.com/api/storefront'),
       prodOutageEnv
     );
     assert.equal(storefrontRes.status, 503);
 
     const storefrontNoDbRes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/storefront'),
+      new Request('https://dpfashion.com/api/storefront'),
       prodNoSupabaseEnv
     );
     assert.equal(storefrontNoDbRes.status, 503);
 
     // 2. /api/promo/validate ignores mockPromoCodes and fails closed with 503
     const promoRes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/promo/validate', {
+      new Request('https://dpfashion.com/api/promo/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -258,7 +258,7 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
 
     // 3. /api/orders/place returns 503 when Supabase REST fails mid-checkout
     const placeRes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/orders/place', {
+      new Request('https://dpfashion.com/api/orders/place', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -278,7 +278,7 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
 
     // 4. /api/orders/track fails closed with 503
     const trackRes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/orders/track', {
+      new Request('https://dpfashion.com/api/orders/track', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orderNumber: 'FC-2026-10421', phone: '01711000111' }),
@@ -289,7 +289,7 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
 
     // 5. /api/orders/invoice ignores mockOrder and fails closed with 503
     const invoiceRes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/orders/invoice', {
+      new Request('https://dpfashion.com/api/orders/invoice', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -321,7 +321,7 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
 
     // 6. /api/analytics/summary with real admin token fails safely (502/503) on outage (not mock stats)
     const analyticsRes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/analytics/summary', {
+      new Request('https://dpfashion.com/api/analytics/summary', {
         headers: { Authorization: 'Bearer real-admin-jwt' },
       }),
       prodOutageEnv
@@ -332,7 +332,7 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
 
     // 7. /api/agent-a with real admin token returns 503 when GEMINI_API_KEY is missing in prod
     const agentARes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/agent-a', {
+      new Request('https://dpfashion.com/api/agent-a', {
         method: 'POST',
         headers: {
           Authorization: 'Bearer real-admin-jwt',
@@ -346,7 +346,7 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
 
     // 8. /api/agent-b returns 503 on Supabase outage and ignores mockContext
     const agentBRes = await handleWorkerRequest(
-      new Request('https://dpstudio.com/api/agent-b', {
+      new Request('https://dpfashion.com/api/agent-b', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -360,18 +360,18 @@ test('Worker routes fail safely with 503 and zero mock data when Supabase is una
     assert.equal(agentBRes.status, 503);
 
     // 9. loadSeoSnapshot returns empty catalog when Supabase is unavailable in production
-    const seoSnap = await loadSeoSnapshot(prodNoSupabaseEnv, 'dpstudio.com');
+    const seoSnap = await loadSeoSnapshot(prodNoSupabaseEnv, 'dpfashion.com');
     assert.equal(seoSnap.products.length, 0);
     assert.equal(seoSnap.promoPages.length, 0);
     assert.equal(seoSnap.categories.length, 0);
 
     // 10. Direct mockFallback helpers throw if invoked with production context
     assert.throws(
-      () => buildMockAgentAResponse({ action: 'test_connection' }, { env: prodOutageEnv, requestHost: 'dpstudio.com' }),
+      () => buildMockAgentAResponse({ action: 'test_connection' }, { env: prodOutageEnv, requestHost: 'dpfashion.com' }),
       /Mock AI fallback is disabled in production/
     );
     assert.throws(
-      () => buildMockAgentBResponse({ message: 'hi' }, { env: prodOutageEnv, requestHost: 'dpstudio.com' }),
+      () => buildMockAgentBResponse({ message: 'hi' }, { env: prodOutageEnv, requestHost: 'dpfashion.com' }),
       /Mock AI fallback is disabled in production/
     );
   } finally {
@@ -387,7 +387,7 @@ test('Approved development and preview hosts allow local mock endpoints cleanly'
   };
 
   const agentARes = await handleWorkerRequest(
-    new Request('https://pr-42.dpstudio.pages.dev/api/agent-a', {
+    new Request('https://pr-42.dpfashion.pages.dev/api/agent-a', {
       method: 'POST',
       headers: {
         Authorization: 'Bearer mock-admin-token',

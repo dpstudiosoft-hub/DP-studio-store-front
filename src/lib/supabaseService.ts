@@ -43,6 +43,7 @@ import {
 import {
   getMockSessionRole,
   getMockState,
+  isLiveSupabaseSessionActive,
   isMockUserObject,
   mockCreateSupportTicket,
   mockDeleteCategory,
@@ -116,6 +117,8 @@ export function isLocalMockModeEnabled(): boolean {
 }
 
 function shouldUseMockMode(): boolean {
+  // Mock mode is for mock/demo users only. Real Supabase users always use the real database and APIs.
+  if (isLiveSupabaseSessionActive()) return false;
   if (!isLocalMockModeEnabled()) return false;
   return getMockSessionRole() !== 'none' || !isSupabaseConfigured() || !supabase;
 }
@@ -507,12 +510,19 @@ function mergePublicCms(rawCms?: Partial<SiteCMSConfig>): SiteCMSConfig {
 const MOCK_UID_BLOCKLIST = new Set(['demo-admin-1', 'demo-cust-1', 'mock-admin-1']);
 
 export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
-  if (!user || !user.email || !user.uid) return false;
+  if (!user || !user.uid) return false;
+
+  // Mock users only: never let mock identities touch real admin checks
   if (isMockUserObject(user) || MOCK_UID_BLOCKLIST.has(user.uid)) {
     return isLocalMockModeEnabled() && user.uid === 'demo-admin-1';
   }
+
+  // Real Supabase users ALWAYS query the real Supabase database / backend, bypassing mock mode
   if (!supabase) {
-    return false;
+    const serverCheck = await verifyAdminSessionWithBackend(user.accessToken, {
+      forceLive: true,
+    }).catch(() => null);
+    return Boolean(serverCheck?.ok && serverCheck.isAdmin);
   }
   try {
     const { data: uidData, error: uidError } = await supabase
@@ -530,7 +540,7 @@ export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
       }
     }
 
-    if (user.emailVerified) {
+    if (user.email && user.emailVerified) {
       const { data: emailData, error: emailError } = await supabase
         .from('admins')
         .select('uid, email, role')
@@ -547,17 +557,21 @@ export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
       }
     }
 
-    const serverCheck = await verifyAdminSessionWithBackend().catch(() => null);
+    const serverCheck = await verifyAdminSessionWithBackend(user.accessToken, {
+      forceLive: true,
+    }).catch(() => null);
     return Boolean(serverCheck?.ok && serverCheck.isAdmin);
   } catch {
-    const serverCheck = await verifyAdminSessionWithBackend().catch(() => null);
+    const serverCheck = await verifyAdminSessionWithBackend(user.accessToken, {
+      forceLive: true,
+    }).catch(() => null);
     return Boolean(serverCheck?.ok && serverCheck.isAdmin);
   }
 }
 
 export async function ensureAdminRecordAndSeed(user: AppAuthUser): Promise<void> {
-  if (!user.emailVerified) return;
-  if (isMockUserObject(user) || !supabase) return;
+  if (!user || !user.emailVerified) return;
+  if (isMockUserObject(user) || MOCK_UID_BLOCKLIST.has(user.uid) || !supabase) return;
 
   try {
     const { data: existingAdmin } = await supabase
@@ -833,7 +847,7 @@ export function subscribePublicStorefront(callbacks: {
 
   // Subscribe ONLY to stock delta updates so catalog churn never triggers 5-table refetch storms
   const stockChannel = client
-    .channel('fuglu-live-stock')
+    .channel('dp-fashion-live-stock')
     .on(
       'postgres_changes',
       { event: 'UPDATE', schema: 'public', table: 'product_stock' },
@@ -1017,17 +1031,11 @@ export async function fetchAnalyticsTrafficSummary(
 // ---------- Customer Profiles, Checkout & Secure Order Tracking ----------
 
 export async function upsertCustomerProfile(user: AppAuthUser): Promise<CustomerPublic> {
+  // Mock users only: real Supabase users must always use the real customers table
   if (isMockUserObject(user)) {
     if (!isLocalMockModeEnabled()) {
       throw new Error('Mock sessions are disabled in this environment.');
     }
-    return mockUpsertCustomer({
-      uid: user.uid,
-      displayName: user.displayName,
-      email: user.email,
-    });
-  }
-  if (shouldUseMockMode()) {
     return mockUpsertCustomer({
       uid: user.uid,
       displayName: user.displayName,
@@ -2208,11 +2216,29 @@ export async function fetchAdminAccounts(): Promise<AdminAccountRecord[]> {
   }));
 }
 
-export async function fetchCurrentAdminRole(uid: string, email?: string, emailVerified?: boolean): Promise<AdminRole | null> {
-  if (shouldUseMockMode()) {
-    return mockGetAdminRole(uid);
+export async function fetchCurrentAdminRole(
+  uid: string,
+  email?: string,
+  emailVerified?: boolean,
+  isMockUser?: boolean
+): Promise<AdminRole | null> {
+  // Mock users only: real Supabase users always query the real database / backend
+  if (isMockUser === true || MOCK_UID_BLOCKLIST.has(uid)) {
+    if (isLocalMockModeEnabled() && isMockUser !== false && shouldUseMockMode()) {
+      return mockGetAdminRole(uid);
+    }
+    return null;
   }
-  if (!supabase || (!uid && !email) || MOCK_UID_BLOCKLIST.has(uid)) return null;
+  if (!uid && !email) return null;
+  if (!supabase) {
+    const serverCheck = await verifyAdminSessionWithBackend(undefined, { forceLive: true }).catch(
+      () => null
+    );
+    if (serverCheck?.ok && (serverCheck.role === 'super_admin' || serverCheck.role === 'admin')) {
+      return serverCheck.role;
+    }
+    return null;
+  }
 
   try {
     if (uid) {
@@ -2253,14 +2279,18 @@ export async function fetchCurrentAdminRole(uid: string, email?: string, emailVe
       }
     }
 
-    const serverCheck = await verifyAdminSessionWithBackend().catch(() => null);
+    const serverCheck = await verifyAdminSessionWithBackend(undefined, { forceLive: true }).catch(
+      () => null
+    );
     if (serverCheck?.ok && (serverCheck.role === 'super_admin' || serverCheck.role === 'admin')) {
       return serverCheck.role;
     }
 
     return null;
   } catch {
-    const serverCheck = await verifyAdminSessionWithBackend().catch(() => null);
+    const serverCheck = await verifyAdminSessionWithBackend(undefined, { forceLive: true }).catch(
+      () => null
+    );
     if (serverCheck?.ok && (serverCheck.role === 'super_admin' || serverCheck.role === 'admin')) {
       return serverCheck.role;
     }
@@ -2282,9 +2312,10 @@ export interface AdminVerifyResponse {
 }
 
 export async function verifyAdminSessionWithBackend(
-  authToken?: string
+  authToken?: string,
+  options?: { forceLive?: boolean }
 ): Promise<AdminVerifyResponse | null> {
-  if (shouldUseMockMode()) {
+  if (!options?.forceLive && !isLiveSupabaseSessionActive() && shouldUseMockMode()) {
     return {
       ok: true,
       authenticated: true,

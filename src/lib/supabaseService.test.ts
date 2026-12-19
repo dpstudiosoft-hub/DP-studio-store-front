@@ -315,3 +315,58 @@ test('setTestSupabaseClient: refuses execution when browser window context is pr
   }
 });
 
+test('real Supabase user ALWAYS bypasses mock mode even when stale mock session is present', async () => {
+  const { setLiveSupabaseSessionActive, setMockSessionRole, getMockSessionRole } = await import('./mockStore');
+  const { isMockStoreActive } = await import('./supabaseService');
+  const prevEnv = process.env.ENVIRONMENT;
+  const prevFlag = process.env.ENABLE_MOCK_FALLBACK;
+
+  const realSuperUid = '55360bae-bd34-4736-beaf-9734d2f8cb39';
+  const mockClient = createMockSupabase((call) => {
+    if (call.table === 'admins' && call.col === 'uid' && call.val === realSuperUid) {
+      return { data: [{ uid: realSuperUid, email: 'owner@dpfashion.com', role: 'super_admin' }], error: null };
+    }
+    return { data: [], error: null };
+  });
+
+  setTestSupabaseClient(mockClient);
+  try {
+    process.env.ENVIRONMENT = 'development';
+    process.env.ENABLE_MOCK_FALLBACK = 'true';
+
+    // Simulate stale demo session active prior to real Supabase sign-in
+    setLiveSupabaseSessionActive(false);
+    setMockSessionRole('admin');
+    assert.equal(getMockSessionRole(), 'admin');
+
+    const realUser: AppAuthUser = {
+      uid: realSuperUid,
+      email: 'owner@dpfashion.com',
+      displayName: 'Owner',
+      photoURL: null,
+      emailVerified: true,
+      isMock: false,
+      getIdToken: async () => 'real-supabase-jwt',
+    };
+
+    // Real user bypasses mock mode directly in checkIsAdmin & fetchCurrentAdminRole
+    assert.equal(await checkIsAdmin(realUser), true);
+    assert.equal(await fetchCurrentAdminRole(realUser.uid, realUser.email || undefined, realUser.emailVerified, false), 'super_admin');
+
+    // Once App.tsx marks live Supabase session active, mock mode is globally disabled for the session
+    setLiveSupabaseSessionActive(true);
+    assert.equal(getMockSessionRole(), 'none');
+    assert.equal(isMockStoreActive(), false);
+    assert.equal(setMockSessionRole('admin'), null);
+    assert.equal(await fetchCurrentAdminRole(realUser.uid, realUser.email || undefined, realUser.emailVerified), 'super_admin');
+  } finally {
+    setLiveSupabaseSessionActive(false);
+    setMockSessionRole('none');
+    setTestSupabaseClient(null);
+    if (prevEnv === undefined) delete process.env.ENVIRONMENT;
+    else process.env.ENVIRONMENT = prevEnv;
+    if (prevFlag === undefined) delete process.env.ENABLE_MOCK_FALLBACK;
+    else process.env.ENABLE_MOCK_FALLBACK = prevFlag;
+  }
+});
+

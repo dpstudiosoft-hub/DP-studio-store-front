@@ -29,16 +29,16 @@ function makeEnv(overrides?: Partial<WorkerEnv>): WorkerEnv {
     SUPABASE_URL: 'https://sim.supabase.co',
     SUPABASE_ANON_KEY: 'anon-key',
     SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
-    ALLOWED_ORIGINS: 'https://fuglucollection.com',
-    APP_URL: 'https://fuglucollection.com',
+    ALLOWED_ORIGINS: 'https://dpfashion.com',
+    APP_URL: 'https://dpfashion.com',
     TURNSTILE_SECRET_KEY: 'turnstile-secret',
-    SSLCZ_STORE_ID: 'fuglu_test_store',
-    SSLCZ_STORE_PASSWD: 'fuglu_test_pass',
+    SSLCZ_STORE_ID: 'dpfashion_test_store',
+    SSLCZ_STORE_PASSWD: 'dpfashion_test_pass',
     SSLCZ_SANDBOX: 'true',
     META_PIXEL_ID: '123456789012345',
     META_CAPI_ACCESS_TOKEN: 'meta-capi-secret',
     RESEND_API_KEY: 're_test_key',
-    EMAIL_FROM: 'orders@fuglucollection.com',
+    EMAIL_FROM: 'orders@dpfashion.com',
     RATE_LIMITER: {
       limit: async () => ({ success: true }),
     },
@@ -382,7 +382,7 @@ test('SSLCommerz hardening: session creation requires transaction persistence an
     failTxPersist = true;
     const resFailTx = await initiateSslCommerzSession({
       order: ord,
-      appOrigin: 'https://fuglucollection.com',
+      appOrigin: 'https://dpfashion.com',
       env,
     });
     assert.equal(resFailTx.ok, false);
@@ -396,7 +396,7 @@ test('SSLCommerz hardening: session creation requires transaction persistence an
     failOrderLink = true;
     const resFailLink = await initiateSslCommerzSession({
       order: ord,
-      appOrigin: 'https://fuglucollection.com',
+      appOrigin: 'https://dpfashion.com',
       env,
     });
     assert.equal(resFailLink.ok, false);
@@ -409,7 +409,7 @@ test('SSLCommerz hardening: session creation requires transaction persistence an
     failOrderLink = false;
     const resSuccess = await initiateSslCommerzSession({
       order: ord,
-      appOrigin: 'https://fuglucollection.com',
+      appOrigin: 'https://dpfashion.com',
       env,
     });
     assert.equal(resSuccess.ok, true);
@@ -489,7 +489,7 @@ test('SSLCommerz hardening: callback rejects missing or forged transactions and 
 
     // Test 1: Missing local transaction on IPN -> 404, order unchanged
     const ipnMissingRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/ipn', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/ipn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -505,7 +505,7 @@ test('SSLCommerz hardening: callback rejects missing or forged transactions and 
 
     // Test 2: Missing local transaction on success redirect -> redirect to failed, order unchanged
     const successMissingRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/success', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/success', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -522,7 +522,7 @@ test('SSLCommerz hardening: callback rejects missing or forged transactions and 
 
     // Test 3: Forged fail/cancel callback without matching transaction -> no order mutation
     const forgedCancelRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/cancel', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/cancel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -550,7 +550,7 @@ test('SSLCommerz hardening: callback rejects missing or forged transactions and 
       status: 'initiated',
     };
     const wrongLinkRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/ipn', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/ipn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -568,7 +568,7 @@ test('SSLCommerz hardening: callback rejects missing or forged transactions and 
     txRow.order_id = 'ord-ssl-link-1';
     txRow.order_number = 'FC-2026-DIFFERENT'; // mismatch against orderRow.order_number
     const wrongNumRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/ipn', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/ipn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -702,7 +702,7 @@ test('SSLCommerz hardening: rejects validation response mismatches and update fa
 
     const postCallback = (action: 'success' | 'ipn' = 'ipn') =>
       handleWorkerRequest(
-        new Request(`https://fuglucollection.com/api/payments/sslcommerz/${action}`, {
+        new Request(`https://dpfashion.com/api/payments/sslcommerz/${action}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
@@ -879,7 +879,7 @@ test('SSLCommerz hardening: valid response verifies order, deduplicates duplicat
 
     // Test 1: Valid matching transaction and valid SSLCommerz response -> verified
     const successRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/success', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/success', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -900,7 +900,7 @@ test('SSLCommerz hardening: valid response verifies order, deduplicates duplicat
 
     // Test 2: Duplicate valid callback -> safely deduplicated without duplicate Purchase/email
     const duplicateRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/ipn', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/ipn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -920,7 +920,7 @@ test('SSLCommerz hardening: valid response verifies order, deduplicates duplicat
 
     // Test 3: Delayed fail/cancel callback after successful verification -> verified state preserved
     const delayedCancelRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/cancel', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/cancel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -980,7 +980,7 @@ test('SSLCommerz hardening: valid response verifies order, deduplicates duplicat
     }) as typeof fetch;
 
     const validCancelRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/payments/sslcommerz/cancel', {
+      new Request('https://dpfashion.com/api/payments/sslcommerz/cancel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -1115,7 +1115,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
     // Unknown order rejected
     const fakeRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1131,7 +1131,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
     // Real order uses authoritative DB value (6200) instead of tampered 1 BDT
     const firstRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1150,7 +1150,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
     // Repeat Purchase event for same order is deduplicated without hitting Meta Graph API again
     const dupRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1168,7 +1168,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
     // Unpaid / awaiting gateway order -> blocked (400)
     const waitRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventName: 'Purchase', orderNumber: 'FC-2026-WAIT' }),
@@ -1179,7 +1179,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
     // Failed payment -> blocked (400)
     const failRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventName: 'Purchase', orderNumber: 'FC-2026-FAIL' }),
@@ -1190,7 +1190,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
     // Cancelled order -> blocked (400)
     const cancRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventName: 'Purchase', orderNumber: 'FC-2026-CANC' }),
@@ -1201,7 +1201,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
     // Manual unverified -> blocked (400)
     const manRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventName: 'Purchase', orderNumber: 'FC-2026-MAN' }),
@@ -1212,7 +1212,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
     // Valid COD order -> allowed (200)
     const codRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventName: 'Purchase', orderNumber: 'FC-2026-99002' }),
@@ -1224,7 +1224,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
     // Missing database configuration -> fail closed (503)
     const noDbEnv = makeEnv({ SUPABASE_SERVICE_ROLE_KEY: '' });
     const noDbRes = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/tracking/meta-capi', {
+      new Request('https://dpfashion.com/api/tracking/meta-capi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventName: 'Purchase', orderNumber: 'FC-2026-99003' }),
@@ -1239,7 +1239,7 @@ test('Meta CAPI overrides client Purchase totalBDT with DB total and deduplicate
 
 test('PDF commercial invoice generator produces valid PDF-1.4 bytes and enforces phone auth on /api/orders/invoice', async () => {
   const ord = sampleOrder();
-  const bytes = buildOrderInvoicePdfBytes(ord, { brandName: 'DP Studio' });
+  const bytes = buildOrderInvoicePdfBytes(ord, { brandName: 'DP Fashion' });
   const text = new TextDecoder().decode(bytes);
   assert.ok(text.startsWith('%PDF-1.4'));
   assert.ok(text.trimEnd().endsWith('%%EOF'));
@@ -1291,7 +1291,7 @@ test('transactional email reports unconfigured honestly, renders templates safel
   const rendered = renderOrderEmailTemplate({
     template: 'order_placed',
     order: { ...ord, customerName: '<script>alert(1)</script>' },
-    appUrl: 'https://fuglucollection.com',
+    appUrl: 'https://dpfashion.com',
   });
   assert.ok(!rendered.html.includes('<script>alert(1)</script>'));
   assert.ok(rendered.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
@@ -1384,17 +1384,17 @@ test('Edge SSR SEO injector handles category, product, JSON-LD XSS safety, and r
 
   const catHtml = injectSeoIntoHtml({
     templateHtml: baseTemplate,
-    origin: 'https://fuglucollection.com',
+    origin: 'https://dpfashion.com',
     pathname: '/category/georgette-festive',
     snap,
   });
   assert.equal(catHtml.statusCode, 200);
-  assert.ok(catHtml.html.includes('https://fuglucollection.com/category/georgette-festive'));
+  assert.ok(catHtml.html.includes('https://dpfashion.com/category/georgette-festive'));
   assert.ok(catHtml.html.includes('"CollectionPage"'));
 
   const prodHtml = injectSeoIntoHtml({
     templateHtml: baseTemplate,
-    origin: 'https://fuglucollection.com',
+    origin: 'https://dpfashion.com',
     pathname: `/product/${DEFAULT_PRODUCTS[0].slug}`,
     snap,
   });
@@ -1404,7 +1404,7 @@ test('Edge SSR SEO injector handles category, product, JSON-LD XSS safety, and r
 
   const missingHtml = injectSeoIntoHtml({
     templateHtml: baseTemplate,
-    origin: 'https://fuglucollection.com',
+    origin: 'https://dpfashion.com',
     pathname: '/non-existent-boutique-route',
     snap,
   });
@@ -1419,8 +1419,8 @@ test('/api/admin/* endpoints enforce DB-backed RBAC (401 anonymous, 403 non-admi
     const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
     if (u.pathname === '/auth/v1/user') {
       const auth = new Headers(init?.headers).get('Authorization') || '';
-      if (auth === 'Bearer admin-jwt') return Response.json({ id: 'uid-admin', email: 'a@fuglu.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
-      if (auth === 'Bearer customer-jwt') return Response.json({ id: 'uid-cust', email: 'c@fuglu.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      if (auth === 'Bearer admin-jwt') return Response.json({ id: 'uid-admin', email: 'a@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+      if (auth === 'Bearer customer-jwt') return Response.json({ id: 'uid-cust', email: 'c@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
       return Response.json({ error: 'bad jwt' }, { status: 401 });
     }
     if (u.pathname === '/rest/v1/admins') {
@@ -1436,13 +1436,13 @@ test('/api/admin/* endpoints enforce DB-backed RBAC (401 anonymous, 403 non-admi
     const env = makeEnv();
 
     const anon = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/admin/email-logs'),
+      new Request('https://dpfashion.com/api/admin/email-logs'),
       env
     );
     assert.equal(anon.status, 401);
 
     const customer = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/admin/email-logs', {
+      new Request('https://dpfashion.com/api/admin/email-logs', {
         headers: { Authorization: 'Bearer customer-jwt' },
       }),
       env
@@ -1450,7 +1450,7 @@ test('/api/admin/* endpoints enforce DB-backed RBAC (401 anonymous, 403 non-admi
     assert.equal(customer.status, 403);
 
     const admin = await handleWorkerRequest(
-      new Request('https://fuglucollection.com/api/admin/email-logs', {
+      new Request('https://dpfashion.com/api/admin/email-logs', {
         headers: { Authorization: 'Bearer admin-jwt' },
       }),
       env
@@ -1500,7 +1500,7 @@ test('Atomic Product & Inventory Synchronization (save_product_atomic): successf
       if (u.pathname === '/auth/v1/user') {
         const auth = new Headers(init?.headers).get('Authorization') || '';
         if (auth === 'Bearer token-admin') {
-          return Response.json({ id: 'uid-admin', email: 'admin@fuglu.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+          return Response.json({ id: 'uid-admin', email: 'admin@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
         }
         return Response.json({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -1563,7 +1563,7 @@ test('Atomic Product & Inventory Synchronization (save_product_atomic): successf
 
     const createProductReq = async (payload: Record<string, unknown>, authHeader = 'Bearer token-admin') => {
       return handleWorkerRequest(
-        new Request('https://fuglucollection.com/api/admin/products', {
+        new Request('https://dpfashion.com/api/admin/products', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

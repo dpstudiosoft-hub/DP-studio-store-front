@@ -14,14 +14,14 @@ test('buildRouteSeo generates canonical, product ogType, and noindex for private
   const productSeo = buildRouteSeo({
     route: 'product',
     lang: 'en',
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     pathname: `/product/${prod.slug}`,
     cms: DEFAULT_CMS,
     activeProduct: prod,
   });
   assert.equal(productSeo.robots, 'index, follow');
   assert.equal(productSeo.ogType, 'product');
-  assert.equal(productSeo.canonicalUrl, `https://shop.dpstudio.example/product/${prod.slug}`);
+  assert.equal(productSeo.canonicalUrl, `https://shop.dpfashion.example/product/${prod.slug}`);
   assert.ok(productSeo.title.includes('DP Fashion'));
   assert.equal(
     productSeo.title.match(/DP Fashion/gi)?.length,
@@ -32,7 +32,7 @@ test('buildRouteSeo generates canonical, product ogType, and noindex for private
   const wholesaleSeo = buildRouteSeo({
     route: 'wholesale',
     lang: 'en',
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     pathname: '/wholesale',
     cms: DEFAULT_CMS,
   });
@@ -58,7 +58,7 @@ test('buildRouteSeo generates canonical, product ogType, and noindex for private
   const notFoundSeo = buildRouteSeo({
     route: 'not_found',
     lang: 'en',
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     pathname: '/missing-page',
     cms: DEFAULT_CMS,
   });
@@ -67,7 +67,7 @@ test('buildRouteSeo generates canonical, product ogType, and noindex for private
   const adminSeo = buildRouteSeo({
     route: 'admin',
     lang: 'en',
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     pathname: '/admin',
     cms: DEFAULT_CMS,
   });
@@ -77,7 +77,7 @@ test('buildRouteSeo generates canonical, product ogType, and noindex for private
 test('buildJsonLdGraphs emits Organization, WebSite, Product, BreadcrumbList, and FAQPage schemas', () => {
   const prod = DEFAULT_PRODUCTS[0];
   const productGraphs = buildJsonLdGraphs({
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     cms: DEFAULT_CMS,
     categories: DEFAULT_CATEGORIES,
     activeProduct: prod,
@@ -91,10 +91,10 @@ test('buildJsonLdGraphs emits Organization, WebSite, Product, BreadcrumbList, an
 
   const org = productGraphs.find((g) => g['@type'] === 'Organization') as Record<string, unknown>;
   assert.equal(org.name, 'DP Fashion');
-  assert.equal(org.url, 'https://shop.dpstudio.example');
+  assert.equal(org.url, 'https://shop.dpfashion.example');
 
   const faqGraphs = buildJsonLdGraphs({
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     cms: DEFAULT_CMS,
     categories: DEFAULT_CATEGORIES,
     route: 'faq',
@@ -103,22 +103,22 @@ test('buildJsonLdGraphs emits Organization, WebSite, Product, BreadcrumbList, an
 });
 
 test('buildRobotsTxt and buildXmlSitemap include active catalog and omit admin/private routes', () => {
-  const robots = buildRobotsTxt('https://shop.dpstudio.example');
+  const robots = buildRobotsTxt('https://shop.dpfashion.example');
   assert.ok(robots.includes('Disallow: /admin'));
   assert.ok(robots.includes('Disallow: /api/'));
-  assert.ok(robots.includes('Sitemap: https://shop.dpstudio.example/sitemap.xml'));
+  assert.ok(robots.includes('Sitemap: https://shop.dpfashion.example/sitemap.xml'));
 
   const xml = buildXmlSitemap({
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     products: [
       ...DEFAULT_PRODUCTS,
       { slug: 'hidden-draft', isActive: false },
     ],
     promoPages: DEFAULT_PROMO_PAGES,
   });
-  assert.ok(xml.includes('https://shop.dpstudio.example/shop'));
-  assert.ok(xml.includes('https://shop.dpstudio.example/wholesale'));
-  assert.ok(xml.includes(`https://shop.dpstudio.example/product/${encodeURIComponent(DEFAULT_PRODUCTS[0].slug)}`));
+  assert.ok(xml.includes('https://shop.dpfashion.example/shop'));
+  assert.ok(xml.includes('https://shop.dpfashion.example/wholesale'));
+  assert.ok(xml.includes(`https://shop.dpfashion.example/product/${encodeURIComponent(DEFAULT_PRODUCTS[0].slug)}`));
   assert.ok(!xml.includes('hidden-draft'));
   assert.ok(!xml.includes('/admin'));
 });
@@ -167,17 +167,17 @@ test('buildRouteSeo, buildJsonLdGraphs, and buildXmlSitemap support /category/:s
   const catSeo = buildRouteSeo({
     route: 'category',
     lang: 'en',
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     pathname: `/category/${topCat.slug}`,
     cms: DEFAULT_CMS,
     activeCategory: topCat,
   });
   assert.equal(catSeo.robots, 'index, follow');
   assert.ok(catSeo.title.includes('Georgette & Festive Wear'));
-  assert.equal(catSeo.canonicalUrl, `https://shop.dpstudio.example/category/${topCat.slug}`);
+  assert.equal(catSeo.canonicalUrl, `https://shop.dpfashion.example/category/${topCat.slug}`);
 
   const catGraphs = buildJsonLdGraphs({
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     cms: DEFAULT_CMS,
     categories: DEFAULT_CATEGORIES,
     activeCategory: topCat,
@@ -189,7 +189,7 @@ test('buildRouteSeo, buildJsonLdGraphs, and buildXmlSitemap support /category/:s
   const returnsSeo = buildRouteSeo({
     route: 'returns',
     lang: 'en',
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     pathname: '/returns',
     cms: DEFAULT_CMS,
   });
@@ -197,12 +197,12 @@ test('buildRouteSeo, buildJsonLdGraphs, and buildXmlSitemap support /category/:s
   assert.ok(returnsSeo.title.toLowerCase().includes('return'));
 
   const sitemapWithCategories = buildXmlSitemap({
-    origin: 'https://shop.dpstudio.example',
+    origin: 'https://shop.dpfashion.example',
     categories: DEFAULT_CATEGORIES,
     products: DEFAULT_PRODUCTS.slice(0, 1),
     promoPages: [],
   });
   assert.ok(
-    sitemapWithCategories.includes(`https://shop.dpstudio.example/category/${encodeURIComponent(topCat.slug)}`)
+    sitemapWithCategories.includes(`https://shop.dpfashion.example/category/${encodeURIComponent(topCat.slug)}`)
   );
 });

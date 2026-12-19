@@ -24,7 +24,7 @@ export const CART_STORAGE_KEY = 'dp_bag_v1';
 export const WISHLIST_STORAGE_KEY = 'dp_wishlist_v1';
 export const VISITOR_ID_KEY = 'dp_visitor_v1';
 export const SESSION_ID_KEY = 'dp_session_v1';
-export const PALETTE_STORAGE_KEY = 'dp_studio_palette_v1';
+export const PALETTE_STORAGE_KEY = 'dp_fashion_palette_v1';
 
 export const PALETTE_OPTIONS: {
   id: SitePalette;

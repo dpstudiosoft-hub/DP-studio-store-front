@@ -7,10 +7,8 @@ const LOCAL_AND_PREVIEW_HOSTS = new Set([
 ]);
 
 const KNOWN_PRODUCTION_HOSTS = new Set([
-  'fuglucollection.com',
-  'www.fuglucollection.com',
-  'dpstudio.com',
-  'www.dpstudio.com',
+  'dpfashion.com',
+  'www.dpfashion.com',
   'digitalpointfashion.com',
   'www.digitalpointfashion.com',
 ]);
