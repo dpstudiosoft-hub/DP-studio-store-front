@@ -978,3 +978,99 @@ export function isAgentToolAuthorized(
   }
   return Boolean(permissions[requiredPermission]);
 }
+
+export interface ClientHistoryOrderItem {
+  productId: string;
+  title: string;
+  titleEn: string;
+  titleBn: string;
+  variant: string;
+  color: string;
+  quantity: number;
+  unitPriceBDT: number;
+  lineTotalBDT: number;
+}
+
+export interface ClientHistoryOrder {
+  id: string;
+  orderNumber: string;
+  status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentVerificationStatus: PaymentVerificationStatus;
+  subtotalBDT: number;
+  discountBDT: number;
+  deliveryFeeBDT: number;
+  totalBDT: number;
+  createdAt: string;
+  items: ClientHistoryOrderItem[];
+}
+
+export interface ClientHistoryRecord {
+  id: string;
+  name: string;
+  phone: string;
+  normalizedPhone: string;
+  email: string;
+  city: string;
+  address: string;
+  isRegistered: boolean;
+  customerUid: string | null;
+  orderCount: number;
+  totalUnits: number;
+  totalSpentBDT: number;
+  firstOrderAt: string | null;
+  lastOrderAt: string | null;
+  orders: ClientHistoryOrder[];
+}
+
+export interface ClientsHistoryResponse {
+  ok: true;
+  clients: ClientHistoryRecord[];
+  summary: {
+    totalClients: number;
+    registeredClients: number;
+    repeatBuyers: number;
+    lifetimeSpendBDT: number;
+    totalUnitsSold: number;
+  };
+}
+
+export type SystemLogCategory = 'traffic' | 'orders' | 'comms' | 'security' | 'system';
+export type SystemLogLevel = 'info' | 'warn' | 'error';
+export type SystemLogDirection = 'in' | 'out' | 'internal';
+
+export interface SystemLogEntry {
+  id: string;
+  source:
+    | 'system_logs'
+    | 'site_analytics_events'
+    | 'payment_transactions'
+    | 'email_logs'
+    | 'sms_logs'
+    | 'support_tickets';
+  category: SystemLogCategory;
+  level: SystemLogLevel;
+  direction: SystemLogDirection;
+  event: string;
+  method?: string;
+  path?: string;
+  statusCode?: number;
+  actor?: string;
+  ip?: string;
+  message: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface SystemLogsResponse {
+  ok: true;
+  logs: SystemLogEntry[];
+  summary: {
+    total: number;
+    inboundTraffic: number;
+    outboundEvents: number;
+    warningsOrErrors: number;
+    hasSystemLogsTable: boolean;
+  };
+}
+

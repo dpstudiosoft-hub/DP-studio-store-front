@@ -2,10 +2,25 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const turnstileSiteKey = (
+    env.VITE_TURNSTILE_SITE_KEY ||
+    env.TURNSTILE_SITE_KEY ||
+    process.env.VITE_TURNSTILE_SITE_KEY ||
+    process.env.TURNSTILE_SITE_KEY ||
+    ''
+  ).trim();
+
   return {
+    define: {
+      __DP_TURNSTILE_SITE_KEY__: JSON.stringify(turnstileSiteKey),
+      ...(turnstileSiteKey && !env.VITE_TURNSTILE_SITE_KEY
+        ? {'import.meta.env.VITE_TURNSTILE_SITE_KEY': JSON.stringify(turnstileSiteKey)}
+        : {}),
+    },
     plugins: [
       react(),
       tailwindcss(),

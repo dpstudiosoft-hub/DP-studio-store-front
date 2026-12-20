@@ -2054,7 +2054,7 @@ test('SQL migrations 001–012 and timestamped forward migrations have balanced 
     .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
-  assert.equal(files.length, 15, 'Expected 15 ordered SQL migration files');
+  assert.equal(files.length, 16, 'Expected 16 ordered SQL migration files');
 
   const combinedSql = files
     .map((file) => {
@@ -2083,6 +2083,7 @@ test('SQL migrations 001–012 and timestamped forward migrations have balanced 
     'save_product_atomic',
     'payment_transactions',
     'email_logs',
+    'system_logs',
     'media_assets',
     'sync_order_tracking_from_orders',
     'payment_proof_path',

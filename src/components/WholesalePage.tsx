@@ -13,7 +13,11 @@ import type { SiteCMSConfig } from '../lib/commerce';
 import type { AppLang } from '../lib/i18n';
 import { createSupportTicket, isMockStoreActive } from '../lib/supabaseService';
 import { MediaImage } from './MediaImage';
-import { getTurnstileClientConfig, TurnstileWidget } from './TurnstileWidget';
+import {
+  getTurnstileClientConfig,
+  TurnstileWidget,
+  type TurnstileWidgetStatus,
+} from './TurnstileWidget';
 
 interface WholesalePageProps {
   lang: AppLang;
@@ -29,6 +33,8 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
   const [estimatedSets, setEstimatedSets] = useState('25 - 50 Sets');
   const [notes, setNotes] = useState('');
   const [turnstileToken, setTurnstileToken] = useState<string | undefined>(undefined);
+  const [turnstileStatus, setTurnstileStatus] = useState<TurnstileWidgetStatus>('idle');
+  const [honeypot, setHoneypot] = useState('');
   const [turnstileReset, setTurnstileReset] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicketId, setSubmittedTicketId] = useState<string | null>(null);
@@ -56,23 +62,16 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
 
     const mockActive = isMockStoreActive();
     const { siteKey, missingSiteKeyInProd } = getTurnstileClientConfig();
-    if (!mockActive) {
-      if (missingSiteKeyInProd) {
-        setErrorMsg(
-          lang === 'bn'
-            ? 'নিরাপত্তা যাচাইকরণ (Turnstile) কনফিগার করা হয়নি।'
-            : 'Security verification (Cloudflare Turnstile) is not configured for production.'
-        );
-        return;
-      }
-      if (siteKey && !turnstileToken) {
-        setErrorMsg(
-          lang === 'bn'
-            ? 'অনুগ্রহ করে নিচের নিরাপত্তা যাচাইকরণ সম্পন্ন করুন।'
-            : 'Please complete the security verification check before submitting.'
-        );
-        return;
-      }
+    const useTurnstileFallback =
+      !mockActive &&
+      (missingSiteKeyInProd || !siteKey || turnstileStatus === 'unavailable');
+    if (!mockActive && !useTurnstileFallback && !turnstileToken) {
+      setErrorMsg(
+        lang === 'bn'
+          ? 'নিরাপত্তা যাচাইকরণ চলছে অথবা ব্যর্থ হয়েছে। অনুগ্রহ করে একটু অপেক্ষা করুন বা Retry চাপুন।'
+          : 'Security check is still loading or retrying. Please wait a moment or press Retry.'
+      );
+      return;
     }
 
     setSubmitting(true);
@@ -92,12 +91,15 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
         customerContact: contactPhoneOrEmail.trim(),
         question: compiledQuestion,
         turnstileToken: turnstileToken || undefined,
+        turnstileFallback: useTurnstileFallback || undefined,
+        honeypot,
       });
       setSubmittedTicketId(ticketId);
       setBusinessName('');
       setContactPhoneOrEmail('');
       setCity('');
       setNotes('');
+      setHoneypot('');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to submit wholesale inquiry.');
     } finally {
@@ -363,12 +365,23 @@ export function WholesalePage({ lang, cms, onNavigateShop }: WholesalePageProps)
                   />
                 </div>
 
+                <input
+                  type="text"
+                  name="website"
+                  autoComplete="off"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                  className="sr-only"
+                />
                 <TurnstileWidget
                   lang={lang}
                   surface="ivory"
                   disabled={isMockStoreActive()}
                   resetSignal={turnstileReset}
                   onTokenChange={setTurnstileToken}
+                  onStatusChange={setTurnstileStatus}
                 />
 
                 {errorMsg && (

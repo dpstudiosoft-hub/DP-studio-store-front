@@ -433,6 +433,18 @@
   animation: dpSpinSlow 24s linear infinite;
 }
 
+.dp-seal-ball {
+  background: radial-gradient(circle at 35% 30%, #f9f6ef 0%, #ede6d7 68%, #dfd5c2 100%);
+}
+
+.dp-seal-crest-img {
+  filter: saturate(0.68) contrast(0.94) brightness(0.92) sepia(0.14);
+}
+
+.dp-seal-vignette {
+  background: radial-gradient(circle, rgba(168, 126, 56, 0.06) 40%, rgba(11, 42, 46, 0.42) 100%);
+}
+
 /* Continuous Marquee Strip (pauses cleanly on hover) */
 @keyframes dpMarqueeScroll {
   0% {
@@ -602,13 +614,67 @@
   animation-play-state: paused;
 }
 
+/* Interactive Tactile Cards & Panels for CMS */
+@keyframes dpTactilePulse {
+  0% {
+    transform: translate3d(0, -3px, 0) scale(1.008) rotate(0deg);
+  }
+  30% {
+    transform: translate3d(-1px, -3.5px, 0) scale(1.01) rotate(-0.35deg);
+  }
+  65% {
+    transform: translate3d(1px, -3px, 0) scale(1.01) rotate(0.35deg);
+  }
+  100% {
+    transform: translate3d(0, -3px, 0) scale(1.008) rotate(0deg);
+  }
+}
+
+.dp-tactile-card,
+.dp-tactile-panel {
+  transition:
+    transform 190ms var(--dp-ease),
+    box-shadow 190ms var(--dp-ease),
+    border-color 190ms var(--dp-ease),
+    background-color 190ms var(--dp-ease);
+  will-change: transform;
+}
+
+.dp-tactile-card:hover {
+  transform: translate3d(0, -3px, 0) scale(1.008);
+  border-color: rgba(var(--dp-accent-rgb), 0.48);
+  box-shadow: 0 14px 28px -16px rgba(var(--dp-ink-rgb), 0.22);
+  animation: dpTactilePulse 260ms var(--dp-ease) 1;
+}
+
+.dp-tactile-panel:hover {
+  transform: translate3d(0, -1.5px, 0);
+  border-color: rgba(var(--dp-accent-rgb), 0.36);
+  box-shadow: 0 12px 24px -18px rgba(var(--dp-ink-rgb), 0.18);
+}
+
+.dp-tactile-card:focus-visible,
+.dp-tactile-panel:focus-visible {
+  outline: 2px solid var(--dp-accent);
+  outline-offset: 2px;
+  transform: translate3d(0, -2px, 0);
+  border-color: rgba(var(--dp-accent-rgb), 0.55);
+}
+
+.dp-tactile-card:active,
+.dp-tactile-panel:active {
+  transform: translate3d(0, -0.5px, 0) scale(0.992);
+  box-shadow: 0 6px 14px -10px rgba(var(--dp-ink-rgb), 0.2);
+}
+
 /* Reduced Motion Guarantee */
 @media (prefers-reduced-motion: reduce) {
   .dp-ken-burns,
   .dp-badge-spin,
   .dp-marquee-track,
   .dp-hero-first-word,
-  .dp-daily-summary-shake {
+  .dp-daily-summary-shake,
+  .dp-tactile-card:hover {
     animation: none !important;
   }
 
@@ -617,7 +683,13 @@
   .dp-pay-card-25d:hover,
   .dp-pay-card-25d:focus-visible,
   .dp-pay-card-25d:active,
-  .dp-pay-card-25d[data-selected='true'] {
+  .dp-pay-card-25d[data-selected='true'],
+  .dp-tactile-card:hover,
+  .dp-tactile-card:focus-visible,
+  .dp-tactile-card:active,
+  .dp-tactile-panel:hover,
+  .dp-tactile-panel:focus-visible,
+  .dp-tactile-panel:active {
     transform: none !important;
   }
 

@@ -1,5 +1,7 @@
 import { phonesMatchForTracking } from './agentB';
+import { BD_PHONE_ERROR_EN, normalizeBdPhone, normalizeBdPhoneDigits } from '../src/lib/phone';
 import { purgeStorefrontCaches } from './cacheHelper';
+import { checkDistributedRateLimit, rateLimitExceededResponse } from './rateLimit';
 import { dispatchTransactionalEmail } from './emailService';
 import {
   decodeAndValidateBase64Image,
@@ -238,6 +240,8 @@ export async function handleOrderPlace(
     promoCode?: string;
     idempotencyKey?: string;
     turnstileToken?: string;
+    turnstileFallback?: boolean;
+    honeypot?: string;
     subtotalBDT?: number;
     deliveryFeeBDT?: number;
     totalBDT?: number;
@@ -281,7 +285,34 @@ export async function handleOrderPlace(
   }
 
   const reqHost = resolveRequestMockHostname(request, env);
-  const turnstileCheck = await verifyTurnstileToken(body.turnstileToken, ip, env, reqHost);
+  const clientRequestsFallback = Boolean(body.turnstileFallback);
+  if (clientRequestsFallback && !(body.turnstileToken || '').trim()) {
+    const fallbackLimit = await checkDistributedRateLimit({
+      ip,
+      bucket: 'checkout-turnstile-fallback',
+      max: 5,
+      windowSeconds: 600,
+      env,
+    });
+    if (!fallbackLimit.allowed) {
+      return rateLimitExceededResponse(
+        fallbackLimit,
+        'Too many checkout attempts while security check is unavailable. Please try again in a few minutes.',
+        NO_STORE_HEADERS
+      );
+    }
+  }
+
+  const turnstileCheck = await verifyTurnstileToken(
+    body.turnstileToken,
+    ip,
+    env,
+    reqHost,
+    {
+      allowFallback: clientRequestsFallback,
+      honeypot: body.honeypot,
+    }
+  );
   if (!turnstileCheck.ok) {
     logWorkerEvent('warn', 'checkout_turnstile_failed', { ip, reason: turnstileCheck.reason });
     const status = turnstileCheck.status === 503 ? 503 : 403;
@@ -291,9 +322,16 @@ export async function handleOrderPlace(
         : 'Security verification failed. Please retry.';
     return Response.json({ error: message }, { status, headers: NO_STORE_HEADERS });
   }
+  if (turnstileCheck.usedFallback) {
+    logWorkerEvent('warn', 'turnstile_fallback_checkout_allowed', {
+      ip,
+      reason: turnstileCheck.reason,
+    });
+  }
 
   const customerName = (body.customerName || '').trim().slice(0, 120);
-  const customerPhone = (body.customerPhone || '').trim().slice(0, 40);
+  const rawCustomerPhone = (body.customerPhone || '').trim().slice(0, 40);
+  const customerPhone = normalizeBdPhone(rawCustomerPhone) || '';
   const customerEmail = (body.customerEmail || '').trim().slice(0, 160);
   const address = (body.address || '').trim().slice(0, 360);
   const city = (body.city || '').trim().slice(0, 80);
@@ -313,7 +351,6 @@ export async function handleOrderPlace(
 
   if (
     customerName.length < 2 ||
-    customerPhone.replace(/\D+/g, '').length < 6 ||
     address.length < 5 ||
     !city ||
     !shippingZone ||
@@ -321,6 +358,12 @@ export async function handleOrderPlace(
   ) {
     return Response.json(
       { error: 'Please provide complete customer delivery and payment details.' },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
+  }
+  if (!customerPhone) {
+    return Response.json(
+      { error: BD_PHONE_ERROR_EN },
       { status: 400, headers: NO_STORE_HEADERS }
     );
   }
@@ -879,7 +922,7 @@ export async function handleCustomerPaymentProofDownload(
       authUser.uid === String(row.customer_uid)
   );
   const matchesPhone =
-    phone.replace(/\D+/g, '').length >= 6 &&
+    normalizeBdPhoneDigits(phone).length >= 6 &&
     phonesMatchForTracking(phone, String(row.customer_phone || ''));
 
   if (!matchesUid && !matchesPhone) {
@@ -964,7 +1007,7 @@ export async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): P
         authUser && !isMockAuthUser(authUser) && row.customer_uid && authUser.uid === String(row.customer_uid)
       );
       const matchesPhone =
-        phone.replace(/\D+/g, '').length >= 6 &&
+        normalizeBdPhoneDigits(phone).length >= 6 &&
         phonesMatchForTracking(phone, String(row.customer_phone || ''));
       if (!matchesUid && !matchesPhone) {
         return Response.json(
@@ -1008,7 +1051,7 @@ export async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): P
   } else if (allowMock && body.mockOrder) {
     if (body.mockOrder.orderNumber?.toUpperCase() === orderNumber) {
       const matchesPhone =
-        phone.replace(/\D+/g, '').length >= 6 &&
+        normalizeBdPhoneDigits(phone).length >= 6 &&
         phonesMatchForTracking(phone, String(body.mockOrder.customerPhone || ''));
       if (matchesPhone) {
         verifiedOrder = body.mockOrder;
@@ -1049,9 +1092,15 @@ export async function handleOrderTrack(request: Request, env: WorkerEnv): Promis
   const orderNumber = (body.orderNumber || '').trim().toUpperCase();
   const phone = (body.phone || '').trim();
 
-  if (!/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber) || phone.replace(/\D+/g, '').length < 6) {
+  if (
+    !/^(DP|FC)-[0-9]{4}-[0-9]{4,8}$/.test(orderNumber) ||
+    normalizeBdPhoneDigits(phone).length < 6
+  ) {
     return Response.json(
-      { error: 'Valid order number (e.g. DP-2026-10421) and phone number are required.' },
+      {
+        error:
+          'Valid order number (e.g. DP-2026-10421) and phone number (01XXXXXXXXX, 8801XXXXXXXXX, or +8801XXXXXXXXX) are required.',
+      },
       { status: 400, headers: NO_STORE_HEADERS }
     );
   }

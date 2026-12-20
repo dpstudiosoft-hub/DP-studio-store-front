@@ -3,6 +3,7 @@
 // checkout, order tracking, wishlist, promo codes, analytics, customer portal, admin CMS, and AI agents
 // work end-to-end inside Google AI Studio without live Supabase credentials or external API secrets.
 
+import { normalizeBdPhone } from './phone';
 import {
   calculateCartTotals,
   evaluatePromoCode,
@@ -812,7 +813,8 @@ export function mockPlaceOrder(params: {
     orderNumber,
     customerUid: params.customerUid || null,
     customerName: params.customerName.trim().slice(0, 120),
-    customerPhone: params.customerPhone.trim().slice(0, 32),
+    customerPhone:
+      normalizeBdPhone(params.customerPhone) || params.customerPhone.trim().slice(0, 32),
     customerEmail: params.customerEmail?.trim().slice(0, 160) || undefined,
     address: params.address.trim().slice(0, 400),
     city: params.city.trim().slice(0, 80),
@@ -988,7 +990,7 @@ export function mockUpdateCustomer(
     updated = {
       ...c,
       name: patch.name.trim().slice(0, 120) || c.name,
-      phone: patch.phone.trim().slice(0, 32),
+      phone: normalizeBdPhone(patch.phone) || patch.phone.trim().slice(0, 32),
       defaultAddress: patch.defaultAddress.trim().slice(0, 400),
       defaultCity: patch.defaultCity.trim().slice(0, 80) || 'Dhaka',
     };

@@ -24,8 +24,13 @@ import {
   type ShippingZone,
   type SiteCMSConfig,
   type SupportTicket,
+  type ClientsHistoryResponse,
+  type SystemLogCategory,
+  type SystemLogEntry,
+  type SystemLogsResponse,
   type TrackingConfig,
 } from './commerce';
+import { buildClientsHistoryFromRecords } from './clientsHistory';
 import {
   DEFAULT_AGENT_CONFIG,
   DEFAULT_CATEGORIES,
@@ -1243,6 +1248,8 @@ export async function placeOrderInSupabase(params: {
   notes?: string;
   idempotencyKey?: string;
   turnstileToken?: string;
+  turnstileFallback?: boolean;
+  honeypot?: string;
   subtotalBDT?: number;
   deliveryFeeBDT?: number;
   totalBDT?: number;
@@ -1288,6 +1295,8 @@ export async function placeOrderInSupabase(params: {
         notes: params.notes,
         idempotencyKey: params.idempotencyKey,
         turnstileToken: params.turnstileToken,
+        turnstileFallback: params.turnstileFallback || undefined,
+        honeypot: params.honeypot || undefined,
         subtotalBDT: params.subtotalBDT,
         deliveryFeeBDT: params.deliveryFeeBDT,
         totalBDT: params.totalBDT,
@@ -1369,6 +1378,8 @@ export async function createSupportTicket(params: {
   question: string;
   agentReplySummary?: string;
   turnstileToken?: string;
+  turnstileFallback?: boolean;
+  honeypot?: string;
 }): Promise<string> {
   if (shouldUseMockMode()) {
     return mockCreateSupportTicket(params);
@@ -1399,6 +1410,8 @@ export async function createSupportTicket(params: {
         orderNumber: params.orderNumber,
         question: questionPayload,
         turnstileToken: params.turnstileToken,
+        ...(params.turnstileFallback ? { turnstileFallback: true } : {}),
+        ...(params.honeypot !== undefined ? { honeypot: params.honeypot } : {}),
       }),
     },
     10000
@@ -2599,4 +2612,162 @@ export async function fetchAllAdminCustomersForExport(params?: {
   }
   return collected;
 }
+
+export async function fetchAdminClientsHistory(params?: {
+  search?: string;
+}): Promise<ClientsHistoryResponse> {
+  const search = (params?.search || '').trim();
+  if (shouldUseMockMode()) {
+    const state = getMockState();
+    return buildClientsHistoryFromRecords({
+      customers: state.customers,
+      orders: state.orders,
+      search,
+    });
+  }
+  const token = await getActiveBearerToken();
+  if (!token) {
+    throw new Error('Authentication required to view clients history.');
+  }
+  const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+  const res = await fetchJsonWithTimeout<ClientsHistoryResponse & { error?: string }>(
+    `/api/admin/clients-history${qs}`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    15000
+  );
+  if (!res.ok) {
+    throw new Error(res.data?.error || 'Unable to load clients & purchase history.');
+  }
+  return res.data;
+}
+
+export async function fetchAdminSystemLogs(params?: {
+  limit?: number;
+  category?: SystemLogCategory | 'all';
+}): Promise<SystemLogsResponse> {
+  const limit = Math.min(300, Math.max(10, Math.round(params?.limit || 120)));
+  const category = params?.category && params.category !== 'all' ? params.category : 'all';
+
+  if (shouldUseMockMode()) {
+    const state = getMockState();
+    const mockLogs: SystemLogEntry[] = [];
+    for (const o of state.orders.slice(0, 20)) {
+      mockLogs.push({
+        id: `mock-order-${o.id}`,
+        source: 'payment_transactions',
+        category: 'orders',
+        level: o.status === 'cancelled' ? 'warn' : 'info',
+        direction: 'in',
+        event: `order_${o.status}`,
+        method: 'POST',
+        path: '/api/orders/place',
+        statusCode: 201,
+        actor: o.customerName,
+        message: `Order ${o.orderNumber} (${o.paymentMethod.toUpperCase()}) · BDT ${Math.round(o.totalBDT)}`,
+        meta: {
+          orderNumber: o.orderNumber,
+          paymentMethod: o.paymentMethod,
+          paymentVerificationStatus: o.paymentVerificationStatus,
+          totalBDT: o.totalBDT,
+          status: o.status,
+        },
+        createdAt: o.createdAt,
+      });
+    }
+    for (const t of state.supportTickets.slice(0, 15)) {
+      mockLogs.push({
+        id: `mock-ticket-${t.id}`,
+        source: 'support_tickets',
+        category: 'comms',
+        level: t.status === 'open' ? 'warn' : 'info',
+        direction: 'in',
+        event: 'support_ticket',
+        actor: t.customerName,
+        message: `${t.source}: ${t.question.slice(0, 120)}`,
+        meta: { status: t.status, contact: t.customerContact, source: t.source },
+        createdAt: t.createdAt,
+      });
+    }
+    for (const ev of (state.analyticsEvents || []).slice(0, 25)) {
+      mockLogs.push({
+        id: `mock-ev-${ev.id}`,
+        source: 'site_analytics_events',
+        category: 'traffic',
+        level: 'info',
+        direction: 'in',
+        event: ev.eventType,
+        method: 'GET',
+        path: ev.path,
+        actor: ev.visitorId,
+        message: `${ev.eventType} on ${ev.path}`,
+        meta: { sessionId: ev.sessionId },
+        createdAt: ev.createdAt,
+      });
+    }
+    mockLogs.push({
+      id: 'mock-sys-startup',
+      source: 'system_logs',
+      category: 'system',
+      level: 'info',
+      direction: 'internal',
+      event: 'local_preview_ready',
+      message: 'Local preview datastore active with sample operational logs.',
+      meta: { mode: 'local_preview' },
+      createdAt: new Date().toISOString(),
+    });
+    mockLogs.push({
+      id: 'mock-sec-turnstile',
+      source: 'system_logs',
+      category: 'security',
+      level: 'info',
+      direction: 'out',
+      event: 'turnstile_verify',
+      method: 'POST',
+      path: '/turnstile/v0/siteverify',
+      statusCode: 200,
+      message: 'Bot protection verification simulated in preview mode.',
+      meta: { verified: true },
+      createdAt: new Date(Date.now() - 45_000).toISOString(),
+    });
+    const filtered = mockLogs
+      .filter((entry) => category === 'all' || entry.category === category)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      .slice(0, limit);
+    return {
+      ok: true,
+      logs: filtered,
+      summary: {
+        total: filtered.length,
+        inboundTraffic: filtered.filter((l) => l.direction === 'in').length,
+        outboundEvents: filtered.filter((l) => l.direction === 'out').length,
+        warningsOrErrors: filtered.filter((l) => l.level === 'warn' || l.level === 'error').length,
+        hasSystemLogsTable: true,
+      },
+    };
+  }
+
+  const token = await getActiveBearerToken();
+  if (!token) {
+    throw new Error('Super Admin authentication required to view system logs.');
+  }
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (category !== 'all') qs.set('category', category);
+
+  const res = await fetchJsonWithTimeout<SystemLogsResponse & { error?: string }>(
+    `/api/admin/system-logs?${qs.toString()}`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    15000
+  );
+  if (!res.ok) {
+    throw new Error(res.data?.error || 'Unable to load system logs.');
+  }
+  return res.data;
+}
+
 

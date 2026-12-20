@@ -39,6 +39,7 @@ import { setMockSessionRole } from '../lib/mockStore';
 import { SectionReveal } from './MotionPrimitives';
 import { OrderStatusTimeline } from './OrderStatusTimeline';
 import { MediaImage } from './MediaImage';
+import { getBdPhoneErrorMessage, normalizeBdPhone } from '../lib/phone';
 
 interface CustomerPortalProps {
   lang: Language;
@@ -244,17 +245,26 @@ export function CustomerPortal({
     if (!authUser || !customer) return;
     setSavingProfile(true);
     setProfileNotice('');
+    const rawPhone = editPhone.trim();
+    const normalizedPhone = rawPhone ? normalizeBdPhone(rawPhone) : '';
+    if (rawPhone && !normalizedPhone) {
+      setProfileNotice(getBdPhoneErrorMessage(lang));
+      setSavingProfile(false);
+      return;
+    }
     try {
+      const savedPhone = normalizedPhone || '';
       await updateCustomerProfile(authUser.uid, {
         name: editName || customer.name,
-        phone: editPhone,
+        phone: savedPhone,
         defaultCity: editCity,
         defaultAddress: editAddress,
       });
+      setEditPhone(savedPhone);
       onProfileUpdated({
         ...customer,
         name: editName || customer.name,
-        phone: editPhone,
+        phone: savedPhone,
         defaultCity: editCity,
         defaultAddress: editAddress,
       });
@@ -378,8 +388,9 @@ export function CustomerPortal({
                 </label>
                 <input
                   id="prof-phone"
+                  inputMode="tel"
                   value={editPhone}
-                  placeholder="01XXXXXXXXX"
+                  placeholder="01XXXXXXXXX / 8801... / +8801..."
                   onChange={(e) => setEditPhone(e.target.value)}
                   className="atelier-input font-mono-num"
                 />

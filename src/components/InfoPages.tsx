@@ -31,7 +31,12 @@ import { trackStoreEvent } from '../lib/metaTracking';
 import { MediaImage } from './MediaImage';
 import { SectionReveal } from './MotionPrimitives';
 import { OrderStatusTimeline } from './OrderStatusTimeline';
-import { getTurnstileClientConfig, TurnstileWidget } from './TurnstileWidget';
+import { getBdPhoneErrorMessage, normalizeBdPhone } from '../lib/phone';
+import {
+  getTurnstileClientConfig,
+  TurnstileWidget,
+  type TurnstileWidgetStatus,
+} from './TurnstileWidget';
 
 interface PromoLandingViewProps {
   promoPages: PromoPage[];
@@ -204,6 +209,9 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
   const [contactTicketId, setContactTicketId] = useState('');
   const [contactError, setContactError] = useState('');
   const [contactTurnstileToken, setContactTurnstileToken] = useState<string | undefined>(undefined);
+  const [contactTurnstileStatus, setContactTurnstileStatus] =
+    useState<TurnstileWidgetStatus>('idle');
+  const [contactHoneypot, setContactHoneypot] = useState('');
   const [contactTurnstileReset, setContactTurnstileReset] = useState(0);
 
   useEffect(() => {
@@ -233,14 +241,19 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
       );
       return;
     }
+    const normalizedPhone = normalizeBdPhone(trimmedPhone);
+    if (!normalizedPhone) {
+      setLookupError(getBdPhoneErrorMessage(lang));
+      return;
+    }
     setLookupBusy(true);
     try {
-      const summary = await trackOrderByNumber(trimmedOrder, trimmedPhone);
+      const summary = await trackOrderByNumber(trimmedOrder, normalizedPhone);
       if (!summary) {
         setLookupError(
           lang === 'bn'
-            ? 'অর্ডার নম্বর বা ফোন নম্বর মিলেনি (ফরম্যাট: DP-2026-10421 এবং অর্ডার ফোন নম্বর)।'
-            : 'Order not found or phone number did not match (format: DP-2026-10421 or FC-2026-10421).'
+            ? 'অর্ডার নম্বর বা ফোন নম্বর মিলেনি (ফরম্যাট: DP-2026-10421 এবং 01XXXXXXXXX / 8801XXXXXXXXX / +8801XXXXXXXXX)।'
+            : 'Order not found or phone number did not match (format: DP-2026-10421 and 01XXXXXXXXX / 8801XXXXXXXXX / +8801XXXXXXXXX).'
         );
       } else {
         setFoundOrder(summary);
@@ -259,23 +272,18 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
 
     const mockActive = isMockStoreActive();
     const { siteKey, missingSiteKeyInProd } = getTurnstileClientConfig();
-    if (!mockActive) {
-      if (missingSiteKeyInProd) {
-        setContactError(
-          lang === 'bn'
-            ? 'নিরাপত্তা যাচাইকরণ (Turnstile) কনফিগার করা হয়নি।'
-            : 'Security verification (Cloudflare Turnstile) is not configured for production.'
-        );
-        return;
-      }
-      if (siteKey && !contactTurnstileToken) {
-        setContactError(
-          lang === 'bn'
-            ? 'অনুগ্রহ করে নিচের নিরাপত্তা যাচাইকরণ সম্পন্ন করুন।'
-            : 'Please complete the security verification check before submitting.'
-        );
-        return;
-      }
+    const useTurnstileFallback =
+      !mockActive &&
+      (missingSiteKeyInProd ||
+        !siteKey ||
+        contactTurnstileStatus === 'unavailable');
+    if (!mockActive && !useTurnstileFallback && !contactTurnstileToken) {
+      setContactError(
+        lang === 'bn'
+          ? 'নিরাপত্তা যাচাইকরণ চলছে অথবা ব্যর্থ হয়েছে। অনুগ্রহ করে একটু অপেক্ষা করুন বা Retry চাপুন।'
+          : 'Security check is still loading or retrying. Please wait a moment or press Retry.'
+      );
+      return;
     }
 
     setContactSending(true);
@@ -287,6 +295,8 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
         customerContact: contactChannel,
         question: contactMessage,
         turnstileToken: contactTurnstileToken,
+        turnstileFallback: useTurnstileFallback || undefined,
+        honeypot: contactHoneypot,
       });
       void trackStoreEvent({
         eventName: 'Lead',
@@ -297,6 +307,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
       setContactName('');
       setContactChannel('');
       setContactMessage('');
+      setContactHoneypot('');
     } catch (err) {
       setContactError(err instanceof Error ? err.message : 'Could not submit inquiry');
     } finally {
@@ -503,12 +514,23 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                     className="atelier-input"
                   />
                 </div>
+                <input
+                  type="text"
+                  name="website"
+                  autoComplete="off"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  value={contactHoneypot}
+                  onChange={(e) => setContactHoneypot(e.target.value)}
+                  className="sr-only"
+                />
                 <TurnstileWidget
                   lang={lang}
                   surface="ivory"
                   disabled={isMockStoreActive()}
                   resetSignal={contactTurnstileReset}
                   onTokenChange={setContactTurnstileToken}
+                  onStatusChange={setContactTurnstileStatus}
                 />
                 <button
                   type="submit"
@@ -574,7 +596,11 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
               <input
                 value={phoneLookup}
                 onChange={(e) => setPhoneLookup(e.target.value)}
-                placeholder={lang === 'bn' ? 'অর্ডারের ফোন (যেমন 01711000111)' : 'Order Phone (e.g. 01711000111)'}
+                placeholder={
+                  lang === 'bn'
+                    ? '01XXXXXXXXX / 8801XXXXXXXXX / +8801XXXXXXXXX'
+                    : '01XXXXXXXXX / 8801XXXXXXXXX / +8801XXXXXXXXX'
+                }
                 aria-label="Checkout Phone Number"
                 required
                 className="atelier-input sm:col-span-4 font-mono-num"
@@ -616,7 +642,7 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                         setLookupError('');
                         void downloadOrderInvoicePdf({
                           orderNumber: foundOrder.orderNumber,
-                          phone: phoneLookup.trim(),
+                          phone: normalizeBdPhone(phoneLookup.trim()) || phoneLookup.trim(),
                         })
                           .catch((err) =>
                             setLookupError(

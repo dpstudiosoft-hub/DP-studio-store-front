@@ -49,6 +49,13 @@ import {
   resolveConfiguredSenderEmail,
 } from '../src/lib/domainConfig';
 import { buildRobotsTxt, buildXmlSitemap } from '../src/lib/seo';
+import { buildClientsHistoryFromRecords } from '../src/lib/clientsHistory';
+import type {
+  SystemLogCategory,
+  SystemLogDirection,
+  SystemLogEntry,
+  SystemLogLevel,
+} from '../src/lib/commerce';
 
 export { validatePaymentSubmission };
 
@@ -244,12 +251,37 @@ async function handleSupportTicketCreate(
     orderNumber?: string;
     question?: string;
     turnstileToken?: string;
+    turnstileFallback?: boolean;
+    honeypot?: string;
   };
   const ticketSource: 'contact_form' | 'wholesale_inquiry' =
     body.source === 'wholesale_inquiry' ? 'wholesale_inquiry' : 'contact_form';
 
   const reqHost = resolveRequestMockHostname(request, env);
-  const turnstileCheck = await verifyTurnstileToken(body.turnstileToken, ip, env, reqHost);
+  const clientRequestsFallback = Boolean(body.turnstileFallback);
+  if (clientRequestsFallback && !(body.turnstileToken || '').trim()) {
+    const fbLimit = await checkDistributedRateLimit({
+      ip,
+      bucket: 'support-turnstile-fallback',
+      max: 4,
+      windowSeconds: 600,
+      env,
+    });
+    if (!fbLimit.allowed) {
+      return rateLimitExceededResponse(
+        fbLimit,
+        'Too many inquiries while security check is unavailable. Please try again later.',
+        NO_STORE_HEADERS
+      );
+    }
+  }
+  const turnstileCheck = await verifyTurnstileToken(
+    body.turnstileToken,
+    ip,
+    env,
+    reqHost,
+    { allowFallback: clientRequestsFallback, honeypot: body.honeypot }
+  );
   if (!turnstileCheck.ok) {
     logWorkerEvent('warn', 'support_turnstile_failed', { ip, reason: turnstileCheck.reason });
     const status = turnstileCheck.status === 503 ? 503 : 403;
@@ -486,7 +518,7 @@ async function requireAdmin(request: Request, env: WorkerEnv) {
       ),
     };
   }
-  return { ok: true as const, user: authUser };
+  return { ok: true as const, user: authUser, role: check.role };
 }
 
 async function handleAdminPagedEndpoint(
@@ -555,6 +587,312 @@ async function handleAdminPagedEndpoint(
       { status: 502, headers: NO_STORE_HEADERS }
     );
   }
+}
+
+async function handleAdminClientsHistory(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response> {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return auth.res;
+
+  if (!hasSupabaseServiceRole(env)) {
+    return Response.json(
+      { error: 'Admin clients history requires SUPABASE_SERVICE_ROLE_KEY.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const url = new URL(request.url);
+  const search = sanitizeSearchFilter(url.searchParams.get('search'));
+
+  try {
+    const [customersRows, ordersRows] = await Promise.all([
+      supabaseRestSelect(
+        'customers',
+        'select=*&order=created_at.desc&limit=1000',
+        env
+      ),
+      supabaseRestSelect(
+        'orders',
+        'select=*&order=created_at.desc&limit=2000',
+        env
+      ),
+    ]);
+
+    const payload = buildClientsHistoryFromRecords({
+      customers: customersRows as Record<string, unknown>[],
+      orders: ordersRows as Record<string, unknown>[],
+      search,
+    });
+    return Response.json(payload, { status: 200, headers: NO_STORE_HEADERS });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Failed to load clients history.';
+    logWorkerEvent('error', 'admin_clients_history_failed', {
+      error: rawMsg.slice(0, 180),
+    });
+    return Response.json(
+      { ok: false, error: 'Unable to load clients and purchase history right now.' },
+      { status: 502, headers: NO_STORE_HEADERS }
+    );
+  }
+}
+
+function normalizeLogCategory(raw: unknown): SystemLogCategory {
+  const v = String(raw || '').toLowerCase();
+  if (v === 'traffic' || v === 'orders' || v === 'comms' || v === 'security' || v === 'system') {
+    return v;
+  }
+  return 'system';
+}
+
+function normalizeLogLevel(raw: unknown): SystemLogLevel {
+  const v = String(raw || '').toLowerCase();
+  if (v === 'warn' || v === 'warning') return 'warn';
+  if (v === 'error' || v === 'fatal') return 'error';
+  return 'info';
+}
+
+function normalizeLogDirection(raw: unknown): SystemLogDirection {
+  const v = String(raw || '').toLowerCase();
+  if (v === 'in' || v === 'inbound') return 'in';
+  if (v === 'out' || v === 'outbound') return 'out';
+  return 'internal';
+}
+
+async function handleAdminSystemLogs(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response> {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return auth.res;
+
+  if (auth.role !== 'super_admin') {
+    return Response.json(
+      { ok: false, error: 'Super Admin access is required to view system logs.' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (!hasSupabaseServiceRole(env)) {
+    return Response.json(
+      { error: 'System logs require SUPABASE_SERVICE_ROLE_KEY.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const url = new URL(request.url);
+  const limit = Math.min(300, Math.max(10, Math.floor(Number(url.searchParams.get('limit') || 120))));
+  const rawCategory = (url.searchParams.get('category') || 'all').trim().toLowerCase();
+  const categoryFilter: SystemLogCategory | 'all' =
+    rawCategory === 'traffic' ||
+    rawCategory === 'orders' ||
+    rawCategory === 'comms' ||
+    rawCategory === 'security' ||
+    rawCategory === 'system'
+      ? rawCategory
+      : 'all';
+
+  let hasSystemLogsTable = true;
+  const fetchSafe = async (
+    table: string,
+    query: string,
+    onError?: () => void
+  ): Promise<Record<string, unknown>[]> => {
+    try {
+      return await supabaseRestSelect(table, query, env);
+    } catch {
+      if (onError) onError();
+      return [];
+    }
+  };
+
+  const [
+    systemLogRows,
+    analyticsRows,
+    paymentRows,
+    emailRows,
+    smsRows,
+    ticketRows,
+  ] = await Promise.all([
+    fetchSafe(
+      'system_logs',
+      `select=*&order=created_at.desc&limit=${limit}`,
+      () => {
+        hasSystemLogsTable = false;
+      }
+    ),
+    fetchSafe('site_analytics_events', 'select=*&order=created_at.desc&limit=80'),
+    fetchSafe('payment_transactions', 'select=*&order=created_at.desc&limit=60'),
+    fetchSafe('email_logs', 'select=*&order=created_at.desc&limit=60'),
+    fetchSafe('sms_logs', 'select=*&order=created_at.desc&limit=60'),
+    fetchSafe('support_tickets', 'select=*&order=created_at.desc&limit=50'),
+  ]);
+
+  const entries: SystemLogEntry[] = [];
+
+  for (const row of systemLogRows) {
+    const meta =
+      row.meta && typeof row.meta === 'object' && !Array.isArray(row.meta)
+        ? (row.meta as Record<string, unknown>)
+        : {};
+    entries.push({
+      id: `sys-${String(row.id ?? Math.random())}`,
+      source: 'system_logs',
+      category: normalizeLogCategory(row.category),
+      level: normalizeLogLevel(row.level),
+      direction: normalizeLogDirection(row.direction),
+      event: String(row.event || 'system_event'),
+      method: typeof row.method === 'string' ? row.method : undefined,
+      path: typeof row.path === 'string' ? row.path : undefined,
+      statusCode: typeof row.status_code === 'number' ? row.status_code : undefined,
+      actor: typeof row.actor === 'string' ? row.actor : undefined,
+      ip: typeof row.ip === 'string' ? row.ip : undefined,
+      message: String(row.message || row.event || ''),
+      meta,
+      createdAt: String(row.created_at || ''),
+    });
+  }
+
+  for (const row of analyticsRows) {
+    const eventType = String(row.event_type || 'page_view');
+    const path = typeof row.path === 'string' ? row.path : '/';
+    entries.push({
+      id: `ana-${String(row.id ?? Math.random())}`,
+      source: 'site_analytics_events',
+      category: 'traffic',
+      level: 'info',
+      direction: 'in',
+      event: eventType,
+      method: 'GET',
+      path,
+      actor: typeof row.visitor_id === 'string' ? row.visitor_id : undefined,
+      message: `${eventType} on ${path}`,
+      meta: {
+        sessionId: row.session_id ?? null,
+        productId: row.product_id ?? null,
+        referrer: row.referrer ?? null,
+        deviceType: row.device_type ?? null,
+      },
+      createdAt: String(row.created_at || ''),
+    });
+  }
+
+  for (const row of paymentRows) {
+    const status = String(row.status || 'initiated').toLowerCase();
+    const level: SystemLogLevel =
+      status === 'failed' || status === 'error'
+        ? 'error'
+        : status === 'cancelled' || status === 'pending'
+          ? 'warn'
+          : 'info';
+    const gateway = String(row.gateway || row.provider || 'payment');
+    entries.push({
+      id: `pay-${String(row.id ?? Math.random())}`,
+      source: 'payment_transactions',
+      category: 'orders',
+      level,
+      direction: 'out',
+      event: `payment_${status}`,
+      actor: typeof row.order_number === 'string' ? row.order_number : undefined,
+      message: `${gateway.toUpperCase()} transaction ${status}${row.amount_bdt ? ` · BDT ${row.amount_bdt}` : ''}`,
+      meta: {
+        orderNumber: row.order_number ?? null,
+        gateway,
+        txId: row.tran_id ?? row.tx_id ?? null,
+        amountBDT: row.amount_bdt ?? null,
+        status,
+      },
+      createdAt: String(row.created_at || ''),
+    });
+  }
+
+  for (const row of emailRows) {
+    const status = String(row.status || 'sent').toLowerCase();
+    const level: SystemLogLevel =
+      status === 'failed' || status === 'error' ? 'error' : status === 'queued' ? 'warn' : 'info';
+    const recipient = String(row.recipient || row.to_email || '');
+    entries.push({
+      id: `eml-${String(row.id ?? Math.random())}`,
+      source: 'email_logs',
+      category: 'comms',
+      level,
+      direction: 'out',
+      event: String(row.email_type || row.template || 'email_dispatch'),
+      actor: recipient || undefined,
+      message: `Email (${status})${recipient ? ` to ${recipient}` : ''}${row.subject ? ` — ${String(row.subject).slice(0, 80)}` : ''}`,
+      meta: {
+        status,
+        recipient,
+        subject: row.subject ?? null,
+        orderNumber: row.order_number ?? null,
+        provider: row.provider ?? null,
+        error: row.error_message ?? null,
+      },
+      createdAt: String(row.created_at || ''),
+    });
+  }
+
+  for (const row of smsRows) {
+    const status = String(row.status || 'sent').toLowerCase();
+    const level: SystemLogLevel =
+      status === 'failed' || status === 'error' ? 'error' : status === 'queued' ? 'warn' : 'info';
+    const phone = String(row.phone || row.recipient || '');
+    entries.push({
+      id: `sms-${String(row.id ?? Math.random())}`,
+      source: 'sms_logs',
+      category: 'comms',
+      level,
+      direction: 'out',
+      event: String(row.sms_type || 'sms_dispatch'),
+      actor: phone || undefined,
+      message: `SMS (${status})${phone ? ` to ${phone}` : ''}`,
+      meta: {
+        status,
+        phone,
+        provider: row.provider ?? null,
+        error: row.error_message ?? null,
+      },
+      createdAt: String(row.created_at || ''),
+    });
+  }
+
+  for (const row of ticketRows) {
+    const status = String(row.status || 'open').toLowerCase();
+    const level: SystemLogLevel = status === 'open' ? 'warn' : 'info';
+    entries.push({
+      id: `tkt-${String(row.id ?? Math.random())}`,
+      source: 'support_tickets',
+      category: 'comms',
+      level,
+      direction: 'in',
+      event: 'support_ticket',
+      actor: typeof row.name === 'string' ? row.name : undefined,
+      message: `${String(row.source || 'contact')} ticket (${status}): ${String(row.message || '').slice(0, 100)}`,
+      meta: {
+        status,
+        channel: row.channel ?? null,
+        source: row.source ?? null,
+        orderNumber: row.order_number ?? null,
+      },
+      createdAt: String(row.created_at || ''),
+    });
+  }
+
+  const filtered = entries
+    .filter((entry) => categoryFilter === 'all' || entry.category === categoryFilter)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    .slice(0, limit);
+
+  const summary = {
+    total: filtered.length,
+    inboundTraffic: filtered.filter((e) => e.direction === 'in').length,
+    outboundEvents: filtered.filter((e) => e.direction === 'out').length,
+    warningsOrErrors: filtered.filter((e) => e.level === 'warn' || e.level === 'error').length,
+    hasSystemLogsTable,
+  };
+
+  return Response.json({ ok: true, logs: filtered, summary }, { status: 200, headers: NO_STORE_HEADERS });
 }
 
 async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Promise<Response> {
@@ -1000,6 +1338,14 @@ export async function handleWorkerRequest(
 
   if (url.pathname === '/api/admin/analytics-report' && request.method === 'GET') {
     return attachCors(await handleAdminAnalyticsReport(request, env), cors);
+  }
+
+  if (url.pathname === '/api/admin/clients-history' && request.method === 'GET') {
+    return attachCors(await handleAdminClientsHistory(request, env), cors);
+  }
+
+  if (url.pathname === '/api/admin/system-logs' && request.method === 'GET') {
+    return attachCors(await handleAdminSystemLogs(request, env), cors);
   }
 
   if (url.pathname === '/api/db/reconcile') {

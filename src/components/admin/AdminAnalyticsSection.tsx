@@ -264,7 +264,7 @@ export function AdminAnalyticsSection({
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="atelier-panel p-4 space-y-1">
+        <div className="atelier-panel dp-tactile-card p-4 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
             <span>{lang === 'bn' ? 'আজকের অর্ডার' : "Today's Orders"}</span>
             <ShoppingBag className="w-3.5 h-3.5 text-dp-accent-deep" />
@@ -278,7 +278,7 @@ export function AdminAnalyticsSection({
           </div>
         </div>
 
-        <div className="atelier-panel p-4 space-y-1">
+        <div className="atelier-panel dp-tactile-card p-4 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
             <span>{lang === 'bn' ? 'এই মাসের অর্ডার ও আয়' : 'Monthly Summary'}</span>
             <TrendingUp className="w-3.5 h-3.5 text-dp-accent-deep" />
@@ -291,7 +291,7 @@ export function AdminAnalyticsSection({
           </div>
         </div>
 
-        <div className="atelier-panel p-4 space-y-1">
+        <div className="atelier-panel dp-tactile-card p-4 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
             <span>{lang === 'bn' ? 'ক্রেতা সংখ্যা' : 'Customers'}</span>
             <Users className="w-3.5 h-3.5 text-dp-accent-deep" />
@@ -304,7 +304,7 @@ export function AdminAnalyticsSection({
           </div>
         </div>
 
-        <div className="atelier-panel p-4 space-y-1">
+        <div className="atelier-panel dp-tactile-card p-4 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft flex items-center justify-between">
             <span>{lang === 'bn' ? 'ওয়েবসাইট ভিজিটর' : 'First-Party Traffic'}</span>
             <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />

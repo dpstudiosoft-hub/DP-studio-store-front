@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { useSafeBackdropClose } from '../lib/useSafeBackdropClose';
 import { Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import {
   calculateCartTotals,
@@ -41,6 +42,13 @@ export function CartDrawer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const backdropHandlers = useSafeBackdropClose({
+    panelRef,
+    onClose,
+    safeMarginPx: 24,
+  });
+
   if (!open) return null;
 
   const totals = calculateCartTotals(
@@ -58,15 +66,16 @@ export function CartDrawer({
 
   return (
     <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdropHandlers}
       className="dp-overlay-enter fixed inset-0 z-50 flex justify-end bg-dp-ink/65 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={t(lang, 'yourBag')}
     >
-      <div className="dp-drawer-enter w-full max-w-md atelier-glass-modal h-full flex flex-col justify-between shadow-2xl">
+      <div
+        ref={panelRef}
+        className="dp-drawer-enter w-full max-w-md atelier-glass-modal h-full flex flex-col justify-between shadow-2xl"
+      >
         {/* Header */}
         <div className="px-6 py-5 border-b border-dp-ink/10 flex items-center justify-between bg-dp-paper-elevated">
           <div className="flex items-center gap-2.5">

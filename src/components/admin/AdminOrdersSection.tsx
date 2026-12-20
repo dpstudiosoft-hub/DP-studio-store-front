@@ -17,6 +17,7 @@ import {
 } from '../../lib/supabaseService';
 import { CommercialInvoiceCard } from '../CommercialInvoiceCard';
 import { OrderStatusTimeline } from '../OrderStatusTimeline';
+import { normalizeBdPhoneDigits } from '../../lib/phone';
 
 interface AdminOrdersSectionProps {
   lang: Language;
@@ -149,29 +150,22 @@ export function AdminOrdersSection({
     }
   }
 
-  function normalizePhoneDigits(raw: string): string {
-    const digits = (raw || '').replace(/\D+/g, '');
-    if (digits.startsWith('880') && digits.length >= 13) return digits.slice(2);
-    if (digits.startsWith('88') && digits.length >= 12) return digits.slice(2);
-    return digits;
-  }
-
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3.5 no-print">
-        <div className="atelier-panel p-4 space-y-1">
+        <div className="atelier-panel dp-tactile-card p-4 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">Total Sales</div>
           <div className="font-mono-num text-xl font-semibold text-dp-accent-deep">
             {formatBDT(totalRevenue, lang)}
           </div>
         </div>
-        <div className="atelier-panel p-4 space-y-1">
+        <div className="atelier-panel dp-tactile-card p-4 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">Total Orders</div>
           <div className="font-mono-num text-xl font-semibold text-dp-ink">
             {totalOrdersCount}
           </div>
         </div>
-        <div className="atelier-panel p-4 space-y-1">
+        <div className="atelier-panel dp-tactile-card p-4 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">
             Active Products / Low Stock
           </div>
@@ -180,7 +174,7 @@ export function AdminOrdersSection({
             <span className="text-xs text-dp-accent-deep">({lowStockCount} low)</span>
           </div>
         </div>
-        <div className="atelier-panel p-4 space-y-1">
+        <div className="atelier-panel dp-tactile-card p-4 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">
             Customers / Support Tickets
           </div>
@@ -623,12 +617,12 @@ export function AdminOrdersSection({
           ) : (
             <div className="divide-y divide-dp-ink/10 text-xs max-h-80 overflow-y-auto pr-1">
               {customers.map((c) => {
-                const normCustPhone = normalizePhoneDigits(c.phone || '');
+                const normCustPhone = normalizeBdPhoneDigits(c.phone || '');
                 const matchedOrders = orders.filter(
                   (ord) =>
                     (c.uid && ord.customerUid === c.uid) ||
                     (normCustPhone.length >= 6 &&
-                      normalizePhoneDigits(ord.customerPhone) === normCustPhone)
+                      normalizeBdPhoneDigits(ord.customerPhone) === normCustPhone)
                 );
                 return (
                   <div key={c.id} className="py-3 space-y-1.5">

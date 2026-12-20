@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSafeBackdropClose } from '../lib/useSafeBackdropClose';
 import { ArrowRight, Check, Heart, Layers, Minus, Plus, ShoppingBag, Sparkles, X } from 'lucide-react';
 import {
   findBestVariantForColor,
@@ -108,6 +109,13 @@ export function ProductDetailModal({
     return product.variants.find((v) => v.id === selectedVariantId) || product.variants[0];
   }, [product, visibleVariants, selectedVariantId]);
 
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const backdropHandlers = useSafeBackdropClose({
+    panelRef,
+    onClose,
+    safeMarginPx: 28,
+  });
+
   if (!product) return null;
 
   const effectivePrice = product.priceBDT + (variant?.priceDeltaBDT || 0);
@@ -134,15 +142,16 @@ export function ProductDetailModal({
 
   return (
     <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdropHandlers}
       className="dp-overlay-enter fixed inset-0 z-50 flex items-center justify-center bg-dp-ink/75 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={lang === 'bn' ? product.titleBn : product.titleEn}
     >
-      <div className="dp-modal-enter relative w-full max-w-4xl atelier-glass-modal sm:rounded-xl overflow-hidden my-auto max-h-screen sm:max-h-[92vh] overflow-y-auto shadow-2xl border border-dp-ink/12">
+      <div
+        ref={panelRef}
+        className="dp-modal-enter relative w-full max-w-4xl atelier-glass-modal sm:rounded-xl overflow-hidden my-auto max-h-screen sm:max-h-[92vh] overflow-y-auto shadow-2xl border border-dp-ink/12"
+      >
         <button
           type="button"
           onClick={onClose}

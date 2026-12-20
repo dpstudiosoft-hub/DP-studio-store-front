@@ -39,7 +39,13 @@ import { trackStoreEvent } from '../lib/metaTracking';
 import { CommercialInvoiceCard } from './CommercialInvoiceCard';
 import { OrderStatusTimeline } from './OrderStatusTimeline';
 import { PaymentMethodGrid } from './PaymentMethodIcons';
-import { getTurnstileClientConfig, TurnstileWidget } from './TurnstileWidget';
+import {
+  getTurnstileClientConfig,
+  TurnstileWidget,
+  type TurnstileWidgetStatus,
+} from './TurnstileWidget';
+import { getBdPhoneErrorMessage, normalizeBdPhone } from '../lib/phone';
+import { useSafeBackdropClose } from '../lib/useSafeBackdropClose';
 
 interface CheckoutModalProps {
   open: boolean;
@@ -104,7 +110,18 @@ export function CheckoutModal({
     null
   );
   const [turnstileToken, setTurnstileToken] = useState<string | undefined>(undefined);
+  const [turnstileStatus, setTurnstileStatus] = useState<TurnstileWidgetStatus>('idle');
   const [turnstileResetSignal, setTurnstileResetSignal] = useState(0);
+  const [honeypotWebsite, setHoneypotWebsite] = useState('');
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const backdropHandlers = useSafeBackdropClose({
+    panelRef,
+    onClose: () => {
+      setConfirmedOrder(null);
+      onClose();
+    },
+    safeMarginPx: 28,
+  });
   const idempotencyKeyRef = useRef<string>(
     `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   );
@@ -286,6 +303,11 @@ export function CheckoutModal({
       );
       return;
     }
+    const normalizedPhone = normalizeBdPhone(phone);
+    if (!normalizedPhone) {
+      setError(getBdPhoneErrorMessage(lang));
+      return;
+    }
     if (isMfsSelected && paymentRef.trim().length < 4) {
       setError(
         lang === 'bn'
@@ -297,23 +319,24 @@ export function CheckoutModal({
 
     const mockActive = isMockStoreActive();
     const { siteKey, missingSiteKeyInProd } = getTurnstileClientConfig();
-    if (!mockActive) {
-      if (missingSiteKeyInProd) {
+    const useTurnstileFallback =
+      !mockActive && (missingSiteKeyInProd || !siteKey || turnstileStatus === 'unavailable');
+
+    if (!mockActive && !useTurnstileFallback && siteKey && !turnstileToken) {
+      if (turnstileStatus === 'loading' || turnstileStatus === 'error') {
         setError(
           lang === 'bn'
-            ? 'নিরাপত্তা যাচাইকরণ (Turnstile) কনফিগার করা হয়নি।'
-            : 'Security verification (Cloudflare Turnstile) is not configured for production.'
+            ? 'নিরাপত্তা যাচাই সম্পন্ন হচ্ছে — কয়েক সেকেন্ড অপেক্ষা করুন অথবা আবার চেষ্টা করুন।'
+            : 'Security verification is still finishing. Please wait a moment or tap Retry.'
         );
-        return;
-      }
-      if (siteKey && !turnstileToken) {
+      } else {
         setError(
           lang === 'bn'
             ? 'অনুগ্রহ করে নিচের নিরাপত্তা যাচাইকরণ সম্পন্ন করুন।'
             : 'Please complete the security verification check before placing your order.'
         );
-        return;
       }
+      return;
     }
 
     setSubmitting(true);
@@ -321,7 +344,7 @@ export function CheckoutModal({
       const order = await placeOrderInSupabase({
         customerUid: authUser?.uid || null,
         customerName: name,
-        customerPhone: phone,
+        customerPhone: normalizedPhone,
         customerEmail: email,
         address,
         city,
@@ -332,7 +355,9 @@ export function CheckoutModal({
         promoCode: appliedPromo?.valid ? appliedPromo.code : undefined,
         notes,
         idempotencyKey: idempotencyKeyRef.current,
-        turnstileToken,
+        turnstileToken: useTurnstileFallback ? undefined : turnstileToken,
+        turnstileFallback: useTurnstileFallback,
+        honeypot: honeypotWebsite,
         subtotalBDT: totals.subtotalBDT,
         deliveryFeeBDT: totals.deliveryFeeBDT,
         totalBDT: totals.totalBDT,
@@ -360,7 +385,7 @@ export function CheckoutModal({
         contentIds: order.items.map((i) => i.productId),
         contentName: order.items.map((i) => i.titleEn).join(', '),
         userEmail: email,
-        userPhone: phone,
+        userPhone: normalizedPhone,
         externalId: authUser?.uid,
       });
 
@@ -385,18 +410,14 @@ export function CheckoutModal({
 
   return (
     <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          setConfirmedOrder(null);
-          onClose();
-        }
-      }}
+      {...backdropHandlers}
       className="dp-overlay-enter print-modal-wrapper fixed inset-0 z-50 flex items-center justify-center bg-dp-ink/75 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={t(lang, 'checkoutTitle')}
     >
       <div
+        ref={panelRef}
         className={`dp-modal-enter relative w-full max-w-3xl atelier-glass-modal-dark rounded-xl border border-dp-on-dark/15 p-5 sm:p-8 my-auto max-h-[94vh] overflow-y-auto shadow-2xl ${
           confirmedOrder ? 'print-sheet-reset' : ''
         }`}
@@ -733,10 +754,17 @@ export function CheckoutModal({
                   <input
                     id="chk-phone"
                     required
+                    inputMode="tel"
+                    placeholder="01XXXXXXXXX / 8801... / +8801..."
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     className="atelier-input-dark w-full px-3.5 py-2.5 text-sm font-mono-num"
                   />
+                  <p className="text-[11px] text-dp-on-dark/55 mt-1">
+                    {lang === 'bn'
+                      ? '১১ ডিজিট (01...), ১৩ ডিজিট (8801...), +8801..., অথবা বাংলা সংখ্যা (০-৯)'
+                      : 'Accepts 01XXXXXXXXX, 8801XXXXXXXXX, +8801XXXXXXXXX, or Bengali digits.'}
+                  </p>
                 </div>
                 <div>
                   <label className="block text-xs text-dp-on-dark/70 mb-1.5" htmlFor="chk-email">
@@ -1039,12 +1067,24 @@ export function CheckoutModal({
               />
             </div>
 
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              value={honeypotWebsite}
+              onChange={(e) => setHoneypotWebsite(e.target.value)}
+              className="sr-only"
+            />
+
             <TurnstileWidget
               lang={lang}
               surface="dark"
               disabled={isMockStoreActive()}
               resetSignal={turnstileResetSignal}
               onTokenChange={setTurnstileToken}
+              onStatusChange={setTurnstileStatus}
             />
 
             <div className="pt-4 border-t border-dp-on-dark/12 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -515,16 +515,34 @@ export async function verifyAdminAccess(
   return role === 'super_admin' || role === 'admin';
 }
 
+export interface TurnstileVerifyOptions {
+  allowFallback?: boolean;
+  honeypot?: string;
+}
+
 export async function verifyTurnstileToken(
   token: string | undefined,
   ip: string,
   env: WorkerEnv,
-  requestHost?: string
-): Promise<{ ok: boolean; status?: number; reason?: string }> {
+  requestHost?: string,
+  options?: TurnstileVerifyOptions
+): Promise<{ ok: boolean; status?: number; reason?: string; usedFallback?: boolean }> {
+  if (typeof options?.honeypot === 'string' && options.honeypot.trim().length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      reason: 'Automated submission detected.',
+    };
+  }
+
   const secret = (env.TURNSTILE_SECRET_KEY || '').trim();
   if (!secret) {
     if (isMockFallbackAllowed(env, requestHost)) {
       return { ok: true };
+    }
+    if (options?.allowFallback) {
+      logWorkerEvent('warn', 'turnstile_missing_secret_fallback', { ip });
+      return { ok: true, usedFallback: true, reason: 'secret_missing_fallback' };
     }
     return {
       ok: false,
@@ -537,6 +555,10 @@ export async function verifyTurnstileToken(
   if (!cleanToken) {
     if (isMockFallbackAllowed(env, requestHost)) {
       return { ok: true };
+    }
+    if (options?.allowFallback) {
+      logWorkerEvent('warn', 'turnstile_client_unavailable_fallback', { ip });
+      return { ok: true, usedFallback: true, reason: 'client_unavailable_fallback' };
     }
     return {
       ok: false,
@@ -570,6 +592,10 @@ export async function verifyTurnstileToken(
       reason: 'Human verification failed. Please retry the security check.',
     };
   } catch {
+    if (options?.allowFallback) {
+      logWorkerEvent('warn', 'turnstile_siteverify_unreachable_fallback', { ip });
+      return { ok: true, usedFallback: true, reason: 'siteverify_unreachable_fallback' };
+    }
     return {
       ok: false,
       status: 503,

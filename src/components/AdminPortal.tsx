@@ -18,8 +18,10 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Terminal,
   Trash2,
   Upload,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import {
@@ -106,11 +108,13 @@ import {
   type GeneratedSeoPack,
 } from './admin/AdminAgentSection';
 import { AdminAnalyticsSection } from './admin/AdminAnalyticsSection';
+import { AdminClientsSection } from './admin/AdminClientsSection';
 import { AdminOrdersSection } from './admin/AdminOrdersSection';
 import { AdminPaymentsSection } from './admin/AdminPaymentsSection';
 import { AdminPromoSection } from './admin/AdminPromoSection';
 import { AdminRolesSection } from './admin/AdminRolesSection';
 import { AdminSeoSection } from './admin/AdminSeoSection';
+import { AdminSystemLogsSection } from './admin/AdminSystemLogsSection';
 import { AdminTrackingSection } from './admin/AdminTrackingSection';
 
 interface AdminPortalProps {
@@ -130,6 +134,7 @@ interface AdminPortalProps {
 
 type AdminTab =
   | 'orders'
+  | 'clients'
   | 'analytics'
   | 'cms'
   | 'catalog'
@@ -138,7 +143,8 @@ type AdminTab =
   | 'tracking'
   | 'seo'
   | 'admins'
-  | 'ai';
+  | 'ai'
+  | 'logs';
 
 const EMPTY_VARIANT = (): ProductVariant => ({
   id: `v-${Math.random().toString(36).slice(2, 7)}`,
@@ -523,7 +529,8 @@ export function AdminPortal({
         activeTab === 'tracking' ||
         activeTab === 'seo' ||
         activeTab === 'admins' ||
-        activeTab === 'ai')
+        activeTab === 'ai' ||
+        activeTab === 'logs')
     ) {
       setActiveTab('orders');
     }
@@ -1795,6 +1802,12 @@ export function AdminPortal({
       count: totalOrdersCount,
     },
     {
+      id: 'clients',
+      label: lang === 'bn' ? 'ক্লায়েন্ট ও ইতিহাস' : 'Clients & History',
+      icon: UserCheck,
+      count: totalCustomersCount || undefined,
+    },
+    {
       id: 'analytics',
       label: lang === 'bn' ? 'অ্যানালিটিক্স ও রিপোর্ট' : 'Analytics & Reports',
       icon: BarChart3,
@@ -1845,6 +1858,12 @@ export function AdminPortal({
       id: 'ai',
       label: lang === 'bn' ? 'AI ও এজেন্ট স্টুডিও' : 'AI & Agents',
       icon: Bot,
+      superAdminOnly: true,
+    },
+    {
+      id: 'logs',
+      label: lang === 'bn' ? 'সিস্টেম লগ ও ট্রাফিক' : 'System Logs & Traffic',
+      icon: Terminal,
       superAdminOnly: true,
     },
   ];
@@ -1961,7 +1980,7 @@ export function AdminPortal({
 
       <div className="grid grid-cols-1 lg:grid-cols-[224px_1fr] gap-4 items-start">
         <aside className="hidden lg:block sticky top-20 space-y-3.5 no-print">
-          <nav aria-label="Admin workspace navigation" className="atelier-panel p-2 space-y-0.5 atelier-card-shadow">
+          <nav aria-label="Admin workspace navigation" className="atelier-panel dp-tactile-panel p-2 space-y-0.5 atelier-card-shadow">
             {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -2103,6 +2122,11 @@ export function AdminPortal({
                   }}
                   onError={setErrorMsg}
                 />
+              )}
+
+              {/* TAB: CLIENTS & PURCHASE HISTORY (All Staff) */}
+              {activeTab === 'clients' && (
+                <AdminClientsSection lang={lang} onError={setErrorMsg} />
               )}
 
               {/* TAB 2: ANALYTICS & REPORTS */}
@@ -3736,6 +3760,11 @@ export function AdminPortal({
                   onAnalyzeProductImage={handleAnalyzeProductImage}
                   onApplyAnalyzedDraftToProductForm={handleApplyAnalyzedDraftToProductForm}
                 />
+              )}
+
+              {/* TAB 12: SYSTEM LOGS & TRAFFIC (Super Admin only) */}
+              {isSuperAdmin && activeTab === 'logs' && (
+                <AdminSystemLogsSection lang={lang} onError={setErrorMsg} />
               )}
             </>
           )}

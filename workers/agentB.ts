@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { parseOriginAllowlist } from '../src/lib/domainConfig';
+import { normalizeBdPhoneDigits, phonesMatchForTracking } from '../src/lib/phone';
 import {
   isMockAuthUser,
   isMockFallbackAllowed,
@@ -38,21 +39,11 @@ interface CompactAgentBCatalog {
   cmsData: Record<string, unknown>;
 }
 
-export function normalizeBdPhoneDigits(raw: string): string {
-  const digits = (raw || '').replace(/\D+/g, '');
-  if (digits.startsWith('880') && digits.length >= 13) return digits.slice(2);
-  if (digits.startsWith('88') && digits.length >= 12) return digits.slice(2);
-  if (digits.length === 10 && digits.startsWith('1')) return `0${digits}`;
-  return digits;
-}
-
-export function phonesMatchForTracking(inputPhone: string, storedPhone: string): boolean {
-  const a = normalizeBdPhoneDigits(inputPhone);
-  const b = normalizeBdPhoneDigits(storedPhone);
-  if (a.length < 6 || b.length < 6) return false;
-  if (a === b) return true;
-  return a.slice(-8) === b.slice(-8);
-}
+export {
+  normalizeBdPhone,
+  normalizeBdPhoneDigits,
+  phonesMatchForTracking,
+} from '../src/lib/phone';
 
 export function normalizeBanglishText(raw: string): string {
   let text = (raw || '').toLowerCase().trim();

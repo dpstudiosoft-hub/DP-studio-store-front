@@ -20,6 +20,7 @@ import { HeaderNav } from './components/HeaderNav';
 import { MarqueeStrip } from './components/MarqueeStrip';
 import { MediaImage } from './components/MediaImage';
 import { ProductCard } from './components/ProductCard';
+import dpCrestLogo from './assets/images/dp_fashion_crest_logo.jpg';
 import {
   formatBDT,
   formatCartItemKey,
@@ -1232,32 +1233,65 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Rotating Circular Atelier Badge Stamp (pure CSS) */}
+                  {/* Rotating Circular Atelier Ball with Upright Harmonized Round Crest Logo */}
                   <div
-                    className="hidden sm:flex absolute -bottom-5 -left-5 w-24 h-24 rounded-full bg-dp-paper text-dp-ink border border-dp-ink/15 items-center justify-center shadow-lg"
+                    className="hidden sm:flex absolute -bottom-6 -left-6 w-28 h-28 rounded-full items-center justify-center shadow-xl border border-dp-accent/40 dp-seal-ball"
                     aria-hidden="true"
                   >
-                    <svg viewBox="0 0 100 100" className="w-20 h-20 dp-badge-spin">
+                    {/* Rotating Outer Ball Ring & Circular Text */}
+                    <svg
+                      viewBox="0 0 116 116"
+                      className="absolute inset-0 w-full h-full dp-badge-spin pointer-events-none"
+                    >
                       <defs>
                         <path
                           id="dpStampCircle"
-                          d="M 50, 50 m -36, 0 a 36,36 0 1,1 72,0 a 36,36 0 1,1 -72,0"
+                          d="M 58, 58 m -45, 0 a 45,45 0 1,1 90,0 a 45,45 0 1,1 -90,0"
                         />
                       </defs>
+                      <circle
+                        cx="58"
+                        cy="58"
+                        r="54"
+                        fill="none"
+                        stroke="rgba(11, 42, 46, 0.14)"
+                        strokeWidth="1"
+                      />
+                      <circle
+                        cx="58"
+                        cy="58"
+                        r="35"
+                        fill="none"
+                        stroke="rgba(168, 126, 56, 0.55)"
+                        strokeWidth="1"
+                        strokeDasharray="2.5 3.5"
+                      />
                       <text
-                        fill="currentColor"
-                        fontSize="8.5"
-                        fontWeight="600"
-                        letterSpacing="2.2px"
+                        fill="#17383B"
+                        fontSize="7.4"
+                        fontWeight="700"
+                        letterSpacing="2.05px"
                       >
                         <textPath href="#dpStampCircle">
                           DP FASHION • OWN FACTORY • 3-PIECE •
                         </textPath>
                       </text>
                     </svg>
-                    <span className="absolute font-display text-xs font-semibold text-dp-accent-deep">
-                      DP
-                    </span>
+
+                    {/* Stationary Upright Round Logo Medallion (harmonized/dimmed colors) */}
+                    <div className="relative w-[62px] h-[62px] rounded-full overflow-hidden border border-dp-accent/55 bg-[#101819] shadow-inner flex items-center justify-center">
+                      <img
+                        src={
+                          cms.logoImageUrl && !cms.logoImageUrl.startsWith('/src/')
+                            ? cms.logoImageUrl
+                            : dpCrestLogo
+                        }
+                        alt=""
+                        draggable={false}
+                        className="w-full h-full object-cover scale-105 opacity-90 dp-seal-crest-img"
+                      />
+                      <div className="absolute inset-0 pointer-events-none rounded-full dp-seal-vignette" />
+                    </div>
                   </div>
                 </div>
               </div>
