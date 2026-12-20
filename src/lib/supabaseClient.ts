@@ -26,6 +26,25 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
+export function getSupabasePublicConfig(): { url: string; anonKey: string } {
+  return { url: supabaseUrl.replace(/\/+$/, ''), anonKey: supabaseAnonKey };
+}
+
+export function buildSupabaseClientHeaders(
+  apiKey: string,
+  bearerToken?: string,
+  extra: Record<string, string> = {}
+): Record<string, string> {
+  const key = apiKey.trim();
+  const isOpaqueKey = key.startsWith('sb_');
+  const authToken = bearerToken?.trim() || (!isOpaqueKey ? key : '');
+  return {
+    ...(key ? { apikey: key } : {}),
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    ...extra,
+  };
+}
+
 export let supabase: SupabaseClient | null = isSupabaseConfigured()
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {

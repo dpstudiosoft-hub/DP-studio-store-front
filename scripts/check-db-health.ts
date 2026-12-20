@@ -180,24 +180,89 @@ async function runLiveReadOnlyProbe(): Promise<{ attempted: boolean; ok: boolean
     };
   }
 
+  let parsedUrl: URL;
   try {
-    const res = await fetch(`${supabaseUrl}/rest/v1/rpc/check_dp_foundation_health`, {
+    parsedUrl = new URL(supabaseUrl);
+  } catch {
+    return {
+      attempted: true,
+      ok: false,
+      detail:
+        'SUPABASE_URL is not a valid URL. Set it to your Supabase Project API URL (e.g. https://<project-ref>.supabase.co), with no quotes or trailing path.',
+    };
+  }
+
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.hostname !== 'localhost' && parsedUrl.hostname !== '127.0.0.1') {
+    return {
+      attempted: true,
+      ok: false,
+      detail: `SUPABASE_URL must use https:// (got protocol "${parsedUrl.protocol}" for host "${parsedUrl.hostname}").`,
+    };
+  }
+
+  if (parsedUrl.hostname === 'supabase.com' || parsedUrl.pathname.includes('/dashboard')) {
+    return {
+      attempted: true,
+      ok: false,
+      detail: `SUPABASE_URL points to the Supabase Dashboard ("${parsedUrl.hostname}${parsedUrl.pathname}") instead of the Project API URL (https://<project-ref>.supabase.co).`,
+    };
+  }
+
+  // Always call the project origin root, even if a trailing path was accidentally saved.
+  const endpoint = `${parsedUrl.origin}/rest/v1/rpc/check_dp_foundation_health`;
+
+  try {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         apikey: serviceKey,
         ...(!serviceKey.startsWith('sb_') ? { Authorization: `Bearer ${serviceKey}` } : {}),
         'Content-Type': 'application/json',
+        Accept: 'application/json',
       },
       body: '{}',
+      signal: AbortSignal.timeout(10000),
     });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const rawBody = await res.text();
+    const trimmed = rawBody.trim();
+
     if (!res.ok) {
+      const hint =
+        res.status === 404
+          ? 'Apply Migration 011 to enable full DB introspection, and verify SUPABASE_URL is https://<project-ref>.supabase.co.'
+          : res.status === 401 || res.status === 403
+            ? 'Verify SUPABASE_SERVICE_ROLE_KEY matches the project in SUPABASE_URL.'
+            : 'Verify SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in GitHub Secrets.';
       return {
         attempted: true,
         ok: false,
-        detail: `check_dp_foundation_health RPC returned HTTP ${res.status}. Apply Migration 011 to enable full DB introspection.`,
+        detail: `check_dp_foundation_health RPC on ${parsedUrl.hostname} returned HTTP ${res.status} (${contentType || 'no content-type'}). ${hint}`,
       };
     }
-    const payload = await res.json();
+
+    if (trimmed.startsWith('<') || contentType.includes('text/html')) {
+      return {
+        attempted: true,
+        ok: false,
+        detail:
+          `Endpoint "${endpoint}" returned HTML (HTTP ${res.status}, content-type: ${contentType || 'unknown'}) instead of JSON. ` +
+          `This almost always means the SUPABASE_URL secret is set to your website/app URL or dashboard URL instead of your Supabase Project API URL (https://<project-ref>.supabase.co). ` +
+          `Update GitHub Secret SUPABASE_URL in Settings -> Secrets and variables -> Actions.`,
+      };
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(trimmed);
+    } catch {
+      return {
+        attempted: true,
+        ok: false,
+        detail: `Endpoint "${endpoint}" returned HTTP ${res.status} with non-JSON body (${contentType || 'unknown content-type'}). Verify SUPABASE_URL is https://<project-ref>.supabase.co.`,
+      };
+    }
+
     return {
       attempted: true,
       ok: true,

@@ -509,14 +509,19 @@ export function AdminPortal({
   useEffect(() => {
     if (authUser && isAdmin) {
       setBootstrapStatus(null);
+      setCurrentAdminRole(null);
       void loadDashboard();
     } else if (authUser && !isAdmin && !isMockUserObject(authUser)) {
+      setCurrentAdminRole(null);
+      setAdminAccounts([]);
       void authUser
         .getIdToken()
         .then((token) => fetchAdminBootstrapStatus(token))
         .then((status) => setBootstrapStatus(status))
         .catch(() => setBootstrapStatus(null));
     } else {
+      setCurrentAdminRole(null);
+      setAdminAccounts([]);
       setBootstrapStatus(null);
     }
   }, [authUser?.uid, isAdmin]);
@@ -1177,7 +1182,7 @@ export function AdminPortal({
   async function handleRefreshAdmins() {
     setLoadingAdmins(true);
     try {
-      const [roleRes, accountsRes] = await Promise.all([
+      const [roleSettled, accountsSettled] = await Promise.allSettled([
         authUser
           ? fetchCurrentAdminRole(
               authUser.uid,
@@ -1188,10 +1193,16 @@ export function AdminPortal({
           : Promise.resolve(null),
         fetchAdminAccounts(),
       ]);
-      setCurrentAdminRole(roleRes);
-      setAdminAccounts(accountsRes);
-    } catch (err) {
-      setErrorMsg(parseError(err));
+      if (roleSettled.status === 'fulfilled') {
+        setCurrentAdminRole(roleSettled.value);
+      } else {
+        setErrorMsg(parseError(roleSettled.reason));
+      }
+      if (accountsSettled.status === 'fulfilled') {
+        setAdminAccounts(accountsSettled.value);
+      } else {
+        setErrorMsg(parseError(accountsSettled.reason));
+      }
     } finally {
       setLoadingAdmins(false);
     }
@@ -1888,7 +1899,11 @@ export function AdminPortal({
                     : 'bg-dp-paper-muted border-dp-ink/15 text-dp-ink-soft'
                 }`}
               >
-                {isSuperAdmin ? 'Super Admin' : 'Admin (Operations)'}
+                {isSuperAdmin
+                  ? 'Super Admin'
+                  : currentAdminRole === 'manager'
+                    ? 'Manager'
+                    : 'Admin (Operations)'}
               </span>
             )}
           </h1>

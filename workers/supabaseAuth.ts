@@ -263,16 +263,22 @@ export type AdminVerificationReason =
   | 'mock_blocked'
   | 'missing_service_role'
   | 'db_query_failed'
+  | 'EMAIL_NOT_CONFIRMED'
+  | 'NOT_IN_PUBLIC_ADMINS'
+  | 'UID_MISMATCH'
   | 'no_matching_row'
   | 'duplicate_rows'
   | 'invalid_role';
 
+export type VerifiedAdminRole = 'super_admin' | 'admin' | 'manager';
+
 export interface AdminVerificationResult {
   ok: boolean;
-  role: 'super_admin' | 'admin' | null;
+  role: VerifiedAdminRole | null;
   reason: AdminVerificationReason;
   httpStatus: 200 | 401 | 403 | 503;
   source: 'admins' | 'mock' | 'config' | 'none';
+  pgCode?: string;
   error?: string;
 }
 
@@ -285,6 +291,18 @@ function extractHttpStatusFromError(err: unknown): number | undefined {
   if (!(err instanceof Error)) return undefined;
   const match = /\((\d{3})\)/.exec(err.message);
   return match ? Number(match[1]) : undefined;
+}
+
+function extractPgCodeFromError(err: unknown): string | undefined {
+  if (!(err instanceof Error)) return undefined;
+  const jsonMatch = /"code"\s*:\s*"([A-Za-z0-9_]+)"/.exec(err.message);
+  if (jsonMatch?.[1]) return jsonMatch[1];
+  const bareMatch = /\b(42501|42P01|42P17|PGRST\d{3})\b/.exec(err.message);
+  return bareMatch?.[1];
+}
+
+function isRecognizedAdminRole(value: string): value is VerifiedAdminRole {
+  return value === 'super_admin' || value === 'admin' || value === 'manager';
 }
 
 export async function verifyAdminRoleDetailed(
@@ -348,19 +366,22 @@ export async function verifyAdminRoleDetailed(
     };
   }
 
+  // Strict UID-only runtime authorization against public.admins (never bypass by email)
   let uidRows: Array<Record<string, unknown>> = [];
   try {
     uidRows = await supabaseRestSelect(
       'admins',
-      `select=uid,role&uid=eq.${encodeURIComponent(user.uid)}&limit=2`,
+      `select=uid,email,role&uid=eq.${encodeURIComponent(user.uid)}&limit=2`,
       env
     );
   } catch (err) {
+    const pgCode = extractPgCodeFromError(err);
     logWorkerEvent('error', 'admin_verify_db_error', {
       reason: 'db_query_failed',
       step: 'uid_lookup',
       uidSuffix: getRedactedUidSuffix(user.uid),
       upstreamStatus: extractHttpStatusFromError(err),
+      pgCode,
     });
     return {
       ok: false,
@@ -368,13 +389,16 @@ export async function verifyAdminRoleDetailed(
       reason: 'db_query_failed',
       httpStatus: 503,
       source: 'admins',
-      error: 'Administrator role lookup failed due to a database or server credential error.',
+      pgCode,
+      error: pgCode
+        ? `Administrator role lookup failed (${pgCode}). Check database grants and credentials.`
+        : 'Administrator role lookup failed due to a database or server credential error.',
     };
   }
 
   if (uidRows.length === 1) {
-    const rawRole = String(uidRows[0]?.role || '');
-    if (rawRole === 'super_admin' || rawRole === 'admin') {
+    const rawRole = String(uidRows[0]?.role || '').trim().toLowerCase();
+    if (isRecognizedAdminRole(rawRole)) {
       return {
         ok: true,
         role: rawRole,
@@ -394,7 +418,7 @@ export async function verifyAdminRoleDetailed(
       reason: 'invalid_role',
       httpStatus: 403,
       source: 'admins',
-      error: 'Account record contains an unrecognized admin role.',
+      error: `Account record contains an unrecognized admin role ("${rawRole || 'empty'}").`,
     };
   }
 
@@ -414,86 +438,65 @@ export async function verifyAdminRoleDetailed(
     };
   }
 
-  if (user.email && user.emailVerified) {
-    let emailRows: Array<Record<string, unknown>> = [];
+  // Diagnostic-only checks when UID is missing from public.admins (never grant access)
+  if (!user.emailVerified) {
+    logWorkerEvent('info', 'admin_verify_denied', {
+      reason: 'EMAIL_NOT_CONFIRMED',
+      uidSuffix: getRedactedUidSuffix(user.uid),
+      emailVerified: false,
+    });
+    return {
+      ok: false,
+      role: null,
+      reason: 'EMAIL_NOT_CONFIRMED',
+      httpStatus: 403,
+      source: 'admins',
+      error:
+        'EMAIL_NOT_CONFIRMED: Please verify your email address before accessing the Admin Portal.',
+    };
+  }
+
+  if (user.email) {
     try {
-      emailRows = await supabaseRestSelect(
+      const emailRows = await supabaseRestSelect(
         'admins',
-        `select=uid,role&email=eq.${encodeURIComponent(user.email.toLowerCase())}&limit=2`,
+        `select=uid,role&email=eq.${encodeURIComponent(user.email.trim().toLowerCase())}&limit=2`,
         env
       );
-    } catch (err) {
-      logWorkerEvent('error', 'admin_verify_db_error', {
-        reason: 'db_query_failed',
-        step: 'email_lookup',
-        uidSuffix: getRedactedUidSuffix(user.uid),
-        upstreamStatus: extractHttpStatusFromError(err),
-      });
-      return {
-        ok: false,
-        role: null,
-        reason: 'db_query_failed',
-        httpStatus: 503,
-        source: 'admins',
-        error: 'Administrator role lookup failed due to a database or server credential error.',
-      };
-    }
-
-    if (emailRows.length === 1) {
-      const rawRole = String(emailRows[0]?.role || '');
-      if (rawRole === 'super_admin' || rawRole === 'admin') {
+      if (emailRows.length > 0) {
+        logWorkerEvent('warn', 'admin_verify_denied', {
+          reason: 'UID_MISMATCH',
+          uidSuffix: getRedactedUidSuffix(user.uid),
+          emailVerified: true,
+        });
         return {
-          ok: true,
-          role: rawRole,
-          reason: 'ok',
-          httpStatus: 200,
+          ok: false,
+          role: null,
+          reason: 'UID_MISMATCH',
+          httpStatus: 403,
           source: 'admins',
+          error:
+            'UID_MISMATCH: An admin row exists for this email under a different Auth UID. Run SELECT public.sync_all_client_access(); in Supabase SQL Editor.',
         };
       }
-      logWorkerEvent('warn', 'admin_verify_denied', {
-        reason: 'invalid_role',
-        step: 'email_lookup',
-        uidSuffix: getRedactedUidSuffix(user.uid),
-      });
-      return {
-        ok: false,
-        role: null,
-        reason: 'invalid_role',
-        httpStatus: 403,
-        source: 'admins',
-        error: 'Account record contains an unrecognized admin role.',
-      };
-    }
-
-    if (emailRows.length > 1) {
-      logWorkerEvent('warn', 'admin_verify_denied', {
-        reason: 'duplicate_rows',
-        step: 'email_lookup',
-        uidSuffix: getRedactedUidSuffix(user.uid),
-      });
-      return {
-        ok: false,
-        role: null,
-        reason: 'duplicate_rows',
-        httpStatus: 403,
-        source: 'admins',
-        error: 'Ambiguous duplicate administrator records detected.',
-      };
+    } catch {
+      // Non-fatal diagnostic lookup; fall through to NOT_IN_PUBLIC_ADMINS
     }
   }
 
   logWorkerEvent('info', 'admin_verify_denied', {
-    reason: 'no_matching_row',
+    reason: 'NOT_IN_PUBLIC_ADMINS',
     uidSuffix: getRedactedUidSuffix(user.uid),
     emailVerified: Boolean(user.emailVerified),
   });
   return {
     ok: false,
     role: null,
-    reason: 'no_matching_row',
+    reason: 'NOT_IN_PUBLIC_ADMINS',
     httpStatus: 403,
     source: 'admins',
-    error: 'Admin role required.',
+    error:
+      'NOT_IN_PUBLIC_ADMINS: Your Auth UID is not linked in public.admins. Add your email to public.client_access_control and run SELECT public.sync_all_client_access();.',
   };
 }
 
@@ -501,7 +504,7 @@ export async function verifyAdminRole(
   user: VerifiedSupabaseUser | null,
   env: WorkerEnv,
   requestHost?: string
-): Promise<'super_admin' | 'admin' | null> {
+): Promise<VerifiedAdminRole | null> {
   const result = await verifyAdminRoleDetailed(user, env, requestHost);
   return result.ok ? result.role : null;
 }
@@ -512,7 +515,7 @@ export async function verifyAdminAccess(
   requestHost?: string
 ): Promise<boolean> {
   const role = await verifyAdminRole(user, env, requestHost);
-  return role === 'super_admin' || role === 'admin';
+  return role === 'super_admin' || role === 'admin' || role === 'manager';
 }
 
 export interface TurnstileVerifyOptions {

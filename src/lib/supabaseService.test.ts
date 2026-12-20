@@ -106,7 +106,7 @@ test('checkIsAdmin: denies access if record role is unknown or invalid', async (
   }
 });
 
-test('checkIsAdmin: allows verified email fallback when UID is absent but email matches uniquely', async () => {
+test('checkIsAdmin: denies access on UID_MISMATCH even when verified email exists in public.admins', async () => {
   const mockClient = createMockSupabase((call) => {
     if (call.table === 'admins' && call.col === 'uid') {
       return { data: [], error: null };
@@ -130,8 +130,9 @@ test('checkIsAdmin: allows verified email fallback when UID is absent but email 
       emailVerified: true,
       getIdToken: async () => 'jwt',
     };
-    const ok = await checkIsAdmin(user);
-    assert.equal(ok, true, 'Verified email fallback should grant access for single valid record');
+    const res = await checkAdminAccessDetailed(user);
+    assert.equal(res.isAdmin, false, 'Strict UID-only check must never grant access by email alone');
+    assert.equal(res.reason, 'UID_MISMATCH');
   } finally {
     setTestSupabaseClient(null);
   }
@@ -267,33 +268,32 @@ test('fetchCurrentAdminRole: returns null for duplicate UID matches or unknown r
   }
 });
 
-test('fetchCurrentAdminRole: handles email fallback with verified status and duplicate prevention', async () => {
+test('fetchCurrentAdminRole: enforces strict UID lookup and recognizes manager role', async () => {
   const mockClient = createMockSupabase((call) => {
+    if (call.table === 'admins' && call.col === 'uid' && call.val === 'manager-uid') {
+      return { data: [{ role: 'manager' }], error: null };
+    }
     if (call.table === 'admins' && call.col === 'uid') {
       return { data: [], error: null };
     }
     if (call.table === 'admins' && call.col === 'email' && call.val === 'sakib.trisutro@gmail.com') {
       return { data: [{ role: 'super_admin' }], error: null };
     }
-    if (call.table === 'admins' && call.col === 'email' && call.val === 'dupe-role@dpfashion.com') {
-      return { data: [{ role: 'admin' }, { role: 'admin' }], error: null };
-    }
     return { data: [], error: null };
   });
 
   setTestSupabaseClient(mockClient);
   try {
-    // Verified email fallback -> succeeds
-    const roleVerified = await fetchCurrentAdminRole('new-uid-xyz', 'sakib.trisutro@gmail.com', true);
-    assert.equal(roleVerified, 'super_admin');
-
-    // Unverified email fallback -> denied (null)
-    const roleUnverified = await fetchCurrentAdminRole('new-uid-xyz', 'sakib.trisutro@gmail.com', false);
-    assert.equal(roleUnverified, null, 'Unverified email must not return admin role');
-
-    // Duplicate email match -> denied (null)
-    const roleDupeEmail = await fetchCurrentAdminRole('new-uid-xyz', 'dupe-role@dpfashion.com', true);
-    assert.equal(roleDupeEmail, null, 'Duplicate matching email records must return null');
+    assert.equal(await fetchCurrentAdminRole('manager-uid'), 'manager');
+    assert.equal(
+      await fetchCurrentAdminRole('new-uid-xyz', 'sakib.trisutro@gmail.com', true),
+      null,
+      'Email match alone must not grant admin role'
+    );
+    assert.equal(
+      await fetchCurrentAdminRole('new-uid-xyz', 'sakib.trisutro@gmail.com', false),
+      null
+    );
   } finally {
     setTestSupabaseClient(null);
   }

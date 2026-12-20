@@ -105,32 +105,29 @@ test('Database Auth & Authorization: verifyAdminRole enforces strict server-side
       null
     );
 
-    // Unverified email must NOT fall back to email lookup
-    assert.equal(
-      await verifyAdminRole(
-        { uid: 'fallback-uid', email: 'sakib.trisutro@gmail.com', emailVerified: false, accessToken: 'real-jwt' },
-        env
-      ),
-      null
+    // Unverified email with no UID match -> EMAIL_NOT_CONFIRMED (never bypass by email)
+    const unverifiedRes = await verifyAdminRoleDetailed(
+      { uid: 'fallback-uid', email: 'sakib.trisutro@gmail.com', emailVerified: false, accessToken: 'real-jwt' },
+      env
     );
+    assert.equal(unverifiedRes.ok, false);
+    assert.equal(unverifiedRes.reason, 'EMAIL_NOT_CONFIRMED');
 
-    // Verified email falls back cleanly when UID lookup returns empty
-    assert.equal(
-      await verifyAdminRole(
-        { uid: 'fallback-uid', email: 'sakib.trisutro@gmail.com', emailVerified: true, accessToken: 'real-jwt' },
-        env
-      ),
-      'super_admin'
+    // Verified email whose UID does not match public.admins.uid -> UID_MISMATCH (never grant access!)
+    const mismatchRes = await verifyAdminRoleDetailed(
+      { uid: 'fallback-uid', email: 'sakib.trisutro@gmail.com', emailVerified: true, accessToken: 'real-jwt' },
+      env
     );
+    assert.equal(mismatchRes.ok, false);
+    assert.equal(mismatchRes.reason, 'UID_MISMATCH');
 
-    // Duplicate email records must deny access
-    assert.equal(
-      await verifyAdminRole(
-        { uid: 'fallback-uid', email: 'dup@dpfashion.com', emailVerified: true, accessToken: 'real-jwt' },
-        env
-      ),
-      null
+    // Verified email with neither UID nor email row -> NOT_IN_PUBLIC_ADMINS
+    const missingRes = await verifyAdminRoleDetailed(
+      { uid: 'customer-uuid', email: 'nobody@dpfashion.com', emailVerified: true, accessToken: 'real-jwt' },
+      env
     );
+    assert.equal(missingRes.ok, false);
+    assert.equal(missingRes.reason, 'NOT_IN_PUBLIC_ADMINS');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -449,7 +446,7 @@ test('verifyAdminRoleDetailed & protected routes return 503 with safe reason on 
     assert.equal(adminOk.status, 200);
     assert.equal(((await adminOk.json()) as { role?: string }).role, 'admin');
 
-    // Wrong UID / no row -> 403 no_matching_row
+    // Wrong UID / no row -> 403 NOT_IN_PUBLIC_ADMINS
     const wrongUid = await handleWorkerRequest(
       new Request('https://dpfashion.com/api/admin/verify', {
         method: 'GET',
@@ -458,7 +455,7 @@ test('verifyAdminRoleDetailed & protected routes return 503 with safe reason on 
       prodEnv
     );
     assert.equal(wrongUid.status, 403);
-    assert.equal(((await wrongUid.json()) as { reason?: string }).reason, 'no_matching_row');
+    assert.equal(((await wrongUid.json()) as { reason?: string }).reason, 'NOT_IN_PUBLIC_ADMINS');
   } finally {
     globalThis.fetch = originalFetch;
   }

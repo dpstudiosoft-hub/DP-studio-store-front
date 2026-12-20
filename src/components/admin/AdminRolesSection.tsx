@@ -166,6 +166,7 @@ export function AdminRolesSection({
               onChange={(e) => setTargetRole(e.target.value as AdminRole)}
               className="atelier-input text-xs py-2 disabled:opacity-60"
             >
+              <option value="manager">Manager (Operations & Orders)</option>
               <option value="admin">Admin (Catalog, Orders & CMS)</option>
               <option value="super_admin">Super Admin (Full RBAC + Admin Management)</option>
             </select>

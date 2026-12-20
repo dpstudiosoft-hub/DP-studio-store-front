@@ -31,6 +31,7 @@ import {
   supabaseServiceRpc,
   verifyAdminRoleDetailed,
   verifySupabaseToken,
+  type VerifiedAdminRole,
   type VerifiedSupabaseUser,
   type WorkerEnv,
 } from './supabaseAuth';
@@ -60,7 +61,7 @@ const VALID_PAYMENT_VERIFICATION = new Set<PaymentVerificationStatus>([
 const VALID_TICKET_STATUSES = new Set<SupportTicket['status']>(['open', 'in_progress', 'resolved']);
 
 async function requireAuthenticatedAdmin(request: Request, env: WorkerEnv): Promise<
-  | { ok: true; user: VerifiedSupabaseUser; role: 'super_admin' | 'admin' }
+  | { ok: true; user: VerifiedSupabaseUser; role: VerifiedAdminRole }
   | { ok: false; res: Response }
 > {
   const reqHost = resolveRequestMockHostname(request, env);
@@ -79,6 +80,7 @@ async function requireAuthenticatedAdmin(request: Request, env: WorkerEnv): Prom
         {
           error: check.error || 'Admin role required.',
           reason: check.reason,
+          ...(check.pgCode ? { pgCode: check.pgCode } : {}),
         },
         { status: check.httpStatus, headers: NO_STORE_HEADERS }
       ),
@@ -299,6 +301,7 @@ async function handleAdminVerifyRoute(request: Request, env: WorkerEnv): Promise
         emailVerified: Boolean(authUser.emailVerified),
         source: check.source,
         reason: check.reason,
+        ...(check.pgCode ? { pgCode: check.pgCode } : {}),
         error: check.error || 'Admin role required.',
       },
       { status: check.httpStatus, headers: NO_STORE_HEADERS }

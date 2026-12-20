@@ -40,6 +40,8 @@ import {
   DEFAULT_TRACKING,
 } from './defaultSeed';
 import {
+  buildSupabaseClientHeaders,
+  getSupabasePublicConfig,
   isSupabaseConfigured,
   supabase,
   type AppAuthUser,
@@ -135,7 +137,7 @@ function normalizePhoneDigits(raw: string): string {
 }
 
 async function getActiveBearerToken(): Promise<string | undefined> {
-  if (!supabase) return undefined;
+  if (!supabase?.auth?.getSession) return undefined;
   const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
   return data.session?.access_token || undefined;
 }
@@ -513,7 +515,64 @@ export interface AdminAccessCheckResult {
   role: AdminRole | null;
   reason: string;
   httpStatus?: number;
+  pgCode?: string;
   error?: string;
+}
+
+function parseAdminRoleValue(value: unknown): AdminRole | null {
+  const clean = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (clean === 'super_admin' || clean === 'admin' || clean === 'manager') {
+    return clean;
+  }
+  return null;
+}
+
+function extractClientPgCode(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const code = (err as { code?: unknown }).code;
+  if (typeof code === 'string' && code.trim()) return code.trim();
+  return undefined;
+}
+
+async function fetchAdminRowsViaRest(
+  query: string,
+  bearerToken?: string
+): Promise<{ rows: Array<Record<string, unknown>>; pgCode?: string; error?: string } | null> {
+  const { url, anonKey } = getSupabasePublicConfig();
+  if (!url || !anonKey || !bearerToken) return null;
+  try {
+    const res = await fetch(`${url}/rest/v1/admins?${query}`, {
+      method: 'GET',
+      headers: buildSupabaseClientHeaders(anonKey, bearerToken, {
+        Accept: 'application/json',
+      }),
+      signal: AbortSignal.timeout(7000),
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok) {
+      const code =
+        parsed && typeof parsed === 'object' && typeof (parsed as { code?: unknown }).code === 'string'
+          ? (parsed as { code: string }).code
+          : undefined;
+      const msg =
+        parsed && typeof parsed === 'object' && typeof (parsed as { message?: unknown }).message === 'string'
+          ? (parsed as { message: string }).message
+          : `HTTP ${res.status}`;
+      return { rows: [], pgCode: code, error: msg };
+    }
+    return { rows: Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : [] };
+  } catch (err) {
+    return {
+      rows: [],
+      error: err instanceof Error ? err.message : 'rest_admins_query_failed',
+    };
+  }
 }
 
 async function resolveFreshAccessToken(user: AppAuthUser): Promise<string | undefined> {
@@ -544,8 +603,11 @@ export async function checkAdminAccessDetailed(
   }
 
   let clientDbError: string | undefined;
+  let clientPgCode: string | undefined;
+  let clientSawZeroUidRows = false;
+  let clientEmailMismatch = false;
 
-  // Real Supabase users ALWAYS query the real Supabase database / backend, bypassing mock mode
+  // Step 1: Supabase JS client lookup strictly by uid = user.uid
   if (supabase) {
     try {
       const { data: uidData, error: uidError } = await supabase
@@ -555,10 +617,11 @@ export async function checkAdminAccessDetailed(
 
       if (uidError) {
         clientDbError = uidError.message || 'admins_uid_query_failed';
+        clientPgCode = extractClientPgCode(uidError);
       } else if (uidData) {
         if (uidData.length === 1) {
-          const r = (uidData[0] as { role?: string }).role;
-          if (r === 'super_admin' || r === 'admin') {
+          const r = parseAdminRoleValue((uidData[0] as { role?: unknown }).role);
+          if (r) {
             return { isAdmin: true, role: r, reason: 'ok' };
           }
           return {
@@ -576,36 +639,16 @@ export async function checkAdminAccessDetailed(
             error: 'Ambiguous duplicate administrator records detected.',
           };
         }
-      }
+        clientSawZeroUidRows = true;
 
-      if (user.email && user.emailVerified) {
-        const { data: emailData, error: emailError } = await supabase
-          .from('admins')
-          .select('uid, email, role')
-          .eq('email', user.email.toLowerCase());
-
-        if (emailError) {
-          clientDbError = clientDbError || emailError.message || 'admins_email_query_failed';
-        } else if (emailData) {
-          if (emailData.length === 1) {
-            const r = (emailData[0] as { role?: string }).role;
-            if (r === 'super_admin' || r === 'admin') {
-              return { isAdmin: true, role: r, reason: 'ok' };
-            }
-            return {
-              isAdmin: false,
-              role: null,
-              reason: 'invalid_role',
-              error: 'Account record contains an unrecognized admin role.',
-            };
-          }
-          if (emailData.length > 1) {
-            return {
-              isAdmin: false,
-              role: null,
-              reason: 'duplicate_rows',
-              error: 'Ambiguous duplicate administrator records detected.',
-            };
+        // Diagnostic-only check for UID_MISMATCH (never grants access)
+        if (user.email && user.emailVerified) {
+          const { data: emailData, error: emailError } = await supabase
+            .from('admins')
+            .select('uid, email, role')
+            .eq('email', user.email.trim().toLowerCase());
+          if (!emailError && Array.isArray(emailData) && emailData.length > 0) {
+            clientEmailMismatch = true;
           }
         }
       }
@@ -614,47 +657,115 @@ export async function checkAdminAccessDetailed(
     }
   }
 
+  // Step 2: Direct PostgREST fallback with Bearer token (supports sb_publishable_* keys)
   const token = await resolveFreshAccessToken(user);
+  if (token && (!supabase || clientDbError)) {
+    const restUid = await fetchAdminRowsViaRest(
+      `select=uid,email,role&uid=eq.${encodeURIComponent(user.uid)}&limit=2`,
+      token
+    );
+    if (restUid) {
+      if (restUid.error) {
+        clientDbError = clientDbError || restUid.error;
+        clientPgCode = clientPgCode || restUid.pgCode;
+      } else if (restUid.rows.length === 1) {
+        const r = parseAdminRoleValue(restUid.rows[0]?.role);
+        if (r) {
+          return { isAdmin: true, role: r, reason: 'ok' };
+        }
+        return {
+          isAdmin: false,
+          role: null,
+          reason: 'invalid_role',
+          error: 'Account record contains an unrecognized admin role.',
+        };
+      } else if (restUid.rows.length > 1) {
+        return {
+          isAdmin: false,
+          role: null,
+          reason: 'duplicate_rows',
+          error: 'Ambiguous duplicate administrator records detected.',
+        };
+      } else {
+        clientSawZeroUidRows = true;
+      }
+    }
+  }
+
+  // Step 3: Authoritative backend Worker verification (/api/admin/verify)
   const serverCheck = await verifyAdminSessionWithBackend(token, {
     forceLive: true,
   }).catch(() => null);
 
   if (serverCheck?.ok && serverCheck.isAdmin) {
-    const role =
-      serverCheck.role === 'super_admin' || serverCheck.role === 'admin'
-        ? serverCheck.role
-        : null;
+    const role = parseAdminRoleValue(serverCheck.role);
     if (role) {
-      return { isAdmin: true, role, reason: serverCheck.reason || 'ok', httpStatus: serverCheck.httpStatus };
+      return {
+        isAdmin: true,
+        role,
+        reason: serverCheck.reason || 'ok',
+        httpStatus: serverCheck.httpStatus,
+      };
     }
   }
 
-  if (serverCheck?.reason && serverCheck.reason !== 'no_matching_row') {
+  if (
+    serverCheck?.reason &&
+    serverCheck.reason !== 'no_matching_row' &&
+    serverCheck.reason !== 'NOT_IN_PUBLIC_ADMINS'
+  ) {
     return {
       isAdmin: false,
       role: null,
       reason: serverCheck.reason,
       httpStatus: serverCheck.httpStatus,
+      pgCode: serverCheck.pgCode || clientPgCode,
       error: serverCheck.error,
     };
   }
 
-  if (clientDbError) {
+  if (clientDbError && !clientSawZeroUidRows) {
     return {
       isAdmin: false,
       role: null,
       reason: 'db_query_failed',
       httpStatus: serverCheck?.httpStatus,
-      error: 'Administrator role lookup failed due to a database or permission error.',
+      pgCode: clientPgCode,
+      error: clientPgCode
+        ? `Administrator role lookup failed (${clientPgCode}): ${clientDbError}`
+        : 'Administrator role lookup failed due to a database or permission error.',
+    };
+  }
+
+  if (!user.emailVerified) {
+    return {
+      isAdmin: false,
+      role: null,
+      reason: 'EMAIL_NOT_CONFIRMED',
+      httpStatus: serverCheck?.httpStatus ?? 403,
+      error: 'EMAIL_NOT_CONFIRMED: Please confirm your email address before signing into Admin CMS.',
+    };
+  }
+
+  if (clientEmailMismatch) {
+    return {
+      isAdmin: false,
+      role: null,
+      reason: 'UID_MISMATCH',
+      httpStatus: serverCheck?.httpStatus ?? 403,
+      error:
+        'UID_MISMATCH: An admin record exists for this email under a different Auth UID. Run SELECT public.sync_all_client_access(); in Supabase SQL Editor.',
     };
   }
 
   return {
     isAdmin: false,
     role: null,
-    reason: serverCheck?.reason || 'no_matching_row',
-    httpStatus: serverCheck?.httpStatus,
-    error: serverCheck?.error,
+    reason: 'NOT_IN_PUBLIC_ADMINS',
+    httpStatus: serverCheck?.httpStatus ?? 403,
+    error:
+      serverCheck?.error ||
+      'NOT_IN_PUBLIC_ADMINS: Your Auth UID is not linked in public.admins.',
   };
 }
 
@@ -1452,21 +1563,27 @@ export async function fetchAdminBootstrapData(): Promise<{
     throw new Error('Supabase client is unavailable in this environment.');
   }
 
-  const [catsRes, prodsRes, stockRes, promosRes, promoCodesRes, settingsRes] = await Promise.all([
-    supabase.from('categories').select('*').order('sort_order', { ascending: true }),
-    supabase.from('products').select('*').order('created_at', { ascending: false }),
-    supabase.from('product_stock').select('product_id, variant_id, stock'),
-    supabase.from('promo_pages').select('*'),
-    supabase.from('promo_codes').select('*').order('created_at', { ascending: false }),
-    supabase
-      .from('site_settings')
-      .select('key, value')
-      .in('key', ['public', 'admin_integrations', 'cms_versions']),
-  ]);
+  const [catsSettled, prodsSettled, stockSettled, promosSettled, promoCodesSettled, settingsSettled] =
+    await Promise.allSettled([
+      supabase.from('categories').select('*').order('sort_order', { ascending: true }),
+      supabase.from('products').select('*').order('created_at', { ascending: false }),
+      supabase.from('product_stock').select('product_id, variant_id, stock'),
+      supabase.from('promo_pages').select('*'),
+      supabase.from('promo_codes').select('*').order('created_at', { ascending: false }),
+      supabase
+        .from('site_settings')
+        .select('key, value')
+        .in('key', ['public', 'admin_integrations', 'cms_versions']),
+    ]);
 
-  if (catsRes.error) throw new Error(catsRes.error.message);
-  if (prodsRes.error) throw new Error(prodsRes.error.message);
-  if (settingsRes.error) throw new Error(settingsRes.error.message);
+  const catsRes = catsSettled.status === 'fulfilled' ? catsSettled.value : { data: [], error: null };
+  const prodsRes = prodsSettled.status === 'fulfilled' ? prodsSettled.value : { data: [], error: null };
+  const stockRes = stockSettled.status === 'fulfilled' ? stockSettled.value : { data: [], error: null };
+  const promosRes = promosSettled.status === 'fulfilled' ? promosSettled.value : { data: [], error: null };
+  const promoCodesRes =
+    promoCodesSettled.status === 'fulfilled' ? promoCodesSettled.value : { data: [], error: null };
+  const settingsRes =
+    settingsSettled.status === 'fulfilled' ? settingsSettled.value : { data: [], error: null };
 
   const stockMap = new Map<string, number>();
   for (const s of (stockRes.data || []) as {
@@ -2312,7 +2429,7 @@ export async function fetchAdminAccounts(): Promise<AdminAccountRecord[]> {
   return ((data || []) as Array<Record<string, unknown>>).map((row) => ({
     uid: String(row.uid || ''),
     email: String(row.email || ''),
-    role: row.role === 'super_admin' ? 'super_admin' : 'admin',
+    role: parseAdminRoleValue(row.role) || 'admin',
     createdAt: typeof row.created_at === 'string' ? row.created_at : undefined,
     updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined,
   }));
@@ -2320,8 +2437,8 @@ export async function fetchAdminAccounts(): Promise<AdminAccountRecord[]> {
 
 export async function fetchCurrentAdminRole(
   uid: string,
-  email?: string,
-  emailVerified?: boolean,
+  _email?: string,
+  _emailVerified?: boolean,
   isMockUser?: boolean
 ): Promise<AdminRole | null> {
   // Mock users only: real Supabase users always query the real database / backend
@@ -2331,19 +2448,11 @@ export async function fetchCurrentAdminRole(
     }
     return null;
   }
-  if (!uid && !email) return null;
-  if (!supabase) {
-    const serverCheck = await verifyAdminSessionWithBackend(undefined, { forceLive: true }).catch(
-      () => null
-    );
-    if (serverCheck?.ok && (serverCheck.role === 'super_admin' || serverCheck.role === 'admin')) {
-      return serverCheck.role;
-    }
-    return null;
-  }
+  if (!uid) return null;
 
-  try {
-    if (uid) {
+  // Step 1: Supabase JS client lookup strictly by uid = auth.uid()
+  if (supabase) {
+    try {
       const { data: uidData, error: uidError } = await supabase
         .from('admins')
         .select('role')
@@ -2351,53 +2460,42 @@ export async function fetchCurrentAdminRole(
 
       if (!uidError && uidData) {
         if (uidData.length === 1) {
-          const r = (uidData[0] as { role?: string }).role;
-          if (r === 'super_admin') return 'super_admin';
-          if (r === 'admin') return 'admin';
-          return null;
+          return parseAdminRoleValue((uidData[0] as { role?: unknown }).role);
         }
         if (uidData.length > 1) {
           return null;
         }
       }
+    } catch {
+      // Fall through to REST + backend verification
     }
+  }
 
-    if (email && emailVerified) {
-      const { data: emailData, error: emailError } = await supabase
-        .from('admins')
-        .select('role')
-        .eq('email', email.toLowerCase());
-
-      if (!emailError && emailData) {
-        if (emailData.length === 1) {
-          const r = (emailData[0] as { role?: string }).role;
-          if (r === 'super_admin') return 'super_admin';
-          if (r === 'admin') return 'admin';
-          return null;
-        }
-        if (emailData.length > 1) {
-          return null;
-        }
+  // Step 2: Direct PostgREST fallback with Bearer token
+  const token = await getActiveBearerToken();
+  if (token) {
+    const restUid = await fetchAdminRowsViaRest(
+      `select=role&uid=eq.${encodeURIComponent(uid)}&limit=2`,
+      token
+    );
+    if (restUid && !restUid.error) {
+      if (restUid.rows.length === 1) {
+        return parseAdminRoleValue(restUid.rows[0]?.role);
+      }
+      if (restUid.rows.length > 1) {
+        return null;
       }
     }
-
-    const serverCheck = await verifyAdminSessionWithBackend(undefined, { forceLive: true }).catch(
-      () => null
-    );
-    if (serverCheck?.ok && (serverCheck.role === 'super_admin' || serverCheck.role === 'admin')) {
-      return serverCheck.role;
-    }
-
-    return null;
-  } catch {
-    const serverCheck = await verifyAdminSessionWithBackend(undefined, { forceLive: true }).catch(
-      () => null
-    );
-    if (serverCheck?.ok && (serverCheck.role === 'super_admin' || serverCheck.role === 'admin')) {
-      return serverCheck.role;
-    }
-    return null;
   }
+
+  // Step 3: Backend Worker verification (/api/admin/verify)
+  const serverCheck = await verifyAdminSessionWithBackend(token, { forceLive: true }).catch(
+    () => null
+  );
+  if (serverCheck?.ok) {
+    return parseAdminRoleValue(serverCheck.role);
+  }
+  return null;
 }
 
 export interface AdminVerifyResponse {
@@ -2411,6 +2509,7 @@ export interface AdminVerifyResponse {
   emailVerified?: boolean;
   source?: string;
   reason?: string;
+  pgCode?: string;
   httpStatus?: number;
   error?: string;
 }

@@ -12,7 +12,7 @@ export type PaymentVerificationStatus =
   | 'failed'
   | 'refunded';
 
-export type AdminRole = 'admin' | 'super_admin';
+export type AdminRole = 'super_admin' | 'admin' | 'manager';
 
 export interface ProductColorOption {
   name: string;
