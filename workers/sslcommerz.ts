@@ -418,7 +418,12 @@ export async function handleSslCommerzCallback(
     customerEmail: typeof orderRow.customer_email === 'string' ? orderRow.customer_email : undefined,
     address: String(orderRow.address || ''),
     city: String(orderRow.city || ''),
-    shippingZone: orderRow.shipping_zone === 'outside_dhaka' ? 'outside_dhaka' : 'dhaka',
+    shippingZone:
+      orderRow.shipping_zone === 'outside_dhaka'
+        ? 'outside_dhaka'
+        : orderRow.shipping_zone === 'sub_dhaka'
+          ? 'sub_dhaka'
+          : 'dhaka',
     items: Array.isArray(orderRow.items) ? (orderRow.items as Order['items']) : [],
     subtotalBDT: Number(orderRow.subtotal_bdt || 0),
     discountBDT: Number(orderRow.discount_bdt || 0),

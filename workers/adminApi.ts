@@ -16,6 +16,23 @@ import { purgeStorefrontCaches } from './cacheHelper';
 import { dispatchTransactionalEmail, type EmailTemplateKey } from './emailService';
 import { resolveCanonicalAppOrigin } from '../src/lib/domainConfig';
 import { fetchPrivatePaymentProof, handleAdminMediaUpload } from './mediaPipeline';
+import {
+  buildPublicAiSummary,
+  loadStoredAiConfig,
+  normalizeOpenAiEndpoint,
+  sanitizeAuthHeaderMode,
+  sanitizeCustomHeaderName,
+  sanitizeProviderType,
+  testAiProviderConnection,
+  validateAiEndpointUrl,
+  type StoredAiProviderConfig,
+} from './aiProvider';
+import {
+  dispatchSmsAlert,
+  dispatchTelegramAlert,
+  dispatchWhatsAppAlert,
+  type ExtendedNotificationEnv,
+} from './notificationService';
 import { canDispatchOrderWithPayment } from './payments';
 import { buildOrderInvoicePdfBytes } from './pdfInvoice';
 import {
@@ -481,6 +498,7 @@ export async function handleAdminMutationOrQuery(
   const isNewAdminRoute =
     pathname === '/api/admin/cms' ||
     pathname === '/api/admin/integrations' ||
+    pathname === '/api/admin/ai-config' ||
     pathname === '/api/admin/categories' ||
     pathname.startsWith('/api/admin/categories/') ||
     pathname === '/api/admin/products' ||
@@ -493,6 +511,9 @@ export async function handleAdminMutationOrQuery(
     pathname === '/api/admin/tickets/status' ||
     pathname === '/api/admin/media/upload' ||
     pathname === '/api/admin/email-logs' ||
+    pathname === '/api/admin/sms-logs' ||
+    pathname === '/api/admin/notifications/test' ||
+    pathname === '/api/admin/customers/risk-flag' ||
     (pathname.startsWith('/api/admin/orders/') &&
       (pathname.endsWith('/invoice') || pathname.endsWith('/payment-proof')));
 
@@ -575,7 +596,12 @@ export async function handleAdminMutationOrQuery(
       customerEmail: typeof row.customer_email === 'string' ? row.customer_email : undefined,
       address: String(row.address || ''),
       city: String(row.city || ''),
-      shippingZone: row.shipping_zone === 'outside_dhaka' ? 'outside_dhaka' : 'dhaka',
+      shippingZone:
+        row.shipping_zone === 'outside_dhaka'
+          ? 'outside_dhaka'
+          : row.shipping_zone === 'sub_dhaka'
+            ? 'sub_dhaka'
+            : 'dhaka',
       items: Array.isArray(row.items) ? (row.items as Order['items']) : [],
       subtotalBDT: Number(row.subtotal_bdt || 0),
       discountBDT: Number(row.discount_bdt || 0),
@@ -732,8 +758,12 @@ export async function handleAdminMutationOrQuery(
       return Response.json({ error: 'Missing tracking, agentConfig, or cms payload.' }, { status: 400 });
     }
 
-    const existingPublic = await supabaseRestGetOne('site_settings', 'key=eq.public', env);
+    const [existingPublic, existingIntegrations] = await Promise.all([
+      supabaseRestGetOne('site_settings', 'key=eq.public', env),
+      supabaseRestGetOne('site_settings', 'key=eq.admin_integrations', env),
+    ]);
     const prevVal = (existingPublic?.value as Record<string, unknown> | undefined) || {};
+    const prevIntVal = (existingIntegrations?.value as Record<string, unknown> | undefined) || {};
 
     const publicTracking: Partial<TrackingConfig> = {
       metaBusinessId: body.tracking.metaBusinessId,
@@ -752,7 +782,11 @@ export async function handleAdminMutationOrQuery(
         table: 'site_settings',
         row: {
           key: 'admin_integrations',
-          value: { tracking: body.tracking, agentConfig: body.agentConfig },
+          value: {
+            ...prevIntVal,
+            tracking: body.tracking,
+            agentConfig: body.agentConfig,
+          },
           updated_at: new Date().toISOString(),
         },
         env,
@@ -787,6 +821,278 @@ export async function handleAdminMutationOrQuery(
       action: 'save_integrations',
     });
     return Response.json({ ok: true }, { status: 200, headers: NO_STORE_HEADERS });
+  }
+
+  // 5b. Pluggable AI Provider Configuration (Super Admin Only, SSRF-Safe, Masked Keys)
+  if (pathname === '/api/admin/ai-config' && request.method === 'GET') {
+    if (auth.role !== 'super_admin') {
+      return Response.json(
+        { error: 'Super Admin access is required to view AI provider settings.' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+    const stored = await loadStoredAiConfig(env);
+    return Response.json(
+      { ok: true, config: buildPublicAiSummary(stored, env) },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (pathname === '/api/admin/ai-config' && request.method === 'POST') {
+    if (auth.role !== 'super_admin') {
+      return Response.json(
+        { error: 'Super Admin access is required to update AI provider settings.' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      action?: 'save' | 'test_connection';
+      provider?: string;
+      model?: string;
+      baseUrl?: string;
+      authHeaderMode?: string;
+      customHeaderName?: string;
+      apiKey?: string;
+      clearApiKey?: boolean;
+      testConfig?: {
+        provider?: string;
+        model?: string;
+        baseUrl?: string;
+        authHeaderMode?: string;
+        customHeaderName?: string;
+        apiKey?: string;
+      };
+    };
+
+    const stored = await loadStoredAiConfig(env);
+
+    if (body.action === 'test_connection') {
+      const tc = body.testConfig || body;
+      const provider = sanitizeProviderType(tc.provider ?? stored?.provider);
+      const rawBase =
+        typeof tc.baseUrl === 'string' && tc.baseUrl.trim()
+          ? tc.baseUrl.trim()
+          : stored?.baseUrl || '';
+      const candidate: StoredAiProviderConfig = {
+        provider,
+        model:
+          typeof tc.model === 'string' && tc.model.trim()
+            ? tc.model.trim()
+            : stored?.model || '',
+        baseUrl:
+          provider === 'openai_compatible' && rawBase
+            ? normalizeOpenAiEndpoint(rawBase)
+            : rawBase,
+        authHeaderMode: sanitizeAuthHeaderMode(tc.authHeaderMode ?? stored?.authHeaderMode),
+        customHeaderName: sanitizeCustomHeaderName(tc.customHeaderName ?? stored?.customHeaderName),
+        apiKey:
+          typeof tc.apiKey === 'string' && tc.apiKey.trim()
+            ? tc.apiKey.trim()
+            : stored?.apiKey || '',
+      };
+
+      const testResult = await testAiProviderConnection(candidate, env);
+      return Response.json(testResult, {
+        status: testResult.ok ? 200 : 400,
+        headers: NO_STORE_HEADERS,
+      });
+    }
+
+    const provider = sanitizeProviderType(body.provider);
+    const rawBaseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
+    const normalizedBaseUrl =
+      provider === 'openai_compatible' && rawBaseUrl
+        ? normalizeOpenAiEndpoint(rawBaseUrl)
+        : rawBaseUrl;
+
+    if (provider !== 'gemini') {
+      const check = validateAiEndpointUrl(normalizedBaseUrl);
+      if (!check.ok) {
+        return Response.json({ error: check.error }, { status: 400, headers: NO_STORE_HEADERS });
+      }
+    }
+
+    const incomingKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+    const nextApiKey = body.clearApiKey
+      ? ''
+      : incomingKey
+        ? incomingKey
+        : stored?.apiKey || '';
+
+    const nextAiConfig: StoredAiProviderConfig = {
+      provider,
+      model: typeof body.model === 'string' ? body.model.trim().slice(0, 120) : '',
+      baseUrl: normalizedBaseUrl.slice(0, 400),
+      authHeaderMode: sanitizeAuthHeaderMode(body.authHeaderMode),
+      customHeaderName: sanitizeCustomHeaderName(body.customHeaderName),
+      apiKey: nextApiKey,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const existingIntRow = await supabaseRestGetOne('site_settings', 'key=eq.admin_integrations', env);
+    const prevIntVal = (existingIntRow?.value as Record<string, unknown> | undefined) || {};
+    const saveRes = await supabaseRestUpsert({
+      table: 'site_settings',
+      row: {
+        key: 'admin_integrations',
+        value: { ...prevIntVal, aiConfig: nextAiConfig },
+        updated_at: nextAiConfig.updatedAt,
+      },
+      env,
+    });
+    if (!saveRes.ok) {
+      return Response.json(
+        { error: saveRes.error || 'Failed to save AI provider configuration.' },
+        { status: 500, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    logWorkerEvent('info', 'admin_mutation_audit', {
+      uid: auth.user.uid,
+      role: auth.role,
+      action: 'save_ai_config',
+      provider,
+      clearedKey: Boolean(body.clearApiKey),
+    });
+
+    return Response.json(
+      { ok: true, config: buildPublicAiSummary(nextAiConfig, env) },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  // 5c. Customer Risk Flags (green / yellow / red)
+  if (pathname === '/api/admin/customers/risk-flag' && request.method === 'GET') {
+    try {
+      const rows = await supabaseRestSelect(
+        'customer_risk_flags',
+        'select=*&order=updated_at.desc&limit=500',
+        env
+      );
+      return Response.json(
+        {
+          ok: true,
+          flags: rows.map((r) => ({
+            customerKey: String(r.customer_key || ''),
+            flag: (r.flag === 'red' || r.flag === 'yellow' ? r.flag : 'green') as
+              | 'green'
+              | 'yellow'
+              | 'red',
+            note: String(r.note || ''),
+            updatedBy: typeof r.updated_by === 'string' ? r.updated_by : null,
+            updatedAt: String(r.updated_at || ''),
+          })),
+        },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    } catch {
+      return Response.json(
+        { ok: true, flags: [], migrationPending: true },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    }
+  }
+
+  if (pathname === '/api/admin/customers/risk-flag' && request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      customerKey?: string;
+      flag?: string;
+      note?: string;
+    };
+    const customerKey = String(body.customerKey || '').trim().toLowerCase().slice(0, 160);
+    const flag =
+      body.flag === 'none' || body.flag === 'red' || body.flag === 'yellow' || body.flag === 'green'
+        ? body.flag
+        : null;
+    if (!customerKey || !flag) {
+      return Response.json(
+        { error: 'Valid customerKey and flag (none, green, yellow, or red) are required.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    const now = new Date().toISOString();
+    const res = await supabaseRestUpsert({
+      table: 'customer_risk_flags',
+      row: {
+        customer_key: customerKey,
+        flag,
+        note: String(body.note || '').trim().slice(0, 400),
+        updated_by: (auth.user.email || auth.user.uid).slice(0, 160),
+        updated_at: now,
+      },
+      onConflict: 'customer_key',
+      env,
+    });
+    if (!res.ok) {
+      return Response.json(
+        { error: res.error || 'Failed to update customer risk flag.' },
+        { status: 500, headers: NO_STORE_HEADERS }
+      );
+    }
+    return Response.json(
+      { ok: true, customerKey, flag, updatedAt: now },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  // 5d. SMS Delivery Logs & Multi-Channel Alert Test
+  if (pathname === '/api/admin/sms-logs' && request.method === 'GET') {
+    const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
+    try {
+      const rows = await supabaseRestSelect(
+        'sms_logs',
+        `select=*&order=created_at.desc&limit=${limit}`,
+        env
+      );
+      return Response.json(
+        { ok: true, logs: rows },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    } catch {
+      return Response.json(
+        { ok: true, logs: [], migrationPending: true },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    }
+  }
+
+  if (pathname === '/api/admin/notifications/test' && request.method === 'POST') {
+    if (auth.role !== 'super_admin') {
+      return Response.json(
+        { error: 'Super Admin access is required to test notification channels.' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      channel?: 'sms' | 'telegram' | 'whatsapp' | 'all';
+      recipient?: string;
+      message?: string;
+    };
+    const text =
+      (body.message || '').trim().slice(0, 240) ||
+      `DP Fashion alert test at ${new Date().toISOString()}`;
+    const extEnv = env as ExtendedNotificationEnv;
+    const channel = body.channel || 'all';
+    const results = await Promise.all([
+      channel === 'sms' || channel === 'all'
+        ? dispatchSmsAlert({
+            recipient: body.recipient || '',
+            message: text,
+            template: 'admin_test',
+            env: extEnv,
+          })
+        : Promise.resolve(null),
+      channel === 'telegram' || channel === 'all'
+        ? dispatchTelegramAlert({ text, env: extEnv, overrideChatId: body.recipient || undefined })
+        : Promise.resolve(null),
+      channel === 'whatsapp' || channel === 'all'
+        ? dispatchWhatsAppAlert({ text, env: extEnv, overrideRecipient: body.recipient || undefined })
+        : Promise.resolve(null),
+    ]);
+    return Response.json(
+      { ok: true, results: results.filter(Boolean) },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
   }
 
   // 6. Categories Upsert & Delete
@@ -866,15 +1172,117 @@ export async function handleAdminMutationOrQuery(
         { status: 400 }
       );
     }
+    const cascade = url.searchParams.get('cascade') === 'true';
     const children = await supabaseRestSelect(
       'categories',
-      `select=id&parent_id=eq.${encodeURIComponent(categoryId)}&limit=1`,
+      `select=id,parent_id,is_core&limit=500`,
       env
     );
-    if (children.length > 0) {
+    const directChildren = children.filter((c) => c.parent_id === categoryId);
+
+    if (directChildren.length > 0 && !cascade) {
       return Response.json(
-        { error: 'Please reassign or delete child subcategories first.' },
+        { error: 'Please reassign or delete child subcategories first, or confirm seasonal cascade delete.' },
         { status: 409 }
+      );
+    }
+
+    if (cascade) {
+      // Collect descendant category IDs deepest-first for FK-safe cleanup
+      const toDeleteByDepth: string[][] = [[categoryId]];
+      let frontier = [categoryId];
+      const visited = new Set<string>([categoryId]);
+      while (frontier.length > 0) {
+        const nextLevel: string[] = [];
+        for (const row of children) {
+          const rid = String(row.id || '');
+          const pid = String(row.parent_id || '');
+          if (pid && frontier.includes(pid) && !visited.has(rid)) {
+            if (row.is_core) {
+              return Response.json(
+                { error: 'Cannot cascade-delete a branch containing a protected core category.' },
+                { status: 400, headers: NO_STORE_HEADERS }
+              );
+            }
+            visited.add(rid);
+            nextLevel.push(rid);
+          }
+        }
+        if (nextLevel.length > 0) toDeleteByDepth.push(nextLevel);
+        frontier = nextLevel;
+      }
+
+      const allCatIds = Array.from(visited);
+      const promoPages = await supabaseRestSelect(
+        'promo_pages',
+        'select=id,product_id&limit=500',
+        env
+      ).catch(() => []);
+      const protectedProductIds = new Set(
+        promoPages.map((p) => String(p.product_id || '')).filter(Boolean)
+      );
+
+      let removedProducts = 0;
+      for (const cid of allCatIds) {
+        const prods = await supabaseRestSelect(
+          'products',
+          `select=id&category_id=eq.${encodeURIComponent(cid)}&limit=500`,
+          env
+        );
+        const linkedPromo = prods.find((p) => protectedProductIds.has(String(p.id || '')));
+        if (linkedPromo) {
+          return Response.json(
+            {
+              error: `Product "${String(linkedPromo.id)}" is linked to a promo campaign funnel. Remove or reassign the promo page first.`,
+            },
+            { status: 409, headers: NO_STORE_HEADERS }
+          );
+        }
+        for (const p of prods) {
+          const pid = String(p.id || '');
+          if (!pid) continue;
+          await supabaseRestDelete({
+            table: 'product_stock',
+            filterQuery: `product_id=eq.${encodeURIComponent(pid)}`,
+            env,
+          });
+          await supabaseRestDelete({
+            table: 'products',
+            filterQuery: `id=eq.${encodeURIComponent(pid)}`,
+            env,
+          });
+          removedProducts += 1;
+        }
+      }
+
+      // Delete deepest child categories first, then parent
+      for (let d = toDeleteByDepth.length - 1; d >= 0; d--) {
+        for (const cid of toDeleteByDepth[d]) {
+          const delRes = await supabaseRestDelete({
+            table: 'categories',
+            filterQuery: `id=eq.${encodeURIComponent(cid)}`,
+            env,
+          });
+          if (!delRes.ok) {
+            return Response.json(
+              { error: delRes.error || `Failed to delete category ${cid}.` },
+              { status: 409, headers: NO_STORE_HEADERS }
+            );
+          }
+        }
+      }
+
+      await purgeStorefrontCaches(ctx);
+      logWorkerEvent('info', 'admin_mutation_audit', {
+        uid: auth.user.uid,
+        action: 'cascade_delete_category',
+        categoryId,
+        removedCategories: allCatIds.length,
+        removedProducts,
+      });
+      return Response.json(
+        { ok: true, cascade: true, removedCategories: allCatIds.length, removedProducts },
+        { status: 200, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -1008,14 +1416,55 @@ export async function handleAdminMutationOrQuery(
     );
 
     if (!atomicRes.ok) {
-      logWorkerEvent('error', 'admin_product_atomic_save_failed', {
-        productId: id,
-        error: atomicRes.error,
-      });
-      return Response.json(
-        { error: atomicRes.error || 'Failed to save product and synchronize inventory atomically.' },
-        { status: 400, headers: NO_STORE_HEADERS }
-      );
+      const errText = String(atomicRes.error || '');
+      const isTextArrayTypeError =
+        /is of type text\[\]|expression is of type jsonb|\b42804\b|(tags|sizes|colors).*(text\[\]|jsonb)/i.test(
+          errText
+        );
+      if (isTextArrayTypeError) {
+        // Automatic PostgREST upsert + product_stock sync fallback (AppX v2.1 Pitfall #4)
+        const upsertRes = await supabaseRestUpsert({
+          table: 'products',
+          row,
+          onConflict: 'id',
+          env,
+        });
+        if (!upsertRes.ok) {
+          return Response.json(
+            { error: upsertRes.error || errText || 'Fallback product save failed.' },
+            { status: 400, headers: NO_STORE_HEADERS }
+          );
+        }
+        await supabaseRestDelete({
+          table: 'product_stock',
+          filterQuery: `product_id=eq.${encodeURIComponent(id)}`,
+          env,
+        });
+        for (const v of variants) {
+          await supabaseRestUpsert({
+            table: 'product_stock',
+            row: {
+              id: `${id}__${v.id}`,
+              product_id: id,
+              variant_id: v.id,
+              stock: Math.max(0, Math.round(Number(v.stock || 0))),
+              updated_at: new Date().toISOString(),
+            },
+            onConflict: 'id',
+            env,
+          });
+        }
+        logWorkerEvent('warn', 'admin_product_atomic_42804_fallback_used', { productId: id });
+      } else {
+        logWorkerEvent('error', 'admin_product_atomic_save_failed', {
+          productId: id,
+          error: atomicRes.error,
+        });
+        return Response.json(
+          { error: atomicRes.error || 'Failed to save product and synchronize inventory atomically.' },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
     }
 
     await purgeStorefrontCaches(ctx);
@@ -1233,6 +1682,8 @@ export async function handleAdminMutationOrQuery(
       status?: OrderStatus;
       paymentVerificationStatus?: PaymentVerificationStatus;
       paymentRejectionReason?: string;
+      reviewRequired?: boolean;
+      reviewAction?: string;
     };
 
     if (!body.orderId && !body.orderNumber) {
@@ -1298,6 +1749,12 @@ export async function handleAdminMutationOrQuery(
     } else if (cleanReason !== undefined) {
       auditPatch.payment_rejection_reason = cleanReason || null;
     }
+    if (typeof body.reviewRequired === 'boolean') {
+      auditPatch.review_required = body.reviewRequired;
+    }
+    if (typeof body.reviewAction === 'string') {
+      auditPatch.review_action = body.reviewAction.trim().slice(0, 120) || null;
+    }
 
     let ordUpdate = await supabaseRestUpdate({
       table: 'orders',
@@ -1362,7 +1819,12 @@ export async function handleAdminMutationOrQuery(
           typeof existingRow.customer_email === 'string' ? existingRow.customer_email : undefined,
         address: String(existingRow.address || ''),
         city: String(existingRow.city || ''),
-        shippingZone: existingRow.shipping_zone === 'outside_dhaka' ? 'outside_dhaka' : 'dhaka',
+        shippingZone:
+          existingRow.shipping_zone === 'outside_dhaka'
+            ? 'outside_dhaka'
+            : existingRow.shipping_zone === 'sub_dhaka'
+              ? 'sub_dhaka'
+              : 'dhaka',
         items: Array.isArray(existingRow.items) ? (existingRow.items as Order['items']) : [],
         subtotalBDT: Number(existingRow.subtotal_bdt || 0),
         discountBDT: Number(existingRow.discount_bdt || 0),

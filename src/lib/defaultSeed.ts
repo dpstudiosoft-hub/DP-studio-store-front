@@ -54,6 +54,7 @@ export const DEFAULT_CMS: SiteCMSConfig = {
   footerTaglineEn:
     'DP Fashion (New Digital Point) — Manufacturer-owned Pakistani-inspired Unstitched Three Piece house in Bangladesh.',
   dhakaDeliveryFee: 70,
+  subDhakaDeliveryFee: 100,
   outsideDhakaDeliveryFee: 130,
   freeShippingThreshold: 5000,
   socialLinks: {

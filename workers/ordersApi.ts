@@ -338,9 +338,11 @@ export async function handleOrderPlace(
   const shippingZone =
     body.shippingZone === 'outside_dhaka'
       ? 'outside_dhaka'
-      : body.shippingZone === 'dhaka'
-        ? 'dhaka'
-        : null;
+      : body.shippingZone === 'sub_dhaka'
+        ? 'sub_dhaka'
+        : body.shippingZone === 'dhaka'
+          ? 'dhaka'
+          : null;
   const paymentMethod = body.paymentMethod;
   const validPayment =
     paymentMethod === 'cod' ||
@@ -673,6 +675,7 @@ export async function handleOrderPlace(
     );
   }
   const dhakaFee = Math.max(0, Number(cmsVal.dhakaDeliveryFee ?? 70));
+  const subDhakaFee = Math.max(0, Number(cmsVal.subDhakaDeliveryFee ?? 100));
   const outsideFee = Math.max(0, Number(cmsVal.outsideDhakaDeliveryFee ?? 130));
   const freeThreshold = Math.max(0, Number(cmsVal.freeShippingThreshold ?? 5000));
   const authoritativeDeliveryFee = calculateShippingFee(
@@ -680,7 +683,8 @@ export async function handleOrderPlace(
     Math.max(0, authoritativeSubtotal - authoritativeDiscount),
     freeThreshold,
     dhakaFee,
-    outsideFee
+    outsideFee,
+    subDhakaFee
   );
   const authoritativeTotal =
     Math.max(0, authoritativeSubtotal - authoritativeDiscount) + authoritativeDeliveryFee;
@@ -1028,7 +1032,12 @@ export async function handleOrderInvoicePdf(request: Request, env: WorkerEnv): P
         customerEmail: typeof row.customer_email === 'string' ? row.customer_email : undefined,
         address: String(row.address || ''),
         city: String(row.city || ''),
-        shippingZone: row.shipping_zone === 'outside_dhaka' ? 'outside_dhaka' : 'dhaka',
+        shippingZone:
+          row.shipping_zone === 'outside_dhaka'
+            ? 'outside_dhaka'
+            : row.shipping_zone === 'sub_dhaka'
+              ? 'sub_dhaka'
+              : 'dhaka',
         items: Array.isArray(row.items) ? (row.items as Order['items']) : [],
         subtotalBDT: Number(row.subtotal_bdt || 0),
         discountBDT: Number(row.discount_bdt || 0),

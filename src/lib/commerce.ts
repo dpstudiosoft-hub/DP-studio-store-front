@@ -1,7 +1,7 @@
 export type Language = 'bn' | 'en';
 
 export type PaymentMethod = 'cod' | 'bkash' | 'nagad' | 'rocket' | 'card';
-export type ShippingZone = 'dhaka' | 'outside_dhaka';
+export type ShippingZone = 'dhaka' | 'sub_dhaka' | 'outside_dhaka';
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
 export type PaymentVerificationStatus =
   | 'pending_cod'
@@ -218,7 +218,37 @@ export interface SiteCMSConfig {
   storyBodyEn: string;
   footerTaglineBn?: string;
   footerTaglineEn?: string;
+  heroMode?: 'static' | 'slideshow' | 'video';
+  heroAmbientEffect?: 'none' | 'rain' | 'glow_blur';
+  heroVideoUrl?: string;
+  heroShowLogoBadge?: boolean;
+  heroSlides?: Array<{
+    id: string;
+    imageUrl: string;
+    captionBn?: string;
+    captionEn?: string;
+    href?: string;
+  }>;
+  heroSlideIntervalMs?: number;
+  heroOfferBadge?: {
+    enabled: boolean;
+    imageUrl?: string;
+    sizePx?: number;
+    textBn?: string;
+    textEn?: string;
+    bgColor?: string;
+    textColor?: string;
+    href?: string;
+  };
+  layoutVersion?: 'editorial' | 'minimal' | 'atelier';
+  typography?: {
+    headingFontUrl?: string;
+    headingFontFamily?: string;
+    bodyFontUrl?: string;
+    bodyFontFamily?: string;
+  };
   dhakaDeliveryFee: number;
+  subDhakaDeliveryFee?: number;
   outsideDhakaDeliveryFee: number;
   freeShippingThreshold: number;
   socialLinks: {
@@ -231,6 +261,24 @@ export interface SiteCMSConfig {
   pages: {
     aboutBn: string;
     aboutEn: string;
+    aboutVisionTitleBn?: string;
+    aboutVisionTitleEn?: string;
+    aboutVisionBn?: string;
+    aboutVisionEn?: string;
+    aboutPassionTitleBn?: string;
+    aboutPassionTitleEn?: string;
+    aboutPassionBn?: string;
+    aboutPassionEn?: string;
+    aboutGroupGalleryUrls?: string[];
+    aboutShowroomImageUrl?: string;
+    aboutShowroomLeftTitleBn?: string;
+    aboutShowroomLeftTitleEn?: string;
+    aboutShowroomLeftBodyBn?: string;
+    aboutShowroomLeftBodyEn?: string;
+    aboutShowroomRightTitleBn?: string;
+    aboutShowroomRightTitleEn?: string;
+    aboutShowroomRightBodyBn?: string;
+    aboutShowroomRightBodyEn?: string;
     shippingPolicyBn?: string;
     shippingPolicyEn?: string;
     returnsPolicyBn?: string;
@@ -299,6 +347,9 @@ export interface Order {
   paymentTxId?: string;
   paidAt?: string;
   status: OrderStatus;
+  reviewRequired?: boolean;
+  reviewReason?: string;
+  reviewAction?: string;
   notes?: string;
   createdAt: string;
 }
@@ -565,13 +616,16 @@ export function calculateShippingFee(
   subtotalBDT: number,
   freeShippingThresholdBDT: number,
   dhakaFee = 70,
-  outsideDhakaFee = 130
+  outsideDhakaFee = 130,
+  subDhakaFee = 100
 ): number {
   if (subtotalBDT <= 0) return 0;
   if (freeShippingThresholdBDT > 0 && subtotalBDT >= freeShippingThresholdBDT) {
     return 0;
   }
-  return zone === 'dhaka' ? dhakaFee : outsideDhakaFee;
+  if (zone === 'dhaka') return dhakaFee;
+  if (zone === 'sub_dhaka') return subDhakaFee;
+  return outsideDhakaFee;
 }
 
 export function calculateCartTotals(
@@ -580,7 +634,8 @@ export function calculateCartTotals(
   freeShippingThresholdBDT: number,
   dhakaFee = 70,
   outsideDhakaFee = 130,
-  discountBDT = 0
+  discountBDT = 0,
+  subDhakaFee = 100
 ) {
   const itemCount = items.reduce((sum, item) => sum + Math.max(0, item.quantity), 0);
   const subtotalBDT = items.reduce(
@@ -594,7 +649,8 @@ export function calculateCartTotals(
     discountedSubtotal,
     freeShippingThresholdBDT,
     dhakaFee,
-    outsideDhakaFee
+    outsideDhakaFee,
+    subDhakaFee
   );
   const totalBDT = discountedSubtotal + deliveryFeeBDT;
   return {
@@ -1016,6 +1072,8 @@ export interface ClientHistoryRecord {
   isRegistered: boolean;
   customerUid: string | null;
   orderCount: number;
+  cancelledCount?: number;
+  autoRiskFlag?: 'green' | 'yellow';
   totalUnits: number;
   totalSpentBDT: number;
   firstOrderAt: string | null;

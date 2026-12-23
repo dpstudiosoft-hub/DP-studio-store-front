@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Footer } from './components/Footer';
 import { HeaderNav } from './components/HeaderNav';
+import { HeroMediaFrame } from './components/HeroMediaFrame';
 import { MarqueeStrip } from './components/MarqueeStrip';
 import { MediaImage } from './components/MediaImage';
 import { ProductCard } from './components/ProductCard';
@@ -1080,8 +1081,24 @@ export default function App() {
 
   const shownShopProducts = filteredProducts.slice(0, visibleShopCount);
 
+  const headingFontUrl = activeCms.typography?.headingFontUrl?.trim() || '';
+  const headingFontFamily = activeCms.typography?.headingFontFamily?.trim() || '';
+  const bodyFontUrl = activeCms.typography?.bodyFontUrl?.trim() || '';
+  const bodyFontFamily = activeCms.typography?.bodyFontFamily?.trim() || '';
+  const customFontCss = [
+    headingFontUrl && headingFontFamily
+      ? `@font-face { font-family: '${headingFontFamily.replace(/'/g, '')}'; src: url('${headingFontUrl.replace(/'/g, '')}'); font-display: swap; } .font-display { font-family: '${headingFontFamily.replace(/'/g, '')}', var(--font-display, serif); }`
+      : '',
+    bodyFontUrl && bodyFontFamily
+      ? `@font-face { font-family: '${bodyFontFamily.replace(/'/g, '')}'; src: url('${bodyFontUrl.replace(/'/g, '')}'); font-display: swap; } body, .font-sans-ui { font-family: '${bodyFontFamily.replace(/'/g, '')}', var(--font-sans, sans-serif); }`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   return (
     <div className="min-h-screen flex flex-col bg-dp-paper text-dp-ink">
+      {customFontCss && <style>{customFontCss}</style>}
       {/* Live Draft CMS Preview Banner */}
       {previewCmsDraft && (
         <div className="no-print bg-dp-accent text-dp-accent-ink px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-center gap-3 z-50">
@@ -1201,98 +1218,80 @@ export default function App() {
 
                 {/* Right Editorial Hero Portrait Frame with Slow Ken Burns + Rotating Atelier Stamp */}
                 <div className="lg:col-span-6 relative">
-                  <div className="relative rounded-xl overflow-hidden border border-dp-on-dark/15 aspect-[4/5] max-h-[600px] w-full bg-dp-ink-input">
-                    <img
-                      src={activeCms.heroImageUrl || '/src/assets/images/dp_hero_editorial_1796980745036.jpg'}
-                      alt={
-                        lang === 'bn'
-                          ? 'DP Fashion পাকিস্তানি অনুপ্রাণিত আনস্টিচড থ্রি-পিস'
-                          : 'DP Fashion Pakistani-inspired Unstitched Three Piece ensemble'
-                      }
-                      className="w-full h-full object-cover dp-ken-burns"
-                    />
-                    <div className="dp-card-bottom-scrim absolute inset-x-0 bottom-0 p-5 sm:p-6 flex items-end justify-between gap-4">
-                      <div>
-                        <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark">
-                          {lang === 'bn' ? 'নতুন ফ্যাক্টরি ব্যাচ' : 'Atelier Loom Release'}
-                        </p>
-                        <p className="font-display text-lg sm:text-xl text-dp-on-dark mt-0.5">
-                          {lang === 'bn'
-                            ? 'জর্জেট, সুইস লন ও কম্বড কটন'
-                            : 'Georgette, Swiss Lawn & Cotton'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => navigateTo('collections')}
-                        className="text-xs font-sans-ui uppercase tracking-wider text-dp-on-dark hover:text-dp-accent-dark whitespace-nowrap inline-flex items-center gap-1"
-                      >
-                        <span>{lang === 'bn' ? 'কালেকশন' : 'Collections'}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                  <HeroMediaFrame
+                    lang={lang}
+                    cms={activeCms}
+                    onNavigateCollections={() => navigateTo('collections')}
+                    onNavigateHref={(href) => {
+                      if (href.startsWith('http')) window.location.assign(href);
+                      else if (href === '/shop') navigateTo('shop');
+                      else if (href === '/collections') navigateTo('collections');
+                      else navigateTo('shop');
+                    }}
+                  />
 
-                  {/* Rotating Circular Atelier Ball with Upright Harmonized Round Crest Logo */}
-                  <div
-                    className="hidden sm:flex absolute -bottom-6 -left-6 w-28 h-28 rounded-full items-center justify-center shadow-xl border border-dp-accent/40 dp-seal-ball"
-                    aria-hidden="true"
-                  >
-                    {/* Rotating Outer Ball Ring & Circular Text */}
-                    <svg
-                      viewBox="0 0 116 116"
-                      className="absolute inset-0 w-full h-full dp-badge-spin pointer-events-none"
+                  {/* Rotating Circular Atelier Ball positioned strictly inside hero margin (no clipping or headline overlap) */}
+                  {activeCms.heroShowLogoBadge !== false && !activeCms.heroOfferBadge?.enabled && (
+                    <div
+                      className="hidden sm:flex absolute top-4 right-4 z-10 w-24 h-24 rounded-full items-center justify-center shadow-xl border border-dp-accent/40 dp-seal-ball pointer-events-none"
+                      aria-hidden="true"
                     >
-                      <defs>
-                        <path
-                          id="dpStampCircle"
-                          d="M 58, 58 m -45, 0 a 45,45 0 1,1 90,0 a 45,45 0 1,1 -90,0"
-                        />
-                      </defs>
-                      <circle
-                        cx="58"
-                        cy="58"
-                        r="54"
-                        fill="none"
-                        stroke="rgba(11, 42, 46, 0.14)"
-                        strokeWidth="1"
-                      />
-                      <circle
-                        cx="58"
-                        cy="58"
-                        r="35"
-                        fill="none"
-                        stroke="rgba(168, 126, 56, 0.55)"
-                        strokeWidth="1"
-                        strokeDasharray="2.5 3.5"
-                      />
-                      <text
-                        fill="#17383B"
-                        fontSize="7.4"
-                        fontWeight="700"
-                        letterSpacing="2.05px"
+                      {/* Rotating Outer Ball Ring & Circular Text */}
+                      <svg
+                        viewBox="0 0 116 116"
+                        className="absolute inset-0 w-full h-full dp-badge-spin pointer-events-none"
                       >
-                        <textPath href="#dpStampCircle">
-                          DP FASHION • OWN FACTORY • 3-PIECE •
-                        </textPath>
-                      </text>
-                    </svg>
+                        <defs>
+                          <path
+                            id="dpStampCircle"
+                            d="M 58, 58 m -45, 0 a 45,45 0 1,1 90,0 a 45,45 0 1,1 -90,0"
+                          />
+                        </defs>
+                        <circle
+                          cx="58"
+                          cy="58"
+                          r="54"
+                          fill="none"
+                          stroke="rgba(11, 42, 46, 0.14)"
+                          strokeWidth="1"
+                        />
+                        <circle
+                          cx="58"
+                          cy="58"
+                          r="35"
+                          fill="none"
+                          stroke="rgba(168, 126, 56, 0.55)"
+                          strokeWidth="1"
+                          strokeDasharray="2.5 3.5"
+                        />
+                        <text
+                          fill="#17383B"
+                          fontSize="7.4"
+                          fontWeight="700"
+                          letterSpacing="2.05px"
+                        >
+                          <textPath href="#dpStampCircle">
+                            DP FASHION • OWN FACTORY • 3-PIECE •
+                          </textPath>
+                        </text>
+                      </svg>
 
-                    {/* Stationary Upright Round Logo Medallion (harmonized/dimmed colors) */}
-                    <div className="relative w-[62px] h-[62px] rounded-full overflow-hidden border border-dp-accent/55 bg-[#101819] shadow-inner flex items-center justify-center">
-                      <img
-                        src={
-                          cms.logoImageUrl && !cms.logoImageUrl.startsWith('/src/')
-                            ? cms.logoImageUrl
-                            : dpCrestLogo
-                        }
-                        alt=""
-                        draggable={false}
-                        className="w-full h-full object-cover scale-105 opacity-90 dp-seal-crest-img"
-                      />
-                      <div className="absolute inset-0 pointer-events-none rounded-full dp-seal-vignette" />
+                      {/* Stationary Upright Round Logo Medallion (harmonized/dimmed colors) */}
+                      <div className="relative w-[52px] h-[52px] rounded-full overflow-hidden border border-dp-accent/55 bg-[#101819] shadow-inner flex items-center justify-center">
+                        <img
+                          src={
+                            cms.logoImageUrl && !cms.logoImageUrl.startsWith('/src/')
+                              ? cms.logoImageUrl
+                              : dpCrestLogo
+                          }
+                          alt=""
+                          draggable={false}
+                          className="w-full h-full object-cover scale-105 opacity-90 dp-seal-crest-img"
+                        />
+                        <div className="absolute inset-0 pointer-events-none rounded-full dp-seal-vignette" />
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             </section>

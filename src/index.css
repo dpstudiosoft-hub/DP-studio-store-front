@@ -205,8 +205,23 @@
   html[lang="bn"] .font-serif-brand {
     font-family: 'Hind Siliguri', 'Noto Serif Bengali', sans-serif;
     line-height: 1.45;
+    letter-spacing: 0;
     word-break: normal;
     overflow-wrap: break-word;
+  }
+
+  /* AppX v2.1 Indic / Bengali Shaping Safeguard: prevent tearing apart conjunct glyphs */
+  html[lang="bn"] h1,
+  html[lang="bn"] h2,
+  html[lang="bn"] h3,
+  html[lang="bn"] p,
+  html[lang="bn"] a,
+  html[lang="bn"] button,
+  html[lang="bn"] label,
+  html[lang="bn"] span,
+  html[lang="bn"] .font-display,
+  html[lang="bn"] .font-sans-ui {
+    letter-spacing: 0 !important;
   }
 
   .font-sans-ui {

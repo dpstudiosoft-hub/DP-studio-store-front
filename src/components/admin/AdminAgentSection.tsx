@@ -14,6 +14,7 @@ import type {
   Language,
 } from '../../lib/commerce';
 import { validateMediaUploadFile } from '../../lib/supabaseStorage';
+import { AdminAiProviderCard } from './AdminAiProviderCard';
 
 export interface GeneratedSeoPack {
   titleBn: string;
@@ -578,6 +579,14 @@ export function AdminAgentSection({
           )}
         </form>
       )}
+
+      {/* Pluggable SSRF-Safe AI Provider Settings & Voice Dictation */}
+      <AdminAiProviderCard
+        lang={lang}
+        onDictateText={(transcript) =>
+          setAgentInstruction((prev) => (prev ? `${prev} ${transcript}` : transcript))
+        }
+      />
     </div>
   );
 }

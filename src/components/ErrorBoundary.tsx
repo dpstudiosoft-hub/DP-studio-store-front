@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { reportClientError } from '../lib/supabaseService';
+import { toReadableErrorMessage } from '../lib/readableError';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -17,18 +18,19 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let readable = error.message || 'Unexpected application error.';
+    let readable = toReadableErrorMessage(error, 'Unexpected application error.');
     try {
       const parsed = JSON.parse(error.message) as {
-        error?: string;
+        error?: unknown;
         operationType?: string;
         path?: string | null;
       };
       if (parsed && parsed.error) {
-        readable = `${parsed.error}${parsed.path ? ` (${parsed.operationType || 'read'} @ ${parsed.path})` : ''}`;
+        const inner = toReadableErrorMessage(parsed.error, readable);
+        readable = `${inner}${parsed.path ? ` (${parsed.operationType || 'read'} @ ${parsed.path})` : ''}`;
       }
     } catch {
-      // Plain error string
+      // Already unwrapped by toReadableErrorMessage
     }
     return { hasError: true, message: readable };
   }

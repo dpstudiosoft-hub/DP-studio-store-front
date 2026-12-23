@@ -45,6 +45,7 @@ import {
   type TurnstileWidgetStatus,
 } from './TurnstileWidget';
 import { getBdPhoneErrorMessage, normalizeBdPhone } from '../lib/phone';
+import { toReadableErrorMessage } from '../lib/readableError';
 import { useSafeBackdropClose } from '../lib/useSafeBackdropClose';
 
 interface CheckoutModalProps {
@@ -60,14 +61,7 @@ interface CheckoutModalProps {
 }
 
 function parseErrorMessage(err: unknown): string {
-  if (!(err instanceof Error)) return 'Order failed. Please try again.';
-  try {
-    const parsed = JSON.parse(err.message) as { error?: string };
-    if (parsed?.error) return parsed.error;
-  } catch {
-    // plain string
-  }
-  return err.message || 'Order failed. Please try again.';
+  return toReadableErrorMessage(err, 'Order failed. Please try again.');
 }
 
 export function CheckoutModal({
@@ -230,13 +224,15 @@ export function CheckoutModal({
     paymentMethod === 'bkash' || paymentMethod === 'nagad' || paymentMethod === 'rocket';
   const codEnabled = methods?.cod?.enabled !== false;
 
+  const subDhakaFee = cms.subDhakaDeliveryFee ?? 100;
   const totals = calculateCartTotals(
     items,
     zone,
     cms.freeShippingThreshold,
     cms.dhakaDeliveryFee,
     cms.outsideDhakaDeliveryFee,
-    appliedPromo?.valid ? appliedPromo.discountBDT : 0
+    appliedPromo?.valid ? appliedPromo.discountBDT : 0,
+    subDhakaFee
   );
 
   async function handleApplyPromo() {
@@ -809,7 +805,7 @@ export function CheckoutModal({
               <div className="text-xs font-medium text-dp-accent-dark">
                 02 · {t(lang, 'shippingZone')}
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <button
                   type="button"
                   onClick={() => setZone('dhaka')}
@@ -822,6 +818,22 @@ export function CheckoutModal({
                   <div className="font-medium">{t(lang, 'dhakaInside')}</div>
                   <div className="font-mono-num text-xs text-dp-accent-dark mt-0.5">
                     {formatBDT(cms.dhakaDeliveryFee, lang)}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZone('sub_dhaka')}
+                  className={`p-3.5 rounded-lg border text-left text-sm transition-colors ${
+                    zone === 'sub_dhaka'
+                      ? 'border-dp-accent-dark bg-dp-accent/15 text-dp-on-dark'
+                      : 'border-dp-on-dark/15 bg-dp-ink-input text-dp-on-dark/70 hover:text-dp-on-dark'
+                  }`}
+                >
+                  <div className="font-medium">
+                    {lang === 'bn' ? 'সাব-ঢাকা (সাভার/গাজীপুর)' : 'Sub-Dhaka'}
+                  </div>
+                  <div className="font-mono-num text-xs text-dp-accent-dark mt-0.5">
+                    {formatBDT(subDhakaFee, lang)}
                   </div>
                 </button>
                 <button

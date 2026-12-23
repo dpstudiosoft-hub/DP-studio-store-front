@@ -136,7 +136,7 @@ function normalizePhoneDigits(raw: string): string {
   return digits;
 }
 
-async function getActiveBearerToken(): Promise<string | undefined> {
+export async function getActiveBearerToken(): Promise<string | undefined> {
   if (!supabase?.auth?.getSession) return undefined;
   const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
   return data.session?.access_token || undefined;
@@ -2057,16 +2057,25 @@ export async function saveCategoryInSupabase(
   return res.data.category;
 }
 
-export async function deleteCategoryInSupabase(categoryId: string): Promise<void> {
+export async function deleteCategoryInSupabase(
+  categoryId: string,
+  options?: { cascade?: boolean }
+): Promise<{ deletedCategories?: number; deletedProducts?: number }> {
   if (shouldUseMockMode()) {
     mockDeleteCategory(categoryId);
-    return;
+    return { deletedCategories: 1, deletedProducts: 0 };
   }
   const token = await getActiveBearerToken();
   if (!token) throw new Error('Admin authentication required.');
 
-  const res = await fetchJsonWithTimeout<{ ok?: boolean; error?: string }>(
-    `/api/admin/categories/${encodeURIComponent(categoryId)}`,
+  const qs = options?.cascade ? '?cascade=true' : '';
+  const res = await fetchJsonWithTimeout<{
+    ok?: boolean;
+    error?: string;
+    deletedCategories?: number;
+    deletedProducts?: number;
+  }>(
+    `/api/admin/categories/${encodeURIComponent(categoryId)}${qs}`,
     {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
@@ -2074,6 +2083,10 @@ export async function deleteCategoryInSupabase(categoryId: string): Promise<void
     12000
   );
   if (!res.ok) throw new Error(res.data.error || 'Failed to delete category.');
+  return {
+    deletedCategories: res.data.deletedCategories,
+    deletedProducts: res.data.deletedProducts,
+  };
 }
 
 export async function saveProductInSupabase(
@@ -2182,6 +2195,8 @@ export async function updateOrderStatusInSupabase(params: {
   status?: OrderStatus;
   paymentVerificationStatus?: PaymentVerificationStatus;
   paymentRejectionReason?: string;
+  reviewRequired?: boolean;
+  reviewAction?: string;
 }): Promise<void> {
   if (shouldUseMockMode()) {
     mockUpdateOrderStatus(params);

@@ -7,7 +7,30 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
+const ALLOWED_FONT_EXTENSIONS = new Set(['woff2', 'woff', 'ttf', 'otf']);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_FONT_BYTES = 2 * 1024 * 1024;
+
+export type MediaFolder = 'products' | 'categories' | 'site' | 'promos' | 'fonts';
+export type CompressionRole = 'hero' | 'site' | 'products' | 'promos' | 'categories' | 'logo';
+
+export const ROLE_MAX_DIMENSIONS: Record<CompressionRole, number> = {
+  hero: 1800,
+  site: 1600,
+  products: 1400,
+  promos: 1400,
+  categories: 1000,
+  logo: 512,
+};
+
+export interface MediaUploadStats {
+  url: string;
+  originalBytes: number;
+  uploadedBytes: number;
+  savedBytes: number;
+  savedPercent: number;
+  convertedToWebp: boolean;
+}
 
 export function validateMediaUploadFile(file: File): { ok: boolean; error?: string } {
   if (!file) {
@@ -28,8 +51,73 @@ export function validateMediaUploadFile(file: File): { ok: boolean; error?: stri
   return { ok: true };
 }
 
+export function validateFontUploadFile(file: File): { ok: boolean; error?: string } {
+  if (!file) return { ok: false, error: 'No font file selected.' };
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (!ALLOWED_FONT_EXTENSIONS.has(ext)) {
+    return {
+      ok: false,
+      error: 'Unsupported font format. Only .woff2, .woff, .ttf, and .otf files are allowed.',
+    };
+  }
+  if (file.size <= 0 || file.size > MAX_FONT_BYTES) {
+    return { ok: false, error: 'Font file size must be between 1 byte and 2 MB.' };
+  }
+  return { ok: true };
+}
+
 export function validatePaymentProofFile(file: File): { ok: boolean; error?: string } {
   return validateMediaUploadFile(file);
+}
+
+/**
+ * Zero-dependency browser Canvas -> WebP compression (strips EXIF, role-aware dimension caps).
+ * Never inflates files that are already smaller than the re-encoded WebP output.
+ */
+export async function compressImageToWebp(
+  file: File,
+  role: CompressionRole = 'products',
+  quality = 0.86
+): Promise<{ file: File; originalBytes: number; compressedBytes: number; convertedToWebp: boolean }> {
+  const originalBytes = file.size;
+  if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
+    return { file, originalBytes, compressedBytes: originalBytes, convertedToWebp: false };
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxDim = ROLE_MAX_DIMENSIONS[role] ?? 1400;
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+    const targetW = Math.max(1, Math.round(bitmap.width * scale));
+    const targetH = Math.max(1, Math.round(bitmap.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close();
+      return { file, originalBytes, compressedBytes: originalBytes, convertedToWebp: false };
+    }
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close();
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/webp', Math.max(0.7, Math.min(0.92, quality)))
+    );
+    if (!blob || blob.size >= originalBytes) {
+      return { file, originalBytes, compressedBytes: originalBytes, convertedToWebp: false };
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'asset';
+    const webpFile = new File([blob], `${baseName}.webp`, { type: 'image/webp' });
+    return {
+      file: webpFile,
+      originalBytes,
+      compressedBytes: webpFile.size,
+      convertedToWebp: true,
+    };
+  } catch {
+    return { file, originalBytes, compressedBytes: originalBytes, convertedToWebp: false };
+  }
 }
 
 export function encodeFileAsDataUrl(file: File): Promise<string> {
@@ -55,14 +143,33 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-export async function uploadMediaToStorage(
+export async function uploadMediaWithStats(
   file: File,
-  folder: 'products' | 'categories' | 'site' | 'promos'
-): Promise<string> {
-  const check = validateMediaUploadFile(file);
+  folder: MediaFolder,
+  options?: { compressionRole?: CompressionRole; skipCompression?: boolean }
+): Promise<MediaUploadStats> {
+  const check =
+    folder === 'fonts' ? validateFontUploadFile(file) : validateMediaUploadFile(file);
   if (!check.ok) {
-    throw new Error(check.error || 'Invalid image upload.');
+    throw new Error(check.error || 'Invalid file upload.');
   }
+
+  let fileToUpload = file;
+  let originalBytes = file.size;
+  let convertedToWebp = false;
+
+  if (folder !== 'fonts' && !options?.skipCompression) {
+    const role: CompressionRole = options?.compressionRole || folder;
+    const compressed = await compressImageToWebp(file, role);
+    fileToUpload = compressed.file;
+    originalBytes = compressed.originalBytes;
+    convertedToWebp = compressed.convertedToWebp;
+  }
+
+  const uploadedBytes = fileToUpload.size;
+  const savedBytes = Math.max(0, originalBytes - uploadedBytes);
+  const savedPercent =
+    originalBytes > 0 ? Math.round((savedBytes / originalBytes) * 100) : 0;
 
   let token = '';
   if (supabase) {
@@ -72,7 +179,7 @@ export async function uploadMediaToStorage(
 
   if (token) {
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', fileToUpload);
     formData.append('folder', folder);
 
     const res = await fetch('/api/admin/media/upload', {
@@ -92,13 +199,38 @@ export async function uploadMediaToStorage(
       throw new Error(payload.error || 'Media upload failed on server.');
     }
     const resolved = payload.publicUrl || payload.url;
-    if (resolved) return resolved;
+    if (resolved) {
+      return {
+        url: resolved,
+        originalBytes,
+        uploadedBytes,
+        savedBytes,
+        savedPercent,
+        convertedToWebp,
+      };
+    }
   }
 
   // TODO: REMOVE BEFORE PRODUCTION — Local mock preview DataURL fallback
   if (isLocalMockModeEnabled()) {
-    return readFileAsDataUrl(file);
+    const dataUrl = await readFileAsDataUrl(fileToUpload);
+    return {
+      url: dataUrl,
+      originalBytes,
+      uploadedBytes,
+      savedBytes,
+      savedPercent,
+      convertedToWebp,
+    };
   }
 
   throw new Error('Admin Supabase authentication is required to upload media assets.');
+}
+
+export async function uploadMediaToStorage(
+  file: File,
+  folder: MediaFolder
+): Promise<string> {
+  const result = await uploadMediaWithStats(file, folder);
+  return result.url;
 }

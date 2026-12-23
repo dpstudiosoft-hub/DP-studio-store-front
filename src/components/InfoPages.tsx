@@ -31,6 +31,7 @@ import { trackStoreEvent } from '../lib/metaTracking';
 import { MediaImage } from './MediaImage';
 import { SectionReveal } from './MotionPrimitives';
 import { OrderStatusTimeline } from './OrderStatusTimeline';
+import { AboutShowcasePage } from './AboutShowcasePage';
 import { getBdPhoneErrorMessage, normalizeBdPhone } from '../lib/phone';
 import {
   getTurnstileClientConfig,
@@ -317,57 +318,16 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
     }
   }
 
+  if (section === 'about') {
+    return (
+      <SectionReveal>
+        <AboutShowcasePage cms={cms} lang={lang} />
+      </SectionReveal>
+    );
+  }
+
   return (
-    <div className="max-w-4xl mx-auto px-6 py-14 space-y-10">
-      {section === 'about' && (
-        <SectionReveal>
-          <section className="space-y-8">
-            <div className="space-y-3 border-b border-dp-ink/12 pb-6">
-              <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
-                {lang === 'bn' ? 'আমাদের ফ্যাক্টরি ও ব্র্যান্ড' : 'The House of DP Fashion'}
-              </div>
-              <h1 className="font-display text-3xl md:text-5xl font-semibold text-dp-ink">
-                {cms.brandNameEn}
-              </h1>
-            </div>
-
-            <div className="atelier-panel p-7 sm:p-9 space-y-6">
-              <p className="text-base text-dp-ink/90 leading-relaxed whitespace-pre-line">
-                {lang === 'bn' ? cms.pages.aboutBn : cms.pages.aboutEn}
-              </p>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-6 border-t border-dp-ink/10">
-                <div className="space-y-1.5">
-                  <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
-                    {lang === 'bn' ? 'ফ্যাক্টরি ও স্টুডিও' : 'Factory & Studio'}
-                  </div>
-                  <div className="text-sm text-dp-ink leading-relaxed">
-                    {lang === 'bn' ? cms.pages.contactAddressBn : cms.pages.contactAddressEn}
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
-                    {lang === 'bn' ? 'হটলাইন' : 'Hotline'}
-                  </div>
-                  <div className="font-mono-num text-sm text-dp-accent-deep font-semibold">
-                    {cms.pages.contactPhone ||
-                      (lang === 'bn' ? 'CMS-এ নির্ধারিত হবে' : 'Configured via Admin CMS')}
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <div className="text-[11px] uppercase tracking-wider text-dp-ink-soft">
-                    {lang === 'bn' ? 'ইমেইল' : 'Email'}
-                  </div>
-                  <div className="text-sm text-dp-ink">
-                    {cms.pages.contactEmail ||
-                      (lang === 'bn' ? 'CMS-এ নির্ধারিত হবে' : 'Configured via Admin CMS')}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-        </SectionReveal>
-      )}
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-14 pb-28 sm:pb-16 space-y-10">
 
       {section === 'faq' && (
         <SectionReveal>

@@ -294,11 +294,19 @@ export function buildClientsHistoryFromRecords(params: {
     }
   }
 
-  let clients = Array.from(buckets.values()).map((client) => ({
-    ...client,
-    totalSpentBDT: Math.round(client.totalSpentBDT),
-    orders: [...client.orders].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
-  }));
+  let clients = Array.from(buckets.values()).map((client) => {
+    const cancelledCount = client.orders.filter(
+      (o) =>
+        o.status === 'cancelled' || o.paymentVerificationStatus === 'failed'
+    ).length;
+    return {
+      ...client,
+      cancelledCount,
+      autoRiskFlag: (cancelledCount >= 2 ? 'yellow' : 'green') as 'green' | 'yellow',
+      totalSpentBDT: Math.round(client.totalSpentBDT),
+      orders: [...client.orders].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+    };
+  });
 
   clients.sort((a, b) => {
     const aTime = a.lastOrderAt || '';

@@ -94,8 +94,9 @@ import {
   setMockSessionRole,
   type AgentACommandPlan,
 } from '../lib/mockStore';
-import { uploadMediaToStorage } from '../lib/supabaseStorage';
+import { uploadMediaWithStats, type CompressionRole } from '../lib/supabaseStorage';
 import { trackStoreEvent } from '../lib/metaTracking';
+import { toReadableErrorMessage } from '../lib/readableError';
 import {
   buildCustomersCsv,
   buildOrdersCsv,
@@ -109,9 +110,12 @@ import {
 } from './admin/AdminAgentSection';
 import { AdminAnalyticsSection } from './admin/AdminAnalyticsSection';
 import { AdminClientsSection } from './admin/AdminClientsSection';
+import { AdminFontImporterCard } from './admin/AdminFontImporterCard';
+import { AdminHeroCmsPanel } from './admin/AdminHeroCmsPanel';
 import { AdminOrdersSection } from './admin/AdminOrdersSection';
 import { AdminPaymentsSection } from './admin/AdminPaymentsSection';
 import { AdminPromoSection } from './admin/AdminPromoSection';
+import { AdminReviewSection } from './admin/AdminReviewSection';
 import { AdminRolesSection } from './admin/AdminRolesSection';
 import { AdminSeoSection } from './admin/AdminSeoSection';
 import { AdminSystemLogsSection } from './admin/AdminSystemLogsSection';
@@ -134,6 +138,7 @@ interface AdminPortalProps {
 
 type AdminTab =
   | 'orders'
+  | 'review'
   | 'clients'
   | 'analytics'
   | 'cms'
@@ -165,14 +170,7 @@ const EMPTY_TRAFFIC: AnalyticsTrafficSummary = {
 };
 
 function parseError(err: unknown): string {
-  if (!(err instanceof Error)) return 'Operation failed.';
-  try {
-    const parsed = JSON.parse(err.message) as { error?: string };
-    if (parsed?.error) return parsed.error;
-  } catch {
-    // plain text
-  }
-  return err.message;
+  return toReadableErrorMessage(err, 'Operation failed.');
 }
 
 export function AdminPortal({
@@ -281,6 +279,17 @@ export function AdminPortal({
   const [prodVariants, setProdVariants] = useState<ProductVariant[]>([EMPTY_VARIANT()]);
   const [prodFeatured, setProdFeatured] = useState(true);
   const [prodIsActive, setProdIsActive] = useState(true);
+
+  // CMS compact page-wise sub-nav (AppX v2.1 Tab 04: All + Boxes 01–07)
+  const [cmsSubTab, setCmsSubTab] = useState<
+    'all' | 'global' | 'home' | 'about' | 'contact' | 'faq' | 'layout' | 'typography'
+  >('global');
+
+  // Catalog 3-step progressive box filter & in-app seasonal cascade delete modal
+  const [catalogParentFilter, setCatalogParentFilter] = useState<string>('');
+  const [catalogSubFilter, setCatalogSubFilter] = useState<string>('');
+  const [cascadeDeleteTarget, setCascadeDeleteTarget] = useState<Category | null>(null);
+  const [cascadeDeleting, setCascadeDeleting] = useState(false);
 
   // Promo Funnel create form
   const [newPromoTitleBn, setNewPromoTitleBn] = useState('');
@@ -626,19 +635,35 @@ export function AdminPortal({
     }
   }
 
+  function formatBytesShort(bytes: number): string {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
   async function uploadImageFile(
     file: File,
     folder: 'products' | 'categories' | 'site' | 'promos',
-    onUploaded: (url: string) => void
+    onUploaded: (url: string) => void,
+    compressionRole?: CompressionRole
   ) {
     try {
-      const url = await uploadMediaToStorage(file, folder);
-      onUploaded(url);
-      showNotice(
-        lang === 'bn'
-          ? 'ছবি ক্লাউড স্টোরেজে আপলোড হয়েছে।'
-          : 'Image uploaded to cloud storage.'
-      );
+      const stats = await uploadMediaWithStats(file, folder, {
+        compressionRole: compressionRole || folder,
+      });
+      onUploaded(stats.url);
+      if (stats.savedBytes > 0) {
+        showNotice(
+          lang === 'bn'
+            ? `ছবি আপলোড হয়েছে (WebP কম্প্রেশন: ${formatBytesShort(stats.originalBytes)} → ${formatBytesShort(stats.uploadedBytes)}, -${stats.savedPercent}%)।`
+            : `Uploaded (${formatBytesShort(stats.originalBytes)} → ${formatBytesShort(stats.uploadedBytes)}, -${stats.savedPercent}% WebP savings).`
+        );
+      } else {
+        showNotice(
+          lang === 'bn'
+            ? `ছবি ক্লাউড স্টোরেজে আপলোড হয়েছে (${formatBytesShort(stats.uploadedBytes)})।`
+            : `Image uploaded to cloud storage (${formatBytesShort(stats.uploadedBytes)}).`
+        );
+      }
     } catch (err) {
       setErrorMsg(parseError(err));
     }
@@ -774,13 +799,41 @@ export function AdminPortal({
       );
       return;
     }
+    setCascadeDeleteTarget(cat);
+  }
+
+  async function handleConfirmDeleteCategory(cascade: boolean) {
+    const cat = cascadeDeleteTarget;
+    if (!cat) return;
+    setCascadeDeleting(true);
     try {
-      await deleteCategoryInSupabase(cat.id);
-      setCategories((prev) => prev.filter((c) => c.id !== cat.id));
+      const res = await deleteCategoryInSupabase(cat.id, { cascade });
+      if (cascade) {
+        const descIds = new Set(getDescendantCategoryIds(categories, cat.id));
+        descIds.add(cat.id);
+        setCategories((prev) => prev.filter((c) => !descIds.has(c.id)));
+        setProducts((prev) =>
+          prev.filter(
+            (p) => !descIds.has(p.categoryId) && !(p.subcategoryId && descIds.has(p.subcategoryId))
+          )
+        );
+        if (catalogParentFilter === cat.id) setCatalogParentFilter('');
+        if (catalogSubFilter === cat.id) setCatalogSubFilter('');
+        showNotice(
+          lang === 'bn'
+            ? `"${cat.nameEn}" এবং এর সব সাবক্যাটাগরি/পণ্য স্থায়ীভাবে মুছে ফেলা হয়েছে।`
+            : `Cascade deleted "${cat.nameEn}" (${res.deletedCategories ?? 1} categories, ${res.deletedProducts ?? 0} products removed).`
+        );
+      } else {
+        setCategories((prev) => prev.filter((c) => c.id !== cat.id));
+        showNotice(`Category "${cat.nameEn}" removed.`);
+      }
+      setCascadeDeleteTarget(null);
       onStorefrontDataChanged();
-      showNotice('Category removed.');
     } catch (err) {
       setErrorMsg(parseError(err));
+    } finally {
+      setCascadeDeleting(false);
     }
   }
 
@@ -1077,6 +1130,8 @@ export function AdminPortal({
       status?: OrderStatus;
       paymentVerificationStatus?: PaymentVerificationStatus;
       paymentRejectionReason?: string;
+      reviewRequired?: boolean;
+      reviewAction?: string;
     }
   ) {
     try {
@@ -1086,6 +1141,8 @@ export function AdminPortal({
         status: patch.status,
         paymentVerificationStatus: patch.paymentVerificationStatus,
         paymentRejectionReason: patch.paymentRejectionReason,
+        reviewRequired: patch.reviewRequired,
+        reviewAction: patch.reviewAction,
       });
       const nowIso = new Date().toISOString();
       const verifier = authUser?.email || adminName || authUser?.uid || 'Admin';
@@ -1797,69 +1854,89 @@ export function AdminPortal({
   const totalOrdersCount = orderAnalytics?.totalOrders ?? ordersTotal;
   const totalCustomersCount = orderAnalytics?.totalCustomers ?? customersTotal;
 
+  const reviewAlertCount =
+    orders.filter(
+      (o) =>
+        (Boolean(o.reviewRequired) && o.status === 'pending') ||
+        (o.paymentVerificationStatus === 'manual_unverified' && o.status !== 'cancelled')
+    ).length + supportTickets.filter((t) => t.status === 'open').length;
+
   const isSuperAdmin = currentAdminRole === 'super_admin';
 
   const tabs: {
     id: AdminTab;
+    num: string;
     label: string;
     icon: typeof LayoutDashboard;
     count?: number;
+    alert?: boolean;
     superAdminOnly?: boolean;
   }[] = [
     {
       id: 'orders',
-      label: lang === 'bn' ? 'অর্ডার, ক্রেতা ও টিকেট' : 'Orders & Inbox',
+      num: '01',
+      label: lang === 'bn' ? 'অর্ডার ও ইনবক্স' : 'Orders & Inbox',
       icon: LayoutDashboard,
       count: totalOrdersCount,
     },
     {
-      id: 'clients',
-      label: lang === 'bn' ? 'ক্লায়েন্ট ও ইতিহাস' : 'Clients & History',
-      icon: UserCheck,
-      count: totalCustomersCount || undefined,
+      id: 'review',
+      num: '02',
+      label: lang === 'bn' ? 'রিভিউ ও অ্যাকশন' : 'Review & Action',
+      icon: ShieldAlert,
+      count: reviewAlertCount || undefined,
+      alert: reviewAlertCount > 0,
     },
     {
       id: 'analytics',
+      num: '03',
       label: lang === 'bn' ? 'অ্যানালিটিক্স ও রিপোর্ট' : 'Analytics & Reports',
       icon: BarChart3,
     },
     {
       id: 'cms',
-      label: lang === 'bn' ? 'সাইট ও লোগো CMS' : 'Site, Logo & FAQ',
+      num: '04',
+      label: lang === 'bn' ? 'সাইট, লোগো ও CMS' : 'Site, Logo & CMS',
       icon: Settings,
     },
     {
       id: 'catalog',
+      num: '05',
       label: lang === 'bn' ? 'ক্যাটাগরি ও প্রোডাক্ট' : 'Categories & Products',
       icon: Package,
       count: products.length,
     },
     {
       id: 'promo',
+      num: '06',
       label: lang === 'bn' ? 'প্রমো কোড ও ফানেল' : 'Promo Codes & Funnels',
       icon: Sparkles,
       count: promoCodes.length + promoPages.length,
     },
     {
       id: 'payments',
-      label: lang === 'bn' ? 'পেমেন্ট গেটওয়ে' : 'Payment Config',
+      num: '07',
+      label: lang === 'bn' ? 'পেমেন্ট কনফিগ' : 'Payment Config',
       icon: CreditCard,
       superAdminOnly: true,
     },
     {
       id: 'tracking',
-      label: lang === 'bn' ? 'পিক্সেল, GA4 ও CAPI' : 'Tracking, GA4 & CAPI',
+      num: '08',
+      label: lang === 'bn' ? 'ট্র্যাকিং, GA4 ও CAPI' : 'Tracking, GA4 & CAPI',
       icon: Activity,
       superAdminOnly: true,
     },
     {
       id: 'seo',
-      label: lang === 'bn' ? 'SEO অডিট ও সাইটম্যাপ' : 'SEO & Search Console',
+      num: '09',
+      label: lang === 'bn' ? 'SEO ও সার্চ কনসোল' : 'SEO & Search Console',
       icon: SearchCheck,
       superAdminOnly: true,
     },
     {
       id: 'admins',
+      num: '10',
       label: lang === 'bn' ? 'অ্যাডমিন ভূমিকা ও RBAC' : 'Admin Roles & RBAC',
       icon: Users,
       count: adminAccounts.length || undefined,
@@ -1867,12 +1944,21 @@ export function AdminPortal({
     },
     {
       id: 'ai',
+      num: '11',
       label: lang === 'bn' ? 'AI ও এজেন্ট স্টুডিও' : 'AI & Agents',
       icon: Bot,
       superAdminOnly: true,
     },
     {
+      id: 'clients',
+      num: '12',
+      label: lang === 'bn' ? 'ক্লায়েন্ট ও ক্রয়ের ইতিহাস' : 'Clients & Purchase History',
+      icon: UserCheck,
+      count: totalCustomersCount || undefined,
+    },
+    {
       id: 'logs',
+      num: '13',
       label: lang === 'bn' ? 'সিস্টেম লগ ও ট্রাফিক' : 'System Logs & Traffic',
       icon: Terminal,
       superAdminOnly: true,
@@ -1880,6 +1966,19 @@ export function AdminPortal({
   ];
 
   const visibleTabs = tabs.filter((tab) => !tab.superAdminOnly || isSuperAdmin);
+
+  const pipelinePendingCount = orders.filter(
+    (o) => o.status === 'pending' && !o.reviewRequired
+  ).length;
+  const pipelineConfirmedCount = orders.filter((o) => o.status === 'confirmed').length;
+  const pipelineShippedCount = orders.filter((o) => o.status === 'shipped').length;
+  const pipelineDeliveredCount = orders.filter((o) => o.status === 'delivered').length;
+
+  const jumpToOrdersPipeline = (status: string) => {
+    setOrdersStatusFilter(status);
+    setActiveTab('orders');
+    void loadOrdersPage(1, status, ordersSearch);
+  };
 
   return (
     <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 py-4 space-y-4">
@@ -1993,7 +2092,7 @@ export function AdminPortal({
         })}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[224px_1fr] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-4 items-start">
         <aside className="hidden lg:block sticky top-20 space-y-3.5 no-print">
           <nav aria-label="Admin workspace navigation" className="atelier-panel dp-tactile-panel p-2 space-y-0.5 atelier-card-shadow">
             {visibleTabs.map((tab) => {
@@ -2004,39 +2103,75 @@ export function AdminPortal({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 border transition-colors text-left ${
+                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-1.5 border transition-colors text-left ${
                     active
                       ? 'bg-dp-ink border-dp-ink text-dp-on-dark font-semibold'
                       : 'border-transparent text-dp-ink-soft hover:text-dp-ink hover:bg-dp-paper-muted'
                   }`}
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Icon
-                      className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-dp-accent-dark' : 'text-dp-ink-soft'}`}
-                    />
-                    <span className="truncate">{tab.label}</span>
-                  </span>
-                  {typeof tab.count === 'number' && (
+                  <span className="flex items-start gap-2 min-w-0">
                     <span
-                      className={`font-mono-num text-[10px] shrink-0 ${
-                        active ? 'text-dp-accent-dark' : 'text-dp-accent-deep'
+                      className={`font-mono-num text-[10px] mt-0.5 shrink-0 ${
+                        active ? 'text-dp-accent-dark' : 'text-dp-ink-soft/75'
                       }`}
                     >
-                      {tab.count}
+                      {tab.num}
                     </span>
-                  )}
+                    <Icon
+                      className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                        active
+                          ? 'text-dp-accent-dark'
+                          : tab.alert
+                            ? 'text-amber-600'
+                            : 'text-dp-ink-soft'
+                      }`}
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate leading-tight">{tab.label}</span>
+                      {tab.superAdminOnly && (
+                        <span
+                          className={`block text-[9px] leading-tight mt-0.5 ${
+                            active ? 'text-dp-accent-dark/85' : 'text-dp-accent-deep/85'
+                          }`}
+                        >
+                          *Super Admin Only
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    {tab.alert && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {typeof tab.count === 'number' && (
+                      <span
+                        className={`font-mono-num text-[10px] ${
+                          active
+                            ? 'text-dp-accent-dark'
+                            : tab.alert
+                              ? 'text-amber-700 font-semibold'
+                              : 'text-dp-accent-deep'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </span>
                 </button>
               );
             })}
           </nav>
 
-          {/* Animated Daily Summary Box (Focus Shakes every 4s) */}
+          {/* Animated Daily Summary Box (Exact AppX v2.0 Lower-Left Headings) */}
           <div className="dp-daily-summary-shake atelier-panel overflow-hidden border-dp-accent/55 atelier-card-shadow">
             <div className="px-3.5 py-2.5 bg-dp-ink text-dp-on-dark flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-dp-accent-dark animate-pulse" />
                 <span className="text-[10px] uppercase tracking-[0.18em] font-sans-ui font-semibold text-dp-accent-dark">
-                  {lang === 'bn' ? 'আজকের সারাংশ' : 'Daily Summary'}
+                  {lang === 'bn' ? 'আজকের সারাংশ' : 'DAILY SUMMARY'}
                 </span>
               </div>
               <span className="font-mono-num text-[10px] text-dp-on-dark/65">
@@ -2046,27 +2181,27 @@ export function AdminPortal({
 
             <div className="p-3.5 space-y-2 text-[11px]">
               <div className="flex items-center justify-between text-dp-ink-soft">
-                <span>{lang === 'bn' ? 'আজকের অর্ডার' : 'Orders'}</span>
+                <span>{lang === 'bn' ? 'অর্ডার' : 'Orders'}</span>
                 <span className="font-mono-num font-semibold text-dp-ink">{dailyOrdersCount}</span>
               </div>
               <div className="flex items-center justify-between text-dp-ink-soft">
-                <span>{lang === 'bn' ? 'মোট কনফার্মড' : 'Total Confirmed'}</span>
+                <span>{lang === 'bn' ? 'কনফার্মড' : 'Confirmed'}</span>
                 <span className="font-mono-num font-semibold text-dp-accent-deep">
                   {dailyConfirmedTotal}
                 </span>
               </div>
               <div className="flex items-center justify-between text-dp-ink-soft">
-                <span>{lang === 'bn' ? 'ডেলিভারি পেন্ডিং' : 'Delivery Pending'}</span>
+                <span>{lang === 'bn' ? 'ডেলিভ পেন্ডিং' : 'Deliv Pending'}</span>
                 <span className="font-mono-num font-semibold text-dp-accent">
                   {dailyDeliveryPending}
                 </span>
               </div>
               <div className="flex items-center justify-between text-dp-ink-soft">
-                <span>{lang === 'bn' ? 'ডেলিভারি সম্পন্ন' : 'Delivery Done'}</span>
+                <span>{lang === 'bn' ? 'ডেলিভ সম্পন্ন' : 'Deliv Done'}</span>
                 <span className="font-mono-num font-semibold text-dp-ink">{dailyDeliveryDone}</span>
               </div>
               <div className="flex items-center justify-between text-dp-ink-soft">
-                <span>{lang === 'bn' ? 'বাতিল (Cancelled)' : 'Cancelled'}</span>
+                <span>{lang === 'bn' ? 'বাতিল' : 'Cancelled'}</span>
                 <span className="font-mono-num font-semibold text-red-700">
                   {dailyCancelledCount}
                 </span>
@@ -2075,7 +2210,7 @@ export function AdminPortal({
 
             <div className="px-3.5 py-2.5 bg-dp-paper-muted border-t border-dp-accent/35 flex items-center justify-between">
               <span className="text-[10px] uppercase tracking-wider font-semibold text-dp-ink">
-                {lang === 'bn' ? 'আজকের মোট বিক্রি' : "Today's Total Sell"}
+                {lang === 'bn' ? 'মোট বিক্রি' : 'Total Sell'}
               </span>
               <span className="font-mono-num text-sm font-bold text-dp-accent-deep">
                 {formatBDT(dailyTotalSell, lang)}
@@ -2085,13 +2220,90 @@ export function AdminPortal({
         </aside>
 
         <div className="min-w-0 space-y-5">
+          {/* AppX v2.0 Top Live 4-Card Order Pipeline (clickable filter cards) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 no-print">
+            {[
+              {
+                key: 'pending',
+                label: lang === 'bn' ? 'অর্ডার (Pending)' : 'Orders',
+                sub: lang === 'bn' ? 'সক্রিয় পেন্ডিং' : 'Active pending',
+                count: pipelinePendingCount,
+                pulse: pipelinePendingCount > 0,
+              },
+              {
+                key: 'confirmed',
+                label: lang === 'bn' ? 'কনফার্মড' : 'Confirmed',
+                sub: lang === 'bn' ? 'প্যাকিং ও ডেলিভ পেন্ডিং' : 'Ready to ship',
+                count: pipelineConfirmedCount,
+                pulse: false,
+              },
+              {
+                key: 'shipped',
+                label: lang === 'bn' ? 'শিপড' : 'Shipped',
+                sub: lang === 'bn' ? 'কুরিয়ারে আছে' : 'In transit',
+                count: pipelineShippedCount,
+                pulse: false,
+              },
+              {
+                key: 'delivered',
+                label: lang === 'bn' ? 'ডেলিভার্ড' : 'Delivered',
+                sub: lang === 'bn' ? 'সম্পন্ন অর্ডার' : 'Completed',
+                count: pipelineDeliveredCount,
+                pulse: false,
+              },
+            ].map((card) => {
+              const selected = activeTab === 'orders' && ordersStatusFilter === card.key;
+              return (
+                <button
+                  key={card.key}
+                  type="button"
+                  onClick={() => jumpToOrdersPipeline(card.key)}
+                  className={`atelier-panel dp-tactile-card px-4 py-3 text-left transition-all border ${
+                    selected
+                      ? 'border-dp-ink bg-dp-ink text-dp-on-dark'
+                      : card.pulse
+                        ? 'border-amber-400/80 bg-white'
+                        : 'border-dp-ink/12 bg-white hover:border-dp-accent/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`text-[10px] uppercase tracking-[0.16em] font-semibold ${
+                        selected ? 'text-dp-accent-dark' : 'text-dp-ink-soft'
+                      }`}
+                    >
+                      {card.label}
+                    </span>
+                    {card.pulse && !selected && (
+                      <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                    )}
+                  </div>
+                  <div
+                    className={`font-mono-num text-2xl font-bold mt-1 ${
+                      selected ? 'text-dp-on-dark' : 'text-dp-ink'
+                    }`}
+                  >
+                    {card.count}
+                  </div>
+                  <div
+                    className={`text-[10px] ${
+                      selected ? 'text-dp-on-dark/70' : 'text-dp-ink-soft'
+                    }`}
+                  >
+                    {card.sub}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
           {loadingDash ? (
             <div className="py-12 text-center text-xs text-dp-ink-soft atelier-panel">
               Loading DP Fashion Admin CMS...
             </div>
           ) : (
             <>
-              {/* TAB 1: ORDERS, CUSTOMERS & SUPPORT TICKETS */}
+              {/* TAB 01: ORDERS & INBOX */}
               {activeTab === 'orders' && (
                 <AdminOrdersSection
                   lang={lang}
@@ -2139,6 +2351,23 @@ export function AdminPortal({
                 />
               )}
 
+              {/* TAB 2: REVIEW & ACTION QUEUE (Tab #13 parity) */}
+              {activeTab === 'review' && (
+                <AdminReviewSection
+                  lang={lang}
+                  orders={orders}
+                  products={products}
+                  supportTickets={supportTickets}
+                  onOrderUpdate={handleOrderUpdate}
+                  onTicketStatus={handleTicketStatus}
+                  onOpenOrderInspector={(order) => {
+                    setInspectOrder(order);
+                    setActiveTab('orders');
+                  }}
+                  onError={setErrorMsg}
+                />
+              )}
+
               {/* TAB: CLIENTS & PURCHASE HISTORY (All Staff) */}
               {activeTab === 'clients' && (
                 <AdminClientsSection lang={lang} onError={setErrorMsg} />
@@ -2160,11 +2389,57 @@ export function AdminPortal({
                 />
               )}
 
-              {/* TAB 3: SITE & LOGO CMS */}
+              {/* TAB 04: SITE, LOGO & CMS (AppX v2.0 Boxes 01–07) */}
               {activeTab === 'cms' && cms && (
-                <div className="space-y-5">
+                <div className="space-y-4">
+                  {/* Sticky Page-Wise Sub-Nav (All + 01–07) */}
+                  <div className="sticky top-[72px] z-20 atelier-panel p-2 flex flex-wrap gap-1.5 bg-dp-paper-elevated/95 backdrop-blur-sm">
+                    {[
+                      { id: 'all', label: 'All (01–07)' },
+                      { id: 'global', label: '01 Global' },
+                      { id: 'home', label: '02 Home' },
+                      { id: 'about', label: '03 About' },
+                      { id: 'contact', label: '04 Contact & Policies' },
+                      { id: 'faq', label: '05 FAQ' },
+                      { id: 'layout', label: '06 Layout & Colors' },
+                      { id: 'typography', label: '07 Typography & Fonts' },
+                    ].map((sub) => {
+                      const active = cmsSubTab === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() =>
+                            setCmsSubTab(
+                              sub.id as
+                                | 'all'
+                                | 'global'
+                                | 'home'
+                                | 'about'
+                                | 'contact'
+                                | 'faq'
+                                | 'layout'
+                                | 'typography'
+                            )
+                          }
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                            active
+                              ? 'bg-dp-ink border-dp-ink text-dp-accent-dark font-semibold'
+                              : 'bg-white border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink hover:bg-dp-paper-muted'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   <form onSubmit={handleSaveCms} className="space-y-5">
-                    <div className="atelier-panel p-4 sm:p-5 space-y-4">
+                    <div
+                      className={`atelier-panel p-4 sm:p-5 space-y-4 ${
+                        cmsSubTab === 'all' || cmsSubTab === 'global' ? '' : 'hidden'
+                      }`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-3">
                         <div>
                           <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
@@ -2272,16 +2547,28 @@ export function AdminPortal({
                       </div>
                     </div>
 
-                    {/* Hero, Featured Section Copy & Shipping */}
-                    <div className="atelier-panel p-4 sm:p-5 space-y-4">
+                    {/* 02 Home: Hero Slideshow (3–5s), Hero Offer Badge (56–180px), Copy & Headings */}
+                    <div
+                      className={`atelier-panel p-4 sm:p-5 space-y-4 ${
+                        cmsSubTab === 'all' || cmsSubTab === 'home' ? '' : 'hidden'
+                      }`}
+                    >
                       <div className="border-b border-dp-ink/10 pb-2.5">
                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          02 · Storefront Hero, Sections &amp; Delivery
+                          02 · Home — Hero Slideshow, Offer Badge &amp; Section Copy
                         </div>
                         <h2 className="font-display text-lg font-semibold text-dp-ink">
-                          Hero, Headings, Story &amp; Delivery Rules
+                          Hero Showcase (3–5s Crossfade), Offer Badge &amp; Headings
                         </h2>
                       </div>
+                      <AdminHeroCmsPanel
+                        lang={lang}
+                        cms={cms}
+                        setCms={setCms}
+                        onUploadImage={uploadImageFile}
+                        onNotice={showNotice}
+                        onError={setErrorMsg}
+                      />
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                           <label className="block text-xs text-dp-ink-soft mb-1.5">
@@ -2579,10 +2866,10 @@ export function AdminPortal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-dp-ink/10">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-3 border-t border-dp-ink/10">
                         <div>
                           <label className="block text-xs text-dp-ink-soft mb-1.5">
-                            Dhaka Delivery (BDT)
+                            Zone 1: Dhaka Delivery (BDT)
                           </label>
                           <input
                             type="number"
@@ -2595,7 +2882,20 @@ export function AdminPortal({
                         </div>
                         <div>
                           <label className="block text-xs text-dp-ink-soft mb-1.5">
-                            Outside Dhaka (BDT)
+                            Zone 2: Sub-Dhaka (BDT)
+                          </label>
+                          <input
+                            type="number"
+                            value={cms.subDhakaDeliveryFee ?? 100}
+                            onChange={(e) =>
+                              setCms({ ...cms, subDhakaDeliveryFee: Number(e.target.value) })
+                            }
+                            className="atelier-input text-xs py-2 font-mono-num"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
+                            Zone 3: Outside Dhaka (BDT)
                           </label>
                           <input
                             type="number"
@@ -2622,14 +2922,331 @@ export function AdminPortal({
                       </div>
                     </div>
 
-                    {/* Social, Contact, Policy Pages & FAQ */}
-                    <div className="atelier-panel p-4 sm:p-5 space-y-4">
+                    {/* 03 About Page Box (AppX v2.1: 3A, 3B, 3C) */}
+                    <div
+                      className={`atelier-panel p-4 sm:p-5 space-y-5 ${
+                        cmsSubTab === 'all' || cmsSubTab === 'about' ? '' : 'hidden'
+                      }`}
+                    >
                       <div className="border-b border-dp-ink/10 pb-2.5">
                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          03 · Contact, Policies, Social &amp; FAQ
+                          03 · About Page Content (Subsections 3A–3C)
                         </div>
                         <h2 className="font-display text-lg font-semibold text-dp-ink">
-                          Contact Details, Shipping &amp; Return Policies, Social Links &amp; FAQ
+                          Brand Story &amp; Redesigned /about Showcase
+                        </h2>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
+                            Centered Story Intro (Bengali)
+                          </label>
+                          <textarea
+                            rows={4}
+                            value={cms.pages.aboutBn}
+                            onChange={(e) =>
+                              setCms({
+                                ...cms,
+                                pages: { ...cms.pages, aboutBn: e.target.value },
+                              })
+                            }
+                            className="atelier-input text-xs py-2"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
+                            Centered Story Intro (English)
+                          </label>
+                          <textarea
+                            rows={4}
+                            value={cms.pages.aboutEn}
+                            onChange={(e) =>
+                              setCms({
+                                ...cms,
+                                pages: { ...cms.pages, aboutEn: e.target.value },
+                              })
+                            }
+                            className="atelier-input text-xs py-2"
+                          />
+                        </div>
+                      </div>
+
+                      {/* 3A · Vision & Passion / Mission Boxes */}
+                      <div className="rounded-xl border border-dp-ink/12 bg-dp-paper-muted/40 p-4 space-y-3">
+                        <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
+                          3A · Vision &amp; Passion / Mission Boxes
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <input
+                            value={cms.pages.aboutVisionTitleBn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutVisionTitleBn: e.target.value } })
+                            }
+                            placeholder="Vision Title (BN) — আমাদের দৃষ্টিভঙ্গি"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <input
+                            value={cms.pages.aboutVisionTitleEn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutVisionTitleEn: e.target.value } })
+                            }
+                            placeholder="Vision Title (EN) — Our Vision"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <textarea
+                            rows={3}
+                            value={cms.pages.aboutVisionBn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutVisionBn: e.target.value } })
+                            }
+                            placeholder="Vision Body (BN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <textarea
+                            rows={3}
+                            value={cms.pages.aboutVisionEn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutVisionEn: e.target.value } })
+                            }
+                            placeholder="Vision Body (EN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <input
+                            value={cms.pages.aboutPassionTitleBn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutPassionTitleBn: e.target.value } })
+                            }
+                            placeholder="Passion & Mission Title (BN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <input
+                            value={cms.pages.aboutPassionTitleEn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutPassionTitleEn: e.target.value } })
+                            }
+                            placeholder="Passion & Mission Title (EN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <textarea
+                            rows={3}
+                            value={cms.pages.aboutPassionBn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutPassionBn: e.target.value } })
+                            }
+                            placeholder="Passion & Mission Body (BN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <textarea
+                            rows={3}
+                            value={cms.pages.aboutPassionEn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutPassionEn: e.target.value } })
+                            }
+                            placeholder="Passion & Mission Body (EN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                        </div>
+                      </div>
+
+                      {/* 3B · Group Photo Gallery & Showroom Highlight */}
+                      <div className="rounded-xl border border-dp-ink/12 bg-dp-paper-muted/40 p-4 space-y-3">
+                        <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
+                          3B · Group Photo Gallery &amp; Showroom Highlight
+                        </div>
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="text-xs text-dp-ink-soft">
+                              Group Photo Gallery URLs (one per line)
+                            </label>
+                            <label className="atelier-btn-secondary px-2.5 py-1 text-[11px] cursor-pointer inline-flex items-center gap-1">
+                              <Upload className="w-3 h-3 text-dp-accent-deep" />
+                              <span>Add Group Photo</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) {
+                                    void uploadImageFile(
+                                      f,
+                                      'site',
+                                      (url) =>
+                                        setCms({
+                                          ...cms,
+                                          pages: {
+                                            ...cms.pages,
+                                            aboutGroupGalleryUrls: [
+                                              ...(cms.pages.aboutGroupGalleryUrls || []),
+                                              url,
+                                            ],
+                                          },
+                                        }),
+                                      'site'
+                                    );
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <textarea
+                            rows={3}
+                            value={(cms.pages.aboutGroupGalleryUrls || []).join('\n')}
+                            onChange={(e) =>
+                              setCms({
+                                ...cms,
+                                pages: {
+                                  ...cms.pages,
+                                  aboutGroupGalleryUrls: e.target.value
+                                    .split('\n')
+                                    .map((line) => line.trim())
+                                    .filter(Boolean),
+                                },
+                              })
+                            }
+                            placeholder="https://.../group-photo-1.webp"
+                            className="atelier-input text-xs py-1.5 font-mono-num"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            value={cms.pages.aboutShowroomImageUrl || ''}
+                            onChange={(e) =>
+                              setCms({
+                                ...cms,
+                                pages: { ...cms.pages, aboutShowroomImageUrl: e.target.value },
+                              })
+                            }
+                            placeholder="Flagship Showroom Image URL"
+                            className="atelier-input text-xs py-1.5 font-mono-num flex-1 min-w-[220px]"
+                          />
+                          <label className="atelier-btn-secondary px-2.5 py-1.5 text-[11px] cursor-pointer inline-flex items-center gap-1 shrink-0">
+                            <Upload className="w-3 h-3 text-dp-accent-deep" />
+                            <span>Upload Showroom Photo</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                if (f) {
+                                  void uploadImageFile(
+                                    f,
+                                    'site',
+                                    (url) =>
+                                      setCms({
+                                        ...cms,
+                                        pages: { ...cms.pages, aboutShowroomImageUrl: url },
+                                      }),
+                                    'site'
+                                  );
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* 3C · Showroom Left & Right Side Copy */}
+                      <div className="rounded-xl border border-dp-ink/12 bg-dp-paper-muted/40 p-4 space-y-3">
+                        <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
+                          3C · Showroom Left &amp; Right Side Copy
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <input
+                            value={cms.pages.aboutShowroomLeftTitleBn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutShowroomLeftTitleBn: e.target.value } })
+                            }
+                            placeholder="Showroom Left Title (BN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <input
+                            value={cms.pages.aboutShowroomLeftTitleEn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutShowroomLeftTitleEn: e.target.value } })
+                            }
+                            placeholder="Showroom Left Title (EN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <textarea
+                            rows={2}
+                            value={cms.pages.aboutShowroomLeftBodyBn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutShowroomLeftBodyBn: e.target.value } })
+                            }
+                            placeholder="Showroom Left Body (BN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <textarea
+                            rows={2}
+                            value={cms.pages.aboutShowroomLeftBodyEn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutShowroomLeftBodyEn: e.target.value } })
+                            }
+                            placeholder="Showroom Left Body (EN)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <input
+                            value={cms.pages.aboutShowroomRightTitleBn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutShowroomRightTitleBn: e.target.value } })
+                            }
+                            placeholder="Showroom Right Title (BN) — ভিজিট ও যোগাযোগ"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <input
+                            value={cms.pages.aboutShowroomRightTitleEn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutShowroomRightTitleEn: e.target.value } })
+                            }
+                            placeholder="Showroom Right Title (EN) — Visit & Connect"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <textarea
+                            rows={2}
+                            value={cms.pages.aboutShowroomRightBodyBn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutShowroomRightBodyBn: e.target.value } })
+                            }
+                            placeholder="Showroom Right Intro (BN, optional)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                          <textarea
+                            rows={2}
+                            value={cms.pages.aboutShowroomRightBodyEn || ''}
+                            onChange={(e) =>
+                              setCms({ ...cms, pages: { ...cms.pages, aboutShowroomRightBodyEn: e.target.value } })
+                            }
+                            placeholder="Showroom Right Intro (EN, optional)"
+                            className="atelier-input text-xs py-1.5"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 04 Contact & Policies (and 05 FAQ inside) */}
+                    <div
+                      className={`atelier-panel p-4 sm:p-5 space-y-4 ${
+                        cmsSubTab === 'all' || cmsSubTab === 'contact' || cmsSubTab === 'faq'
+                          ? ''
+                          : 'hidden'
+                      }`}
+                    >
+                      <div className="border-b border-dp-ink/10 pb-2.5">
+                        <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
+                          {cmsSubTab === 'faq'
+                            ? '05 · Frequently Asked Questions (FAQ)'
+                            : '04 · Contact, Policies & Social Links'}
+                        </div>
+                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                          {cmsSubTab === 'faq'
+                            ? 'Bilingual FAQ Editor'
+                            : 'Contact Details, Shipping & Return Policies & Social Links'}
                         </h2>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2922,6 +3539,89 @@ export function AdminPortal({
                       </div>
                     </div>
 
+                    {/* 06 Layout & Colors */}
+                    <div
+                      className={`atelier-panel p-4 sm:p-5 space-y-4 ${
+                        cmsSubTab === 'all' || cmsSubTab === 'layout' ? '' : 'hidden'
+                      }`}
+                    >
+                      <div className="border-b border-dp-ink/10 pb-2.5">
+                        <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
+                          06 · Layout &amp; Semantic Theme Tokens
+                        </div>
+                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                          Storefront Layout Preset &amp; Brand Color Architecture
+                        </h2>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        {(
+                          [
+                            {
+                              id: 'editorial',
+                              title: 'Editorial Atelier',
+                              desc: 'Signature balanced split hero with rotating crest stamp.',
+                            },
+                            {
+                              id: 'minimal',
+                              title: 'Minimal Gallery',
+                              desc: 'Extra airy whitespace prioritizing fabric photography.',
+                            },
+                            {
+                              id: 'atelier',
+                              title: 'Heritage Loom',
+                              desc: 'Compact editorial density for high-volume seasonal drops.',
+                            },
+                          ] as const
+                        ).map((preset) => {
+                          const selected = (cms.layoutVersion || 'editorial') === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setCms({ ...cms, layoutVersion: preset.id })}
+                              className={`p-3.5 rounded-lg border text-left transition-colors ${
+                                selected
+                                  ? 'bg-dp-ink text-dp-on-dark border-dp-ink'
+                                  : 'bg-dp-paper-muted/60 text-dp-ink border-dp-ink/12 hover:border-dp-accent'
+                              }`}
+                            >
+                              <div className="text-xs font-semibold">{preset.title}</div>
+                              <div
+                                className={`text-[11px] mt-1 ${
+                                  selected ? 'text-dp-on-dark/75' : 'text-dp-ink-soft'
+                                }`}
+                              >
+                                {preset.desc}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 07 Typography & Custom Fonts */}
+                    <div
+                      className={`atelier-panel p-4 sm:p-5 space-y-4 ${
+                        cmsSubTab === 'all' || cmsSubTab === 'typography' ? '' : 'hidden'
+                      }`}
+                    >
+                      <div className="border-b border-dp-ink/10 pb-2.5">
+                        <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
+                          07 · Typography &amp; Custom Fonts
+                        </div>
+                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                          Custom Font Importer (.woff2 / .woff / .ttf / .otf, ≤ 2 MB)
+                        </h2>
+                      </div>
+                      <AdminFontImporterCard
+                        lang={lang}
+                        cms={cms}
+                        setCms={setCms}
+                        onNotice={showNotice}
+                        onError={setErrorMsg}
+                      />
+                    </div>
+
                     <div className="atelier-panel p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
                       <input
                         value={cmsSnapshotLabel}
@@ -2996,9 +3696,128 @@ export function AdminPortal({
                 </div>
               )}
 
-              {/* TAB 4: HIERARCHICAL CATEGORIES & MULTI-VARIANT PRODUCTS */}
+              {/* TAB 05: CATEGORIES & PRODUCTS (AppX v2.0 3-Step Progressive Box Flow) */}
               {activeTab === 'catalog' && (
                 <div className="space-y-5">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="atelier-panel dp-tactile-card p-3.5 space-y-2 border-dp-accent/35">
+                      <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
+                        01 · Main Category Box
+                      </div>
+                      <select
+                        aria-label="Filter by main category"
+                        value={catalogParentFilter}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setCatalogParentFilter(next);
+                          setCatalogSubFilter('');
+                          if (next) setProdCatId(next);
+                        }}
+                        className="atelier-input text-xs py-1.5"
+                      >
+                        <option value="">All Main Categories ({topLevelCategories.length})</option>
+                        {topLevelCategories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.nameBn} / {c.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="atelier-panel dp-tactile-card p-3.5 space-y-2 border-dp-accent/35">
+                      <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
+                        02 · Subcategory Box
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          aria-label="Filter by subcategory"
+                          value={catalogSubFilter}
+                          disabled={!catalogParentFilter}
+                          onChange={(e) => {
+                            const next = e.target.value;
+                            setCatalogSubFilter(next);
+                            if (next) setProdSubcategoryId(next);
+                          }}
+                          className="atelier-input text-xs py-1.5 disabled:opacity-50 flex-1"
+                        >
+                          <option value="">
+                            {catalogParentFilter ? 'All Subcategories' : 'Select Step 01 First'}
+                          </option>
+                          {categories
+                            .filter((c) => c.parentId === catalogParentFilter)
+                            .map((sc) => (
+                              <option key={sc.id} value={sc.id}>
+                                {sc.nameBn} / {sc.nameEn}
+                              </option>
+                            ))}
+                        </select>
+                        {catalogSubFilter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = categories.find((c) => c.id === catalogSubFilter);
+                              if (target) void handleDeleteCategory(target);
+                            }}
+                            title={lang === 'bn' ? 'সাব মুছুন' : 'Delete Subcategory'}
+                            aria-label="Delete Subcategory"
+                            className="p-2 rounded-md border border-red-200 text-red-600 hover:bg-red-50 shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="atelier-panel dp-tactile-card p-3.5 space-y-2 border-dp-accent/35">
+                      <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
+                        03 · Scoped Product Editor
+                      </div>
+                      <div className="text-xs text-dp-ink-soft">
+                        Showing{' '}
+                        <span className="font-mono-num font-semibold text-dp-ink">
+                          {
+                            products.filter((p) => {
+                              if (catalogSubFilter) return p.subcategoryId === catalogSubFilter;
+                              if (catalogParentFilter) return p.categoryId === catalogParentFilter;
+                              return true;
+                            }).length
+                          }
+                        </span>{' '}
+                        of {products.length} products
+                        {(catalogParentFilter || catalogSubFilter) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCatalogParentFilter('');
+                              setCatalogSubFilter('');
+                            }}
+                            className="ml-2 underline text-dp-accent-deep"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                      {catalogSubFilter && (() => {
+                        const subObj = categories.find((c) => c.id === catalogSubFilter);
+                        if (!subObj) return null;
+                        const subProdCount = products.filter(
+                          (p) => p.subcategoryId === catalogSubFilter
+                        ).length;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCategory(subObj)}
+                            className="w-full px-2.5 py-1.5 rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>
+                              {lang === 'bn'
+                                ? `সাব মুছুন (${subProdCount})`
+                                : `Delete Subcategory & All ${subProdCount} Products`}
+                            </span>
+                          </button>
+                        );
+                      })()}
+                    </div>
+                  </div>
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                     <form
                       onSubmit={editingCat ? handleSaveEditedCategory : handleCreateCategory}
@@ -3399,7 +4218,8 @@ export function AdminPortal({
                         />
                         <input
                           type="number"
-                          placeholder="Compare Price"
+                          placeholder="Compare Price / Regular (Optional)"
+                          title="Compare Price / Regular (Optional)"
                           value={prodComparePrice}
                           onChange={(e) => setProdComparePrice(e.target.value)}
                           className="atelier-input text-xs py-2 font-mono-num"
@@ -3600,7 +4420,13 @@ export function AdminPortal({
                         Catalog Inventory ({products.length})
                       </h2>
                       <div className="space-y-3 max-h-[700px] overflow-y-auto pr-1">
-                        {products.map((p) => {
+                        {products
+                          .filter((p) => {
+                            if (catalogSubFilter) return p.subcategoryId === catalogSubFilter;
+                            if (catalogParentFilter) return p.categoryId === catalogParentFilter;
+                            return true;
+                          })
+                          .map((p) => {
                           const subcat = p.subcategoryId
                             ? categories.find((c) => c.id === p.subcategoryId)
                             : undefined;
@@ -3785,6 +4611,65 @@ export function AdminPortal({
           )}
         </div>
       </div>
+      {/* In-App Seasonal Cascade Delete Confirmation Modal (Zero window.confirm) */}
+      {cascadeDeleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cascade-delete-title"
+          onClick={() => {
+            if (!cascadeDeleting) setCascadeDeleteTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md atelier-panel bg-white p-5 sm:p-6 space-y-4 shadow-2xl border-red-300"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 id="cascade-delete-title" className="font-display text-lg font-semibold text-dp-ink">
+                  Delete Category: {cascadeDeleteTarget.nameEn}
+                </h3>
+                <p className="text-xs text-dp-ink-soft leading-relaxed">
+                  Choose standard delete (empty category only) or{' '}
+                  <span className="font-semibold text-red-700">Seasonal Cascade Delete</span> to
+                  permanently remove this category, its subcategories, and all linked products.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-dp-ink/10">
+              <button
+                type="button"
+                disabled={cascadeDeleting}
+                onClick={() => setCascadeDeleteTarget(null)}
+                className="atelier-btn-secondary px-3.5 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={cascadeDeleting}
+                onClick={() => void handleConfirmDeleteCategory(false)}
+                className="atelier-btn-secondary px-3.5 py-2 text-xs border-amber-300 text-amber-800"
+              >
+                {cascadeDeleting ? 'Deleting...' : 'Delete Empty Only'}
+              </button>
+              <button
+                type="button"
+                disabled={cascadeDeleting}
+                onClick={() => void handleConfirmDeleteCategory(true)}
+                className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {cascadeDeleting ? 'Removing...' : 'Cascade Permanent Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

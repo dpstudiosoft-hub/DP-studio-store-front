@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  BellRing,
   ChevronDown,
   ChevronRight,
   Download,
   RefreshCw,
   Search,
+  Send,
   Server,
 } from 'lucide-react';
 import type {
@@ -18,11 +20,31 @@ import type {
   SystemLogsResponse,
 } from '../../lib/commerce';
 import { buildSystemLogsCsv, triggerCsvDownload } from '../../lib/csvExport';
-import { fetchAdminSystemLogs } from '../../lib/supabaseService';
+import { toReadableErrorMessage } from '../../lib/readableError';
+import { fetchAdminSystemLogs, getActiveBearerToken } from '../../lib/supabaseService';
 
 interface AdminSystemLogsSectionProps {
   lang: Language;
   onError?: (msg: string) => void;
+}
+
+interface SmsLogItem {
+  id: string;
+  order_number?: string | null;
+  template?: string | null;
+  recipient?: string | null;
+  provider?: string | null;
+  status?: string | null;
+  last_error?: string | null;
+  created_at?: string | null;
+}
+
+interface DispatchResult {
+  channel?: string;
+  status?: string;
+  provider?: string;
+  error?: string;
+  skipped?: boolean;
 }
 
 const CATEGORY_CHIPS: Array<{ id: SystemLogCategory | 'all'; labelEn: string; labelBn: string }> = [
@@ -56,6 +78,36 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
   const [search, setSearch] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
+  // Notification Test Dispatcher state (AppX v2.0 Tab 13)
+  const [testChannel, setTestChannel] = useState<'all' | 'sms' | 'telegram' | 'whatsapp'>('all');
+  const [testRecipient, setTestRecipient] = useState('');
+  const [testMessage, setTestMessage] = useState('');
+  const [testingDispatch, setTestingDispatch] = useState(false);
+  const [dispatchResults, setDispatchResults] = useState<DispatchResult[] | null>(null);
+  const [dispatchError, setDispatchError] = useState('');
+
+  // SMS Logs summary
+  const [smsLogs, setSmsLogs] = useState<SmsLogItem[]>([]);
+  const [loadingSmsLogs, setLoadingSmsLogs] = useState(false);
+
+  const loadSmsLogs = useCallback(async () => {
+    setLoadingSmsLogs(true);
+    try {
+      const token = await getActiveBearerToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/sms-logs?limit=20', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const payload = (await res.json().catch(() => ({}))) as { logs?: SmsLogItem[] };
+      setSmsLogs(Array.isArray(payload.logs) ? payload.logs : []);
+    } catch {
+      // Optional table if migration pending
+    } finally {
+      setLoadingSmsLogs(false);
+    }
+  }, []);
+
   const loadLogs = useCallback(
     async (cat: SystemLogCategory | 'all') => {
       setLoading(true);
@@ -64,7 +116,7 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
         const res = await fetchAdminSystemLogs({ limit: 150, category: cat });
         setData(res);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to load system logs.';
+        const msg = toReadableErrorMessage(err, 'Unable to load system logs.');
         setError(msg);
         if (onError) onError(msg);
       } finally {
@@ -77,6 +129,44 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
   useEffect(() => {
     void loadLogs(category);
   }, [category, loadLogs]);
+
+  useEffect(() => {
+    void loadSmsLogs();
+  }, [loadSmsLogs]);
+
+  const handleDispatchTest = async (e: FormEvent) => {
+    e.preventDefault();
+    setTestingDispatch(true);
+    setDispatchError('');
+    setDispatchResults(null);
+    try {
+      const token = await getActiveBearerToken();
+      if (!token) throw new Error('Super Admin authentication required.');
+      const res = await fetch('/api/admin/notifications/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          channel: testChannel,
+          recipient: testRecipient.trim() || undefined,
+          message: testMessage.trim() || undefined,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        results?: DispatchResult[];
+      };
+      if (!res.ok) throw new Error(payload.error || 'Notification test dispatch failed.');
+      setDispatchResults(Array.isArray(payload.results) ? payload.results : []);
+      void loadSmsLogs();
+    } catch (err) {
+      setDispatchError(toReadableErrorMessage(err, 'Unable to send notification test.'));
+    } finally {
+      setTestingDispatch(false);
+    }
+  };
 
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -154,6 +244,156 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
           >
             {summary.warningsOrErrors}
           </div>
+        </div>
+      </div>
+
+      {/* Notification Test Dispatcher & SMS Logs (AppX v2.0 Tab 13) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        <form
+          onSubmit={handleDispatchTest}
+          className="xl:col-span-7 atelier-panel dp-tactile-panel p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-dp-ink/10 pb-2">
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-semibold flex items-center gap-1.5">
+                <BellRing className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'অ্যালার্ট টেস্ট ডিসপ্যাচার' : 'Notification Test Dispatcher'}</span>
+              </div>
+              <p className="text-[11px] text-dp-ink-soft">
+                {lang === 'bn'
+                  ? 'SMS, Telegram অথবা WhatsApp কনফিগারেশন সরাসরি টেস্ট করুন।'
+                  : 'Verify live SMS, Telegram Bot, and WhatsApp alert channels.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <select
+              aria-label="Notification channel"
+              value={testChannel}
+              onChange={(e) =>
+                setTestChannel(e.target.value as 'all' | 'sms' | 'telegram' | 'whatsapp')
+              }
+              className="atelier-input text-xs py-1.5"
+            >
+              <option value="all">All Channels</option>
+              <option value="sms">SMS Only</option>
+              <option value="telegram">Telegram Bot</option>
+              <option value="whatsapp">WhatsApp</option>
+            </select>
+            <input
+              value={testRecipient}
+              onChange={(e) => setTestRecipient(e.target.value)}
+              placeholder="Optional recipient / chat ID"
+              className="atelier-input text-xs py-1.5 font-mono-num"
+            />
+            <input
+              value={testMessage}
+              onChange={(e) => setTestMessage(e.target.value)}
+              placeholder="Optional test message..."
+              className="atelier-input text-xs py-1.5"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-dp-ink-soft">
+              Uses server secrets only — unconfigured channels honestly report{' '}
+              <code className="font-mono-num">skipped</code>.
+            </span>
+            <button
+              type="submit"
+              disabled={testingDispatch}
+              className="atelier-btn-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{testingDispatch ? 'Sending...' : 'Send Test Alert'}</span>
+            </button>
+          </div>
+
+          {dispatchError && (
+            <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700">
+              {dispatchError}
+            </div>
+          )}
+
+          {dispatchResults && (
+            <div className="space-y-1.5 pt-1">
+              {dispatchResults.map((r, i) => (
+                <div
+                  key={`${r.channel || 'ch'}-${i}`}
+                  className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded border text-[11px] font-mono-num ${
+                    r.status === 'sent'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : r.status === 'skipped' || r.skipped
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-red-50 border-red-200 text-red-700'
+                  }`}
+                >
+                  <span className="uppercase font-semibold">
+                    {r.channel || 'channel'} {r.provider ? `(${r.provider})` : ''}
+                  </span>
+                  <span>
+                    {r.status || (r.skipped ? 'skipped' : 'done')}
+                    {r.error ? ` — ${r.error}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </form>
+
+        <div className="xl:col-span-5 atelier-panel dp-tactile-panel p-4 space-y-2.5">
+          <div className="flex items-center justify-between border-b border-dp-ink/10 pb-2">
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-semibold">
+                SMS Delivery Logs ({smsLogs.length})
+              </div>
+              <p className="text-[11px] text-dp-ink-soft">Recent outbound SMS dispatch records</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadSmsLogs()}
+              disabled={loadingSmsLogs}
+              className="atelier-btn-secondary px-2 py-1 text-[11px] inline-flex items-center gap-1"
+            >
+              <RefreshCw className={`w-3 h-3 ${loadingSmsLogs ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+          {smsLogs.length === 0 ? (
+            <p className="text-[11px] text-dp-ink-soft py-4 text-center">
+              No SMS logs recorded yet.
+            </p>
+          ) : (
+            <div className="space-y-1.5 max-h-[168px] overflow-y-auto pr-1 text-[11px]">
+              {smsLogs.map((row) => (
+                <div
+                  key={row.id}
+                  className="p-2 rounded border border-dp-ink/10 bg-white flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono-num font-semibold text-dp-ink truncate">
+                      {row.recipient || '—'} · {row.template || 'alert'}
+                    </div>
+                    <div className="text-[10px] text-dp-ink-soft font-mono-num truncate">
+                      {row.provider || 'sms'} {row.order_number ? `· ${row.order_number}` : ''}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-1.5 py-0.5 rounded border text-[10px] uppercase font-semibold shrink-0 ${
+                      row.status === 'sent'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : row.status === 'skipped'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-red-50 text-red-700 border-red-200'
+                    }`}
+                  >
+                    {row.status || 'logged'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

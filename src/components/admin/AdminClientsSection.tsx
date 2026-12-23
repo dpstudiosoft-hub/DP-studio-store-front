@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Download,
@@ -15,9 +16,18 @@ import {
   type Language,
 } from '../../lib/commerce';
 import { buildClientsHistoryCsv, triggerCsvDownload } from '../../lib/csvExport';
-import { fetchAdminClientsHistory } from '../../lib/supabaseService';
+import { toReadableErrorMessage } from '../../lib/readableError';
+import { fetchAdminClientsHistory, getActiveBearerToken } from '../../lib/supabaseService';
 
 type ClientSortKey = 'recent' | 'spend' | 'orders';
+type RiskFlagValue = 'green' | 'yellow' | 'red';
+
+interface RiskFlagRow {
+  customerKey: string;
+  flag: RiskFlagValue;
+  note: string;
+  updatedAt: string;
+}
 
 interface AdminClientsSectionProps {
   lang: Language;
@@ -31,14 +41,40 @@ function formatDateShort(iso: string | null): string {
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function getClientRiskKey(client: ClientHistoryRecord): string {
+  return (client.normalizedPhone || client.email || client.id || '').trim().toLowerCase();
+}
+
 export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps) {
   const [data, setData] = useState<ClientsHistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [sortBy, setSortBy] = useState<ClientSortKey>('recent');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [riskFlags, setRiskFlags] = useState<Record<string, RiskFlagRow>>({});
+  const [savingFlagKey, setSavingFlagKey] = useState<string | null>(null);
+
+  const loadRiskFlags = useCallback(async () => {
+    try {
+      const token = await getActiveBearerToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/customers/risk-flag', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const payload = (await res.json().catch(() => ({}))) as { flags?: RiskFlagRow[] };
+      const map: Record<string, RiskFlagRow> = {};
+      for (const f of payload.flags || []) {
+        if (f.customerKey) map[f.customerKey.toLowerCase()] = f;
+      }
+      setRiskFlags(map);
+    } catch {
+      // Risk flag table may be pending migration; keep UI responsive
+    }
+  }, []);
 
   const loadClients = useCallback(
     async (query: string) => {
@@ -48,7 +84,7 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
         const res = await fetchAdminClientsHistory({ search: query });
         setData(res);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to load client directory.';
+        const msg = toReadableErrorMessage(err, 'Unable to load client directory.');
         setError(msg);
         if (onError) onError(msg);
       } finally {
@@ -60,7 +96,55 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
 
   useEffect(() => {
     void loadClients(appliedSearch);
-  }, [appliedSearch, loadClients]);
+    void loadRiskFlags();
+  }, [appliedSearch, loadClients, loadRiskFlags]);
+
+  const handleSetRiskFlag = async (client: ClientHistoryRecord, flag: RiskFlagValue) => {
+    const customerKey = getClientRiskKey(client);
+    if (!customerKey) return;
+    setSavingFlagKey(customerKey);
+    setError('');
+    setNotice('');
+    try {
+      const token = await getActiveBearerToken();
+      if (!token) throw new Error('Admin authentication required.');
+      const res = await fetch('/api/admin/customers/risk-flag', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          customerKey,
+          flag,
+          note:
+            flag === 'red'
+              ? 'Flagged Red from Clients & Purchase History'
+              : 'Marked Green (Safe) from Clients & Purchase History',
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as { error?: string; updatedAt?: string };
+      if (!res.ok) throw new Error(payload.error || 'Failed to update customer risk flag.');
+      setRiskFlags((prev) => ({
+        ...prev,
+        [customerKey]: {
+          customerKey,
+          flag,
+          note: '',
+          updatedAt: payload.updatedAt || new Date().toISOString(),
+        },
+      }));
+      setNotice(
+        `${client.name} marked ${flag.toUpperCase()} (${flag === 'red' ? 'orders routed to Review & Action' : 'normal checkout queue'}).`
+      );
+    } catch (err) {
+      const msg = toReadableErrorMessage(err, 'Could not update risk flag.');
+      setError(msg);
+      if (onError) onError(msg);
+    } finally {
+      setSavingFlagKey(null);
+    }
+  };
 
   const sortedClients = useMemo<ClientHistoryRecord[]>(() => {
     const list = [...(data?.clients || [])];
@@ -162,7 +246,7 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
           <div>
             <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'ক্লায়েন্ট ডিরেক্টরি' : 'Unified Client Directory'}</span>
+              <span>{lang === 'bn' ? 'ক্লায়েন্ট ডিরেক্টরি ও রিস্ক ফ্ল্যাগ' : 'Unified Client Directory & Risk Flags'}</span>
             </div>
             <h2 className="font-display text-lg font-semibold text-dp-ink">
               {lang === 'bn'
@@ -209,7 +293,10 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
 
             <button
               type="button"
-              onClick={() => void loadClients(appliedSearch)}
+              onClick={() => {
+                void loadClients(appliedSearch);
+                void loadRiskFlags();
+              }}
               disabled={loading}
               className="atelier-btn-secondary px-2.5 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
             >
@@ -228,6 +315,12 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
             </button>
           </div>
         </div>
+
+        {notice && (
+          <div className="p-2.5 rounded-lg bg-dp-accent/15 border border-dp-accent-deep/35 text-xs text-dp-ink">
+            {notice}
+          </div>
+        )}
 
         {error && (
           <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
@@ -252,10 +345,30 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
           <div className="space-y-2.5 max-h-[620px] overflow-y-auto pr-1">
             {sortedClients.map((client) => {
               const isExpanded = Boolean(expandedIds[client.id]);
+              const riskKey = getClientRiskKey(client);
+              const savedFlag = riskFlags[riskKey]?.flag;
+              const unsuccessfulCount =
+                client.cancelledCount ??
+                client.orders.filter(
+                  (o) => o.status === 'cancelled' || o.paymentVerificationStatus === 'failed'
+                ).length;
+              const successfulCount = Math.max(0, client.orderCount - unsuccessfulCount);
+              const autoYellow =
+                client.autoRiskFlag === 'yellow' || unsuccessfulCount >= 2;
+              const effectiveFlag: RiskFlagValue =
+                savedFlag || (autoYellow ? 'yellow' : 'green');
+              const isBusyFlag = savingFlagKey === riskKey;
+
               return (
                 <div
                   key={client.id}
-                  className="dp-tactile-card rounded-lg border border-dp-ink/10 bg-white overflow-hidden"
+                  className={`dp-tactile-card rounded-lg border bg-white overflow-hidden ${
+                    effectiveFlag === 'red'
+                      ? 'border-red-300'
+                      : effectiveFlag === 'yellow'
+                        ? 'border-amber-300'
+                        : 'border-dp-ink/10'
+                  }`}
                 >
                   <button
                     type="button"
@@ -285,6 +398,22 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
                           >
                             {client.isRegistered ? 'Registered' : 'Guest'}
                           </span>
+                          {effectiveFlag === 'red' && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-red-50 text-red-700 border-red-300 uppercase">
+                              Red Risk
+                            </span>
+                          )}
+                          {autoYellow && effectiveFlag !== 'red' && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-300">
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>Yellow Warn ({unsuccessfulCount} returned/failed)</span>
+                            </span>
+                          )}
+                          {savedFlag === 'green' && !autoYellow && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                              Verified Safe
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-dp-ink-soft font-mono-num truncate">
                           {client.phone || '—'}
@@ -294,12 +423,24 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-4 text-right font-mono-num text-xs shrink-0">
+                    <div className="grid grid-cols-4 gap-3 sm:gap-4 text-right font-mono-num text-xs shrink-0">
                       <div>
                         <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">
-                          Orders
+                          Success
                         </div>
-                        <div className="font-semibold text-dp-ink">{client.orderCount}</div>
+                        <div className="font-semibold text-emerald-700">{successfulCount}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">
+                          Returned
+                        </div>
+                        <div
+                          className={`font-semibold ${
+                            unsuccessfulCount > 0 ? 'text-red-600' : 'text-dp-ink-soft'
+                          }`}
+                        >
+                          {unsuccessfulCount}
+                        </div>
                       </div>
                       <div>
                         <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft">
@@ -318,6 +459,37 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
                     </div>
                   </button>
 
+                  {/* Manual Red / Green Risk Flag Checkboxes (AppX v2.0 Tab 12) */}
+                  <div className="border-t border-dp-ink/10 bg-dp-paper-muted/35 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-dp-ink-soft">
+                      {lang === 'bn'
+                        ? 'ম্যানুয়াল কাস্টমার রিস্ক ফ্ল্যাগ:'
+                        : 'Manual Risk Flag:'}
+                    </span>
+                    <div className="flex items-center gap-4">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-emerald-800 font-medium">
+                        <input
+                          type="checkbox"
+                          disabled={isBusyFlag || !riskKey}
+                          checked={savedFlag === 'green'}
+                          onChange={() => void handleSetRiskFlag(client, 'green')}
+                          className="accent-emerald-600 w-3.5 h-3.5"
+                        />
+                        <span>Green (Safe)</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-red-700 font-medium">
+                        <input
+                          type="checkbox"
+                          disabled={isBusyFlag || !riskKey}
+                          checked={savedFlag === 'red'}
+                          onChange={() => void handleSetRiskFlag(client, 'red')}
+                          className="accent-red-600 w-3.5 h-3.5"
+                        />
+                        <span>Red (Isolate to Review)</span>
+                      </label>
+                    </div>
+                  </div>
+
                   {isExpanded && (
                     <div className="border-t border-dp-ink/10 bg-dp-paper-muted/40 px-4 py-3 space-y-3 text-xs">
                       <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-dp-ink-soft">
@@ -332,6 +504,10 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
                         <div>
                           <span className="font-semibold text-dp-ink">Last Order:</span>{' '}
                           {formatDateShort(client.lastOrderAt)}
+                        </div>
+                        <div>
+                          <span className="font-semibold text-dp-ink">Orders:</span>{' '}
+                          {client.orderCount} ({successfulCount} ok / {unsuccessfulCount} cancelled or failed)
                         </div>
                       </div>
 

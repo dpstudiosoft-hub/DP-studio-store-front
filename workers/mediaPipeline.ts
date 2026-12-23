@@ -9,12 +9,93 @@ import {
 } from './supabaseAuth';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const ALLOWED_FOLDERS = new Set(['products', 'categories', 'site', 'promos']);
+const MAX_FONT_BYTES = 2 * 1024 * 1024;
+const ALLOWED_FOLDERS = new Set(['products', 'categories', 'site', 'promos', 'fonts']);
 
 export interface ParsedImageSignature {
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
   width: number;
   height: number;
+}
+
+export interface ParsedFontSignature {
+  mimeType: 'font/woff2' | 'font/woff' | 'font/ttf' | 'font/otf';
+  ext: 'woff2' | 'woff' | 'ttf' | 'otf';
+}
+
+export function detectFontSignature(bytes: Uint8Array): ParsedFontSignature | null {
+  if (!bytes || bytes.length < 4 || bytes.length > MAX_FONT_BYTES) return null;
+  const headText = new TextDecoder('utf-8', { fatal: false })
+    .decode(bytes.subarray(0, Math.min(128, bytes.length)))
+    .trimStart()
+    .toLowerCase();
+  if (
+    headText.startsWith('<svg') ||
+    headText.startsWith('<?xml') ||
+    headText.startsWith('<html') ||
+    headText.includes('<script')
+  ) {
+    return null;
+  }
+  const b0 = bytes[0];
+  const b1 = bytes[1];
+  const b2 = bytes[2];
+  const b3 = bytes[3];
+  // wOF2 -> WOFF2
+  if (b0 === 0x77 && b1 === 0x4f && b2 === 0x46 && b3 === 0x32) {
+    return { mimeType: 'font/woff2', ext: 'woff2' };
+  }
+  // wOFF -> WOFF
+  if (b0 === 0x77 && b1 === 0x4f && b2 === 0x46 && b3 === 0x46) {
+    return { mimeType: 'font/woff', ext: 'woff' };
+  }
+  // OTTO -> OpenType (OTF)
+  if (b0 === 0x4f && b1 === 0x54 && b2 === 0x54 && b3 === 0x4f) {
+    return { mimeType: 'font/otf', ext: 'otf' };
+  }
+  // 00 01 00 00 or 'true' -> TrueType (TTF)
+  if (
+    (b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) ||
+    (b0 === 0x74 && b1 === 0x72 && b2 === 0x75 && b3 === 0x65)
+  ) {
+    return { mimeType: 'font/ttf', ext: 'ttf' };
+  }
+  return null;
+}
+
+async function ensureStorageBucketExists(
+  bucketId: string,
+  isPublic: boolean,
+  env: WorkerEnv
+): Promise<boolean> {
+  const supabaseBase = (env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!supabaseBase || !serviceKey) return false;
+  try {
+    const res = await fetchWithTimeout(
+      `${supabaseBase}/storage/v1/bucket`,
+      {
+        method: 'POST',
+        headers: buildSupabaseKeyHeaders(serviceKey, {
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({
+          id: bucketId,
+          name: bucketId,
+          public: isPublic,
+        }),
+      },
+      8000
+    );
+    return res.ok || res.status === 409;
+  } catch {
+    return false;
+  }
+}
+
+function isBucketMissingError(status: number, errText: string): boolean {
+  const lower = (errText || '').toLowerCase();
+  return status === 404 || lower.includes('bucket not found') || lower.includes('does not exist');
 }
 
 function readUint24LE(bytes: Uint8Array, offset: number): number {
@@ -165,49 +246,97 @@ export async function handleAdminMediaUpload(
 
   const rawFolder = String(form.get('folder') || 'products').trim().toLowerCase();
   const folder = ALLOWED_FOLDERS.has(rawFolder) ? rawFolder : 'products';
+  const maxBytes = folder === 'fonts' ? MAX_FONT_BYTES : MAX_IMAGE_BYTES;
 
-  if (fileVal.size <= 0 || fileVal.size > MAX_IMAGE_BYTES) {
+  if (fileVal.size <= 0 || fileVal.size > maxBytes) {
     return Response.json(
-      { error: 'File must be between 1 byte and 5 MB.' },
+      {
+        error:
+          folder === 'fonts'
+            ? 'Font file must be between 1 byte and 2 MB.'
+            : 'File must be between 1 byte and 5 MB.',
+      },
       { status: 400 }
     );
   }
 
   const bytes = new Uint8Array(await fileVal.arrayBuffer());
-  const sig = detectImageSignatureAndDimensions(bytes);
-  if (!sig) {
-    return Response.json(
-      { error: 'Invalid or spoofed image file. Only verified PNG, JPEG, and WebP images are accepted.' },
-      { status: 400 }
-    );
+  let mimeType = '';
+  let ext = '';
+  let width: number | null = null;
+  let height: number | null = null;
+
+  if (folder === 'fonts') {
+    const fontSig = detectFontSignature(bytes);
+    if (!fontSig) {
+      return Response.json(
+        {
+          error:
+            'Invalid or unsupported font file. Only verified .woff2, .woff, .ttf, and .otf files are accepted.',
+        },
+        { status: 400 }
+      );
+    }
+    mimeType = fontSig.mimeType;
+    ext = fontSig.ext;
+  } else {
+    const sig = detectImageSignatureAndDimensions(bytes);
+    if (!sig) {
+      return Response.json(
+        {
+          error:
+            'Invalid or spoofed image file. Only verified PNG, JPEG, and WebP images are accepted.',
+        },
+        { status: 400 }
+      );
+    }
+    mimeType = sig.mimeType;
+    ext = sig.mimeType === 'image/png' ? 'png' : sig.mimeType === 'image/webp' ? 'webp' : 'jpg';
+    width = sig.width;
+    height = sig.height;
   }
 
-  const ext = sig.mimeType === 'image/png' ? 'png' : sig.mimeType === 'image/webp' ? 'webp' : 'jpg';
-  const safeBase = fileVal.name
-    .replace(/\.[^.]+$/, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/(^-|-$)/g, '')
-    .slice(0, 48) || 'asset';
+  const safeBase =
+    fileVal.name
+      .replace(/\.[^.]+$/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 48) || 'asset';
   const objectPath = `${folder}/${Date.now()}-${safeBase}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
 
   const supabaseBase = (env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  const uploadRes = await fetchWithTimeout(
-    `${supabaseBase}/storage/v1/object/fuglu-media/${objectPath}`,
-    {
-      method: 'POST',
-      headers: buildSupabaseKeyHeaders(serviceKey, {
-        'Content-Type': sig.mimeType,
-        'x-upsert': 'true',
-      }),
-      body: bytes,
-    },
-    15000
-  );
+  const attemptUpload = () =>
+    fetchWithTimeout(
+      `${supabaseBase}/storage/v1/object/fuglu-media/${objectPath}`,
+      {
+        method: 'POST',
+        headers: buildSupabaseKeyHeaders(serviceKey, {
+          'Content-Type': mimeType,
+          'x-upsert': 'true',
+        }),
+        body: bytes,
+      },
+      15000
+    );
+
+  let uploadRes = await attemptUpload();
+  let errText = '';
+  if (!uploadRes.ok) {
+    errText = await uploadRes.text().catch(() => '');
+    if (isBucketMissingError(uploadRes.status, errText)) {
+      const created = await ensureStorageBucketExists('fuglu-media', true, env);
+      if (created) {
+        uploadRes = await attemptUpload();
+        if (!uploadRes.ok) {
+          errText = await uploadRes.text().catch(() => '');
+        }
+      }
+    }
+  }
 
   if (!uploadRes.ok) {
-    const errText = await uploadRes.text().catch(() => '');
     return Response.json(
       { error: `Supabase Storage upload failed: ${errText.slice(0, 200) || uploadRes.status}` },
       { status: 502 }
@@ -222,10 +351,10 @@ export async function handleAdminMediaUpload(
       bucket: 'fuglu-media',
       object_path: objectPath,
       public_url: publicUrl,
-      mime_type: sig.mimeType,
+      mime_type: mimeType,
       size_bytes: bytes.length,
-      width: sig.width,
-      height: sig.height,
+      width,
+      height,
       uploaded_by: user.uid,
       created_at: new Date().toISOString(),
     },
@@ -235,7 +364,7 @@ export async function handleAdminMediaUpload(
   logWorkerEvent('info', 'admin_media_uploaded', {
     uid: user.uid,
     objectPath,
-    mimeType: sig.mimeType,
+    mimeType,
     sizeBytes: bytes.length,
   });
 
@@ -243,9 +372,9 @@ export async function handleAdminMediaUpload(
     {
       ok: true,
       publicUrl,
-      mimeType: sig.mimeType,
-      width: sig.width,
-      height: sig.height,
+      mimeType,
+      width,
+      height,
       sizeBytes: bytes.length,
     },
     { status: 200 }
@@ -361,26 +490,37 @@ export async function uploadPrivatePaymentProof(params: {
   const supabaseBase = (params.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const serviceKey = (params.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
-  const uploadRes = await fetchWithTimeout(
-    `${supabaseBase}/storage/v1/object/${PAYMENT_PROOF_BUCKET}/${objectPath}`,
-    {
-      method: 'POST',
-      headers: buildSupabaseKeyHeaders(serviceKey, {
-        'Content-Type': params.sig.mimeType,
-        'x-upsert': 'false',
-      }),
-      body: params.bytes as unknown as BodyInit,
-    },
-    15000
-  );
+  const attemptProofUpload = () =>
+    fetchWithTimeout(
+      `${supabaseBase}/storage/v1/object/${PAYMENT_PROOF_BUCKET}/${objectPath}`,
+      {
+        method: 'POST',
+        headers: buildSupabaseKeyHeaders(serviceKey, {
+          'Content-Type': params.sig.mimeType,
+          'x-upsert': 'false',
+        }),
+        body: params.bytes as unknown as BodyInit,
+      },
+      15000
+    );
+
+  let uploadRes = await attemptProofUpload();
+  let errText = '';
+  if (!uploadRes.ok) {
+    errText = await uploadRes.text().catch(() => '');
+    if (isBucketMissingError(uploadRes.status, errText)) {
+      const created = await ensureStorageBucketExists(PAYMENT_PROOF_BUCKET, false, params.env);
+      if (created) {
+        uploadRes = await attemptProofUpload();
+        if (!uploadRes.ok) {
+          errText = await uploadRes.text().catch(() => '');
+        }
+      }
+    }
+  }
 
   if (!uploadRes.ok) {
-    const errText = await uploadRes.text().catch(() => '');
-    const lower = errText.toLowerCase();
-    const bucketMissing =
-      uploadRes.status === 404 ||
-      lower.includes('bucket not found') ||
-      lower.includes('does not exist');
+    const bucketMissing = isBucketMissingError(uploadRes.status, errText);
     return {
       ok: false,
       status: uploadRes.status,
