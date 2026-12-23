@@ -43,9 +43,13 @@
       }
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "vars": {
     "ENVIRONMENT": "production",
     "ENABLE_MOCK_FALLBACK": "false",
+    "GEMINI_MODEL": "gemini-helium",
     "APP_URL": "https://dp-studio-store-front.dpstudio-soft.workers.dev",
     "ALLOWED_ORIGINS": "https://dp-studio-store-front.dpstudio-soft.workers.dev",
     "STAGING_HOSTNAMES": "",

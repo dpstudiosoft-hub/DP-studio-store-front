@@ -1478,11 +1478,13 @@ test('migration 008 and runtime model constants match production readiness requi
   const agentA = fs.readFileSync(path.resolve(process.cwd(), 'workers/agentA.ts'), 'utf8');
   const agentB = fs.readFileSync(path.resolve(process.cwd(), 'workers/agentB.ts'), 'utf8');
   const workerIdx = fs.readFileSync(path.resolve(process.cwd(), 'workers/index.ts'), 'utf8');
-  assert.ok(agentA.includes("'gemini-4-hydrogen'"));
-  assert.ok(agentB.includes("'gemini-4-hydrogen'"));
-  assert.ok(workerIdx.includes("'gemini-4-hydrogen'"));
+  assert.ok(agentA.includes('executeWithAiFailover'));
+  assert.ok(agentB.includes("'gemini-helium'"));
+  assert.ok(workerIdx.includes("'gemini-helium'"));
   assert.ok(!agentA.includes('gemini-2.5'));
   assert.ok(!agentB.includes('gemini-2.5'));
+  const aiProv = fs.readFileSync(path.resolve(process.cwd(), 'workers/aiProvider.ts'), 'utf8');
+  assert.ok(!aiProv.includes('gemini-2.5'));
 });
 
 test('Atomic Product & Inventory Synchronization (save_product_atomic): successful create/update, variant removal, duplicate variants, and simulated failure rollback', async () => {

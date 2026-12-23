@@ -94,5 +94,29 @@
 ### T18 — AppX v2.1 CMS `All (01–07)` Sub-Nav, Box 03 (`3A–3C`) & Direct Subcategory Delete
 - **Files:** `src/components/AdminPortal.tsx`, `workers/appxParity.test.ts`, `workers/productionReadiness.test.ts`
 - **Summary:** Added `All (01–07)` button to Tab 04 sticky sub-nav (`sticky top-[72px] z-20`), expanded Box 03 (`About`) into subsections `3A` (Vision & Passion/Mission), `3B` (Group Photo Gallery & Showroom Highlight with uploads), and `3C` (Showroom Left & Right Copy). Added direct delete trash button in Tab 05 Step 2 and explicit `Delete Subcategory & All N Products` button in Step 3 wired to the in-app cascade delete modal. Updated migration count assertion (`18` → `19`) and added `T15`–`T18` automated parity tests.
-- **Status:** Implemented (pending final verification run).
+- **Status:** Verified & Complete.
 
+### T19 — Cloudflare Workers AI Binding & 3-Slot AI Failover Chain
+- **Files:** `wrangler.jsonc`, `workers/supabaseAuth.ts`, `workers/index.ts`, `workers/aiProvider.ts`, `workers/adminApi.ts`, `src/components/admin/AdminAiProviderCard.tsx`
+- **Summary:** Added native `"ai": { "binding": "AI" }` binding in `wrangler.jsonc` and exposed `workersAiBinding` on `GET /api/health`. Rewrote `workers/aiProvider.ts` with 3-slot sequential failover (`Slot 0 Primary → Slot 1 Failover 1 → Slot 2 Failover 2`), `'workers_ai'` provider (`@cf/meta/llama-3.3-70b-instruct-fp8-fast` primary, `@cf/meta/llama-3.1-8b-instruct-fast` fallback, `<1ms` instant skip on vision/image requests), Gemini model cascade (`gemini-3.5-flash-lite`, `gemini-helium`), `buildFastestPresetConfig()`, `normalizeAiConfigSlots()`, and backward-compatible flat Slot 0 legacy fields. Upgraded `GET/POST /api/admin/ai-config` for per-slot save/clear/test, batch `slots[]`, `save_fastest_preset`, and `test_chain`. Rebuilt `AdminAiProviderCard` with 3-slot cards, **Fastest Preset** 1-click button, **Test Failover Chain**, per-slot Save/Test/Clear Key, and non-password masked inputs (`WebkitTextSecurity: 'disc'`).
+- **Status:** Implemented.
+
+### T20 — Agent A Chat Memory, 12 Commands, Fuzzy/Bangla Resolver & Atomic Order Updates
+- **Files:** `workers/agentA.ts`
+- **Summary:** Upgraded Agent A to execute via 3-slot `executeWithAiFailover`, accept persisted chat history (`messages[]`, `lastAffectedProductId`), and resolve targets through `resolveFuzzyProductTarget` (exact ID → exact title/slug → substring → token overlap → pronoun fallback to `lastAffectedProductId`, normalized for Bengali digits via `toAsciiDigits`). Supports all 12 commands (`answer_only`, `create_product`, `update_price`, `update_stock`, `toggle_featured`, `update_seo`, `delete_product`, `create_category`, `update_cms_delivery`, `update_cms_announcement`, `store_analytics_summary`, `update_order_status`), guards `HIGH_RISK_AGENT_TOOLS` (`delete_product`, `update_order_status`) behind confirmation + `order_management` permission, clears `lastAffectedProductId` after `delete_product`, routes `update_order_status` through `update_order_status_atomic` RPC (with REST fallback), and returns `provider`/`model`/`slotLabel`/`failoverUsed`/`latencyMs`/`lastAffectedProductId`.
+- **Status:** Implemented.
+
+### T21 — Agent B 3-Zone Delivery Prompt & 3-Slot Failover
+- **Files:** `workers/agentB.ts`
+- **Summary:** Added `subDhakaDeliveryFee` to Agent B's 3-zone Delivery Rules context prompt and routed Agent B responses through `executeWithAiFailover` whenever `storedAiConfig` or `hasWorkersAiBinding(env)` is available, with plain-text fallback and `slotLabel`/`failoverUsed`/`latencyMs` metadata.
+- **Status:** Implemented.
+
+### T22 — AdminAgentSection Chat Memory UI, `order_management` Toggle & 1024px Vision Compression
+- **Files:** `src/components/admin/AdminAgentSection.tsx`, `src/components/AdminPortal.tsx`, `workers/appxParity.test.ts`
+- **Summary:** Added 6th RBAC toggle (`order_management` — `Order Management` / `অর্ডার ম্যানেজমেন্ট`), `workersAiBinding` status badge in Section 01, client-side HTML Canvas JPEG compression (`<= 1024px`, quality `0.82`) for vision product drafts, and persisted Agent A chat memory (`localStorage` key `dp_agent_a_chat_v1`, last 10 turns + active `lastAffectedProductId` chip + **New Chat / Reset Memory** button + typing indicator + auto-scroll + `slotLabel`/`latencyMs`/`failoverUsed` badges). Wired `AdminPortal.handleRunAgentCommand` and `handleTestWorkerAi` to forward memory/permissions and display execution telemetry. Added `T19`–`T22` automated parity tests.
+- **Status:** Verified & Complete.
+
+### T23 — Post-Audit Bug Fixes (Agent B AI Gate, 3-Zone Tier 1, Legacy Model Default & Vision URL Guard)
+- **Files:** `workers/aiProvider.ts`, `wrangler.jsonc`, `workers/index.ts`, `workers/agentB.ts`, `workers/agentA.ts`, `workers/productionReadiness.test.ts`, `workers/appxParity.test.ts`
+- **Summary:** Replaced remaining `gemini-2.5-flash` default in `workers/aiProvider.ts` and `gemini-4-hydrogen` fallbacks in `workers/agentB.ts` / `workers/index.ts` with `gemini-helium` (also set in `wrangler.jsonc`). Fixed `workers/agentB.ts` early HTTP `503` check that bypassed Workers AI (`env.AI`) and DB-configured 3-slot providers when `GEMINI_API_KEY` was unset, moved `new GoogleGenAI(...)` instantiation to the fallback branch only, and added `subDhakaDeliveryFee` to Agent B's Tier 1 delivery-charge pre-check reply. Hardened `workers/agentA.ts` `analyze_product_image` to reject non-HTTPS/SVG URLs and set `hasImage: true` on `imageUrl` inputs so text-only Workers AI skips to a vision-capable slot, and moved the `order_management === false` permission check ahead of the high-risk approval prompt.
+- **Status:** Implemented (verified below).

@@ -24,7 +24,11 @@ import {
   sanitizeCustomHeaderName,
   sanitizeProviderType,
   testAiProviderConnection,
+  buildFastestPresetConfig,
+  executeWithAiFailover,
+  normalizeAiConfigSlots,
   validateAiEndpointUrl,
+  type AiSlotConfig,
   type StoredAiProviderConfig,
 } from './aiProvider';
 import {
@@ -846,7 +850,9 @@ export async function handleAdminMutationOrQuery(
       );
     }
     const body = (await request.json().catch(() => ({}))) as {
-      action?: 'save' | 'test_connection';
+      action?: 'save' | 'save_slot' | 'save_fastest_preset' | 'test_connection' | 'test_slot' | 'test_chain';
+      slotIndex?: number;
+      enabled?: boolean;
       provider?: string;
       model?: string;
       baseUrl?: string;
@@ -854,7 +860,18 @@ export async function handleAdminMutationOrQuery(
       customHeaderName?: string;
       apiKey?: string;
       clearApiKey?: boolean;
+      slots?: Array<{
+        enabled?: boolean;
+        provider?: string;
+        model?: string;
+        baseUrl?: string;
+        authHeaderMode?: string;
+        customHeaderName?: string;
+        apiKey?: string;
+        clearApiKey?: boolean;
+      }>;
       testConfig?: {
+        slotIndex?: number;
         provider?: string;
         model?: string;
         baseUrl?: string;
@@ -865,39 +882,218 @@ export async function handleAdminMutationOrQuery(
     };
 
     const stored = await loadStoredAiConfig(env);
+    const currentSlots = normalizeAiConfigSlots(stored, env);
 
-    if (body.action === 'test_connection') {
+    const persistAiConfig = async (nextAiConfig: StoredAiProviderConfig, actionName: string) => {
+      const existingIntRow = await supabaseRestGetOne('site_settings', 'key=eq.admin_integrations', env);
+      const prevIntVal = (existingIntRow?.value as Record<string, unknown> | undefined) || {};
+      const saveRes = await supabaseRestUpsert({
+        table: 'site_settings',
+        row: {
+          key: 'admin_integrations',
+          value: { ...prevIntVal, aiConfig: nextAiConfig },
+          updated_at: nextAiConfig.updatedAt,
+        },
+        env,
+      });
+      if (!saveRes.ok) {
+        return Response.json(
+          { error: saveRes.error || 'Failed to save AI provider configuration.' },
+          { status: 500, headers: NO_STORE_HEADERS }
+        );
+      }
+      logWorkerEvent('info', 'admin_mutation_audit', {
+        uid: auth.user.uid,
+        role: auth.role,
+        action: actionName,
+        provider: nextAiConfig.provider,
+      });
+      return Response.json(
+        { ok: true, config: buildPublicAiSummary(nextAiConfig, env) },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    };
+
+    if (body.action === 'test_chain') {
+      const chainRes = await executeWithAiFailover({
+        prompt: 'Reply with exactly: OK',
+        config: stored,
+        env,
+        geminiTimeoutMs: 9000,
+        externalTimeoutMs: 15000,
+        maxOutputTokens: 80,
+      });
+      return Response.json(
+        {
+          ok: chainRes.ok,
+          provider: chainRes.provider,
+          model: chainRes.model,
+          slotIndex: chainRes.slotIndex,
+          slotLabel: chainRes.slotLabel,
+          failoverUsed: chainRes.failoverUsed,
+          latencyMs: chainRes.latencyMs,
+          replyPreview: (chainRes.text || '').slice(0, 80),
+          attempts: chainRes.attempts,
+          error: chainRes.error,
+        },
+        { status: chainRes.ok ? 200 : 400, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (body.action === 'test_connection' || body.action === 'test_slot') {
       const tc = body.testConfig || body;
-      const provider = sanitizeProviderType(tc.provider ?? stored?.provider);
+      const slotIdx =
+        typeof tc.slotIndex === 'number' && tc.slotIndex >= 0 && tc.slotIndex <= 2
+          ? Math.floor(tc.slotIndex)
+          : 0;
+      const prevSlot = currentSlots[slotIdx];
+      const provider = sanitizeProviderType(tc.provider ?? prevSlot?.provider);
       const rawBase =
         typeof tc.baseUrl === 'string' && tc.baseUrl.trim()
           ? tc.baseUrl.trim()
-          : stored?.baseUrl || '';
-      const candidate: StoredAiProviderConfig = {
+          : prevSlot?.baseUrl || '';
+      const candidate: AiSlotConfig = {
+        enabled: true,
         provider,
         model:
           typeof tc.model === 'string' && tc.model.trim()
             ? tc.model.trim()
-            : stored?.model || '',
+            : prevSlot?.model || '',
         baseUrl:
           provider === 'openai_compatible' && rawBase
             ? normalizeOpenAiEndpoint(rawBase)
             : rawBase,
-        authHeaderMode: sanitizeAuthHeaderMode(tc.authHeaderMode ?? stored?.authHeaderMode),
-        customHeaderName: sanitizeCustomHeaderName(tc.customHeaderName ?? stored?.customHeaderName),
+        authHeaderMode: sanitizeAuthHeaderMode(tc.authHeaderMode ?? prevSlot?.authHeaderMode),
+        customHeaderName: sanitizeCustomHeaderName(tc.customHeaderName ?? prevSlot?.customHeaderName),
         apiKey:
           typeof tc.apiKey === 'string' && tc.apiKey.trim()
             ? tc.apiKey.trim()
-            : stored?.apiKey || '',
+            : prevSlot?.apiKey || '',
       };
 
+      if (provider !== 'gemini' && provider !== 'workers_ai') {
+        const check = validateAiEndpointUrl(candidate.baseUrl);
+        if (!check.ok) {
+          return Response.json({ ok: false, error: check.error }, { status: 400, headers: NO_STORE_HEADERS });
+        }
+      }
+
       const testResult = await testAiProviderConnection(candidate, env);
-      return Response.json(testResult, {
-        status: testResult.ok ? 200 : 400,
-        headers: NO_STORE_HEADERS,
-      });
+      return Response.json(
+        { ...testResult, slotIndex: slotIdx },
+        {
+          status: testResult.ok ? 200 : 400,
+          headers: NO_STORE_HEADERS,
+        }
+      );
     }
 
+    if (body.action === 'save_fastest_preset') {
+      const preset = buildFastestPresetConfig(currentSlots, env);
+      return persistAiConfig(preset, 'save_ai_fastest_preset');
+    }
+
+    // Per-slot update without wiping the other 2 slots
+    if (body.action === 'save_slot' || (typeof body.slotIndex === 'number' && !Array.isArray(body.slots))) {
+      const slotIdx =
+        typeof body.slotIndex === 'number' && body.slotIndex >= 0 && body.slotIndex <= 2
+          ? Math.floor(body.slotIndex)
+          : 0;
+      const prev = currentSlots[slotIdx];
+      const provider = sanitizeProviderType(body.provider ?? prev.provider);
+      const rawBaseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : prev.baseUrl;
+      const normalizedBaseUrl =
+        provider === 'openai_compatible' && rawBaseUrl
+          ? normalizeOpenAiEndpoint(rawBaseUrl)
+          : rawBaseUrl;
+      if (provider !== 'gemini' && provider !== 'workers_ai' && (body.enabled !== false || slotIdx === 0)) {
+        const check = validateAiEndpointUrl(normalizedBaseUrl);
+        if (!check.ok) {
+          return Response.json({ error: check.error }, { status: 400, headers: NO_STORE_HEADERS });
+        }
+      }
+      const incomingKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+      const nextKey = body.clearApiKey ? '' : incomingKey ? incomingKey : prev.apiKey || '';
+
+      const updatedSlot: AiSlotConfig = {
+        enabled: slotIdx === 0 ? true : typeof body.enabled === 'boolean' ? body.enabled : prev.enabled,
+        provider,
+        model: typeof body.model === 'string' ? body.model.trim().slice(0, 120) : prev.model,
+        baseUrl: normalizedBaseUrl.slice(0, 400),
+        authHeaderMode: sanitizeAuthHeaderMode(body.authHeaderMode ?? prev.authHeaderMode),
+        customHeaderName: sanitizeCustomHeaderName(body.customHeaderName ?? prev.customHeaderName),
+        apiKey: nextKey,
+      };
+      const nextSlots: [AiSlotConfig, AiSlotConfig, AiSlotConfig] = [
+        slotIdx === 0 ? updatedSlot : currentSlots[0],
+        slotIdx === 1 ? updatedSlot : currentSlots[1],
+        slotIdx === 2 ? updatedSlot : currentSlots[2],
+      ];
+      const nextAiConfig: StoredAiProviderConfig = {
+        provider: nextSlots[0].provider,
+        model: nextSlots[0].model,
+        baseUrl: nextSlots[0].baseUrl,
+        authHeaderMode: nextSlots[0].authHeaderMode,
+        customHeaderName: nextSlots[0].customHeaderName,
+        apiKey: nextSlots[0].apiKey,
+        failovers: [nextSlots[1], nextSlots[2]],
+        updatedAt: new Date().toISOString(),
+      };
+      return persistAiConfig(nextAiConfig, `save_ai_slot_${slotIdx}`);
+    }
+
+    // Batch 3-slot save
+    if (Array.isArray(body.slots) && body.slots.length > 0) {
+      const nextSlots: [AiSlotConfig, AiSlotConfig, AiSlotConfig] = [
+        currentSlots[0],
+        currentSlots[1],
+        currentSlots[2],
+      ];
+      for (let i = 0; i < Math.min(3, body.slots.length); i++) {
+        const inc = body.slots[i];
+        if (!inc || typeof inc !== 'object') continue;
+        const prev = currentSlots[i];
+        const provider = sanitizeProviderType(inc.provider ?? prev.provider);
+        const rawBaseUrl = typeof inc.baseUrl === 'string' ? inc.baseUrl.trim() : prev.baseUrl;
+        const normalizedBaseUrl =
+          provider === 'openai_compatible' && rawBaseUrl
+            ? normalizeOpenAiEndpoint(rawBaseUrl)
+            : rawBaseUrl;
+        const enabled = i === 0 ? true : typeof inc.enabled === 'boolean' ? inc.enabled : prev.enabled;
+        if (enabled && provider !== 'gemini' && provider !== 'workers_ai') {
+          const check = validateAiEndpointUrl(normalizedBaseUrl);
+          if (!check.ok) {
+            return Response.json(
+              { error: `Slot ${i}: ${check.error}` },
+              { status: 400, headers: NO_STORE_HEADERS }
+            );
+          }
+        }
+        const incomingKey = typeof inc.apiKey === 'string' ? inc.apiKey.trim() : '';
+        nextSlots[i] = {
+          enabled,
+          provider,
+          model: typeof inc.model === 'string' ? inc.model.trim().slice(0, 120) : prev.model,
+          baseUrl: normalizedBaseUrl.slice(0, 400),
+          authHeaderMode: sanitizeAuthHeaderMode(inc.authHeaderMode ?? prev.authHeaderMode),
+          customHeaderName: sanitizeCustomHeaderName(inc.customHeaderName ?? prev.customHeaderName),
+          apiKey: inc.clearApiKey ? '' : incomingKey ? incomingKey : prev.apiKey || '',
+        };
+      }
+      const nextAiConfig: StoredAiProviderConfig = {
+        provider: nextSlots[0].provider,
+        model: nextSlots[0].model,
+        baseUrl: nextSlots[0].baseUrl,
+        authHeaderMode: nextSlots[0].authHeaderMode,
+        customHeaderName: nextSlots[0].customHeaderName,
+        apiKey: nextSlots[0].apiKey,
+        failovers: [nextSlots[1], nextSlots[2]],
+        updatedAt: new Date().toISOString(),
+      };
+      return persistAiConfig(nextAiConfig, 'save_ai_config_chain');
+    }
+
+    // Legacy flat Slot 0 save (preserves existing failovers!)
     const provider = sanitizeProviderType(body.provider);
     const rawBaseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
     const normalizedBaseUrl =
@@ -905,7 +1101,7 @@ export async function handleAdminMutationOrQuery(
         ? normalizeOpenAiEndpoint(rawBaseUrl)
         : rawBaseUrl;
 
-    if (provider !== 'gemini') {
+    if (provider !== 'gemini' && provider !== 'workers_ai') {
       const check = validateAiEndpointUrl(normalizedBaseUrl);
       if (!check.ok) {
         return Response.json({ error: check.error }, { status: 400, headers: NO_STORE_HEADERS });
@@ -926,39 +1122,10 @@ export async function handleAdminMutationOrQuery(
       authHeaderMode: sanitizeAuthHeaderMode(body.authHeaderMode),
       customHeaderName: sanitizeCustomHeaderName(body.customHeaderName),
       apiKey: nextApiKey,
+      ...(stored?.failovers ? { failovers: stored.failovers } : {}),
       updatedAt: new Date().toISOString(),
     };
-
-    const existingIntRow = await supabaseRestGetOne('site_settings', 'key=eq.admin_integrations', env);
-    const prevIntVal = (existingIntRow?.value as Record<string, unknown> | undefined) || {};
-    const saveRes = await supabaseRestUpsert({
-      table: 'site_settings',
-      row: {
-        key: 'admin_integrations',
-        value: { ...prevIntVal, aiConfig: nextAiConfig },
-        updated_at: nextAiConfig.updatedAt,
-      },
-      env,
-    });
-    if (!saveRes.ok) {
-      return Response.json(
-        { error: saveRes.error || 'Failed to save AI provider configuration.' },
-        { status: 500, headers: NO_STORE_HEADERS }
-      );
-    }
-
-    logWorkerEvent('info', 'admin_mutation_audit', {
-      uid: auth.user.uid,
-      role: auth.role,
-      action: 'save_ai_config',
-      provider,
-      clearedKey: Boolean(body.clearApiKey),
-    });
-
-    return Response.json(
-      { ok: true, config: buildPublicAiSummary(nextAiConfig, env) },
-      { status: 200, headers: NO_STORE_HEADERS }
-    );
+    return persistAiConfig(nextAiConfig, 'save_ai_config');
   }
 
   // 5c. Customer Risk Flags (green / yellow / red)

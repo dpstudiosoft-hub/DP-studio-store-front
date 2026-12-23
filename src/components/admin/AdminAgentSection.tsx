@@ -1,11 +1,13 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Bot,
   Cpu,
   ImagePlus,
   MessageSquareHeart,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
+  Tag,
 } from 'lucide-react';
 import type {
   AgentPermissionKey,
@@ -45,6 +47,33 @@ export interface AnalyzedProductDraft {
   imageUrl?: string;
 }
 
+export interface AgentChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  commandType?: string;
+  executed?: boolean;
+  requiresApproval?: boolean;
+  provider?: string;
+  model?: string;
+  slotLabel?: string;
+  failoverUsed?: boolean;
+  latencyMs?: number;
+  timestamp?: string;
+}
+
+export interface AgentCommandExecutionResult {
+  commandType?: string;
+  message: string;
+  executed?: boolean;
+  requiresApproval?: boolean;
+  provider?: string;
+  model?: string;
+  slotLabel?: string;
+  failoverUsed?: boolean;
+  latencyMs?: number;
+  lastAffectedProductId?: string | null;
+}
+
 interface AdminAgentSectionProps {
   lang: Language;
   agentConfig: AgentPlatformConfig;
@@ -52,7 +81,14 @@ interface AdminAgentSectionProps {
   categories: Category[];
   onSaveAgentConfig: (e: FormEvent) => Promise<void>;
   onTestWorkerAi: () => Promise<void>;
-  onRunAgentCommand: (instruction: string, confirmHighRisk?: boolean) => Promise<void>;
+  onRunAgentCommand: (
+    instruction: string,
+    confirmHighRisk?: boolean,
+    extra?: {
+      messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      lastAffectedProductId?: string;
+    }
+  ) => Promise<AgentCommandExecutionResult | void>;
   pendingApproval?: { instruction: string; commandType: string; message: string } | null;
   onCancelPendingApproval?: () => void;
   aiBusy: boolean;
@@ -74,13 +110,121 @@ interface AdminAgentSectionProps {
   onApplyAnalyzedDraftToProductForm?: (draft: AnalyzedProductDraft) => void;
 }
 
+const CHAT_MEMORY_STORAGE_KEY = 'dp_agent_a_chat_v1';
+const MAX_STORED_TURNS = 10;
+const VISION_MAX_DIM_PX = 1024;
+const VISION_JPEG_QUALITY = 0.82;
+
 const PERMISSION_LABELS: { key: AgentPermissionKey; labelEn: string; labelBn: string }[] = [
   { key: 'read_only', labelEn: 'Read-only Catalog & Analytics', labelBn: 'শুধু রিড-অনলি ক্যাটালগ' },
   { key: 'content_editing', labelEn: 'SEO & Copy Generation', labelBn: 'SEO ও বিবরণ তৈরি' },
   { key: 'product_management', labelEn: 'Product Catalog CRUD', labelBn: 'প্রোডাক্ট ম্যানেজমেন্ট' },
   { key: 'inventory_management', labelEn: 'Live Stock Updates', labelBn: 'ইনভেন্টরি ও স্টক কন্ট্রোল' },
+  { key: 'order_management', labelEn: 'Order Management', labelBn: 'অর্ডার ম্যানেজমেন্ট' },
   { key: 'cms_management', labelEn: 'CMS & Merchandising', labelBn: 'CMS ম্যানেজমেন্ট' },
 ];
+
+interface PersistedAgentChatState {
+  messages: AgentChatMessage[];
+  lastAffectedProductId: string | null;
+}
+
+function loadPersistedChatState(): PersistedAgentChatState {
+  if (typeof window === 'undefined') {
+    return { messages: [], lastAffectedProductId: null };
+  }
+  try {
+    const raw = window.localStorage.getItem(CHAT_MEMORY_STORAGE_KEY);
+    if (!raw) return { messages: [], lastAffectedProductId: null };
+    const parsed = JSON.parse(raw) as Partial<PersistedAgentChatState>;
+    const safeMessages = Array.isArray(parsed.messages)
+      ? parsed.messages
+          .filter(
+            (m): m is AgentChatMessage =>
+              Boolean(m) &&
+              (m.role === 'user' || m.role === 'assistant') &&
+              typeof m.content === 'string' &&
+              m.content.trim().length > 0
+          )
+          .slice(-MAX_STORED_TURNS)
+      : [];
+    const safeProductId =
+      typeof parsed.lastAffectedProductId === 'string' && parsed.lastAffectedProductId.trim()
+        ? parsed.lastAffectedProductId.trim()
+        : null;
+    return { messages: safeMessages, lastAffectedProductId: safeProductId };
+  } catch {
+    return { messages: [], lastAffectedProductId: null };
+  }
+}
+
+function savePersistedChatState(state: PersistedAgentChatState) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      CHAT_MEMORY_STORAGE_KEY,
+      JSON.stringify({
+        messages: state.messages.slice(-MAX_STORED_TURNS),
+        lastAffectedProductId: state.lastAffectedProductId,
+      })
+    );
+  } catch {
+    // Non-blocking storage quota safety
+  }
+}
+
+/**
+ * Compresses vision uploads client-side to JPEG (<= 1024px max side, quality 0.82)
+ * before sending base64 payloads to Agent A vision drafting.
+ */
+async function compressVisionImageToJpeg1024(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Could not read image file.'));
+    };
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return dataUrl;
+  }
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const natW = img.naturalWidth || img.width;
+      const natH = img.naturalHeight || img.height;
+      if (!natW || !natH) {
+        resolve(dataUrl);
+        return;
+      }
+      const scale = Math.min(1, VISION_MAX_DIM_PX / Math.max(natW, natH));
+      const targetW = Math.max(1, Math.round(natW * scale));
+      const targetH = Math.max(1, Math.round(natH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      try {
+        resolve(canvas.toDataURL('image/jpeg', VISION_JPEG_QUALITY));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
 
 export function AdminAgentSection({
   lang,
@@ -106,23 +250,30 @@ export function AdminAgentSection({
   onApplyAnalyzedDraftToProductForm,
 }: AdminAgentSectionProps) {
   const [agentInstruction, setAgentInstruction] = useState('');
-  const [runtimeModel, setRuntimeModel] = useState('gemini-4-hydrogen');
+  const [runtimeModel, setRuntimeModel] = useState('gemini-helium');
+  const [workersAiBinding, setWorkersAiBinding] = useState<boolean | null>(null);
+  const [chatMessages, setChatMessages] = useState<AgentChatMessage[]>(() => loadPersistedChatState().messages);
+  const [lastAffectedProductId, setLastAffectedProductId] = useState<string | null>(
+    () => loadPersistedChatState().lastAffectedProductId
+  );
   const [draftImageUrl, setDraftImageUrl] = useState('');
   const [draftImageBase64, setDraftImageBase64] = useState('');
   const [draftImageFileName, setDraftImageFileName] = useState('');
+  const [draftCompressionNote, setDraftCompressionNote] = useState('');
   const [draftPriceHint, setDraftPriceHint] = useState('');
   const [draftCategoryHint, setDraftCategoryHint] = useState('Three Piece');
   const [draftError, setDraftError] = useState('');
   const [analyzedDraft, setAnalyzedDraft] = useState<AnalyzedProductDraft | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let active = true;
     fetch('/api/health')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { geminiModel?: string } | null) => {
-        if (active && data?.geminiModel) {
-          setRuntimeModel(data.geminiModel);
-        }
+      .then((data: { geminiModel?: string; workersAiBinding?: boolean } | null) => {
+        if (!active || !data) return;
+        if (data.geminiModel) setRuntimeModel(data.geminiModel);
+        if (typeof data.workersAiBinding === 'boolean') setWorkersAiBinding(data.workersAiBinding);
       })
       .catch(() => {
         // Non-blocking runtime label lookup
@@ -131,6 +282,17 @@ export function AdminAgentSection({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    savePersistedChatState({
+      messages: chatMessages,
+      lastAffectedProductId,
+    });
+  }, [chatMessages, lastAffectedProductId]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [chatMessages.length, aiBusy]);
 
   function togglePermission(key: AgentPermissionKey, checked: boolean) {
     setAgentConfig({
@@ -146,8 +308,72 @@ export function AdminAgentSection({
     });
   }
 
-  function handleDraftFileChange(e: ChangeEvent<HTMLInputElement>) {
+  function handleResetChatMemory() {
+    setChatMessages([]);
+    setLastAffectedProductId(null);
+    if (onCancelPendingApproval) onCancelPendingApproval();
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(CHAT_MEMORY_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  async function submitAgentCommand(instruction: string, confirmHighRisk = false) {
+    const trimmed = instruction.trim();
+    if (!trimmed) return;
+
+    const historyForApi = chatMessages
+      .slice(-MAX_STORED_TURNS)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    const nextMessages: AgentChatMessage[] = confirmHighRisk
+      ? chatMessages
+      : [
+          ...chatMessages,
+          {
+            role: 'user' as const,
+            content: trimmed,
+            timestamp: new Date().toISOString(),
+          },
+        ].slice(-MAX_STORED_TURNS);
+
+    if (!confirmHighRisk) {
+      setChatMessages(nextMessages);
+      setAgentInstruction('');
+    }
+
+    const result = await onRunAgentCommand(trimmed, confirmHighRisk, {
+      messages: historyForApi,
+      lastAffectedProductId: lastAffectedProductId || undefined,
+    });
+
+    if (result && result.message) {
+      const assistantBubble: AgentChatMessage = {
+        role: 'assistant',
+        content: result.message,
+        commandType: result.commandType,
+        executed: result.executed,
+        requiresApproval: result.requiresApproval,
+        provider: result.provider,
+        model: result.model,
+        slotLabel: result.slotLabel,
+        failoverUsed: result.failoverUsed,
+        latencyMs: result.latencyMs,
+        timestamp: new Date().toISOString(),
+      };
+      setChatMessages((prev) => [...prev, assistantBubble].slice(-MAX_STORED_TURNS));
+      if (result.lastAffectedProductId !== undefined) {
+        setLastAffectedProductId(result.lastAffectedProductId || null);
+      }
+    }
+  }
+
+  async function handleDraftFileChange(e: ChangeEvent<HTMLInputElement>) {
     setDraftError('');
+    setDraftCompressionNote('');
     const file = e.target.files?.[0];
     if (!file) return;
     const check = validateMediaUploadFile(file);
@@ -155,15 +381,18 @@ export function AdminAgentSection({
       setDraftError(check.error || 'Unsupported image file.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setDraftImageBase64(reader.result);
-        setDraftImageFileName(file.name);
-        setDraftImageUrl('');
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressedJpeg = await compressVisionImageToJpeg1024(file);
+      const origKb = Math.max(1, Math.round(file.size / 1024));
+      const approxBytes = Math.round(((compressedJpeg.length - compressedJpeg.indexOf(',') - 1) * 3) / 4);
+      const nextKb = Math.max(1, Math.round(approxBytes / 1024));
+      setDraftImageBase64(compressedJpeg);
+      setDraftImageFileName(file.name);
+      setDraftImageUrl('');
+      setDraftCompressionNote(`Compressed to JPEG <=1024px (${origKb} KB -> ~${nextKb} KB)`);
+    } catch (err) {
+      setDraftError(err instanceof Error ? err.message : 'Failed to compress image.');
+    }
   }
 
   async function handleRunImageDraft(e: FormEvent) {
@@ -216,12 +445,25 @@ export function AdminAgentSection({
             </button>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-dp-paper-muted border border-dp-ink/10 space-y-1.5 text-xs text-dp-ink-soft leading-relaxed">
-            <div>
-              Model:{' '}
-              <span className="font-mono-num text-dp-accent-deep font-semibold">{runtimeModel}</span>{' '}
-              (Serverless Edge via <span className="font-mono-num text-dp-ink">/api/agent-a</span> &amp;{' '}
-              <span className="font-mono-num text-dp-ink">/api/agent-b</span>)
+          <div className="p-3.5 rounded-xl bg-dp-paper-muted border border-dp-ink/10 space-y-2 text-xs text-dp-ink-soft leading-relaxed">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>
+                Model:{' '}
+                <span className="font-mono-num text-dp-accent-deep font-semibold">{runtimeModel}</span>{' '}
+                (Edge <span className="font-mono-num text-dp-ink">/api/agent-a</span> &amp;{' '}
+                <span className="font-mono-num text-dp-ink">/api/agent-b</span>)
+              </span>
+              {workersAiBinding !== null && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                    workersAiBinding
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  {workersAiBinding ? 'Workers AI Binding: Ready' : 'Workers AI Binding: Inactive'}
+                </span>
+              )}
             </div>
             <p>
               {lang === 'bn'
@@ -236,29 +478,122 @@ export function AdminAgentSection({
             </div>
           )}
 
-          {/* Agent A Command Console */}
+          {/* Agent A Interactive Chat Memory Console */}
           <div className="pt-1 space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] uppercase tracking-wider text-dp-accent-deep font-semibold flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>Agent A · Natural-Language CMS Console</span>
               </div>
+              <div className="flex items-center gap-2">
+                {lastAffectedProductId && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-dp-paper-muted border border-dp-accent/40 text-[10px] font-mono-num text-dp-ink"
+                    title="Active context product for pronoun commands like 'set its stock to 10'"
+                  >
+                    <Tag className="w-2.5 h-2.5 text-dp-accent-deep" />
+                    <span className="max-w-[130px] truncate">{lastAffectedProductId}</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={aiBusy || (chatMessages.length === 0 && !lastAffectedProductId)}
+                  onClick={handleResetChatMemory}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dp-ink/15 bg-dp-paper-elevated hover:border-dp-accent text-[10px] font-semibold text-dp-ink-soft disabled:opacity-40"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{lang === 'bn' ? 'নতুন চ্যাট' : 'New Chat / Reset Memory'}</span>
+                </button>
+              </div>
             </div>
+
+            {/* Persisted Chat History Window */}
+            <div className="rounded-xl bg-dp-paper-muted border border-dp-ink/12 p-3 max-h-64 overflow-y-auto space-y-2.5">
+              {chatMessages.length === 0 ? (
+                <div className="text-[11px] text-dp-ink-soft italic py-4 text-center">
+                  {lang === 'bn'
+                    ? 'Agent A মেমরি প্রস্তুত — প্রোডাক্ট, দাম, স্টক, অর্ডার বা CMS পরিবর্তন লিখুন।'
+                    : 'Agent A memory ready (last 10 turns saved locally). Ask for store stats, update prices/stock, manage orders, or edit CMS copy.'}
+                </div>
+              ) : (
+                chatMessages.map((msg, idx) => (
+                  <div
+                    key={`${msg.role}-${idx}-${msg.timestamp || ''}`}
+                    className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[90%] rounded-xl px-3 py-2 text-xs space-y-1.5 ${
+                        msg.role === 'user'
+                          ? 'bg-dp-ink text-dp-paper'
+                          : 'bg-dp-paper-elevated border border-dp-ink/12 text-dp-ink'
+                      }`}
+                    >
+                      <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+                      {msg.role === 'assistant' &&
+                        (msg.commandType || msg.slotLabel || typeof msg.latencyMs === 'number' || msg.failoverUsed) && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] font-mono-num">
+                            {msg.commandType && (
+                              <span className="px-1.5 py-0.5 rounded bg-dp-paper-muted border border-dp-ink/10 text-dp-accent-deep">
+                                {msg.commandType}
+                              </span>
+                            )}
+                            {msg.executed && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700">
+                                updated
+                              </span>
+                            )}
+                            {msg.slotLabel && (
+                              <span className="px-1.5 py-0.5 rounded bg-dp-paper-muted border border-dp-ink/10 text-dp-ink-soft">
+                                {msg.slotLabel}
+                              </span>
+                            )}
+                            {typeof msg.latencyMs === 'number' && (
+                              <span className="px-1.5 py-0.5 rounded bg-dp-paper-muted border border-dp-ink/10 text-dp-ink-soft">
+                                {msg.latencyMs}ms
+                              </span>
+                            )}
+                            {msg.failoverUsed && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800">
+                                failover
+                              </span>
+                            )}
+                          </div>
+                        )}
+                    </div>
+                  </div>
+                ))
+              )}
+
+              {aiBusy && (
+                <div className="flex justify-start">
+                  <div className="rounded-xl px-3 py-2 text-xs bg-dp-paper-elevated border border-dp-ink/12 text-dp-ink-soft flex items-center gap-1.5">
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-dp-accent animate-bounce" />
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-dp-accent animate-bounce [animation-delay:120ms]" />
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-dp-accent animate-bounce [animation-delay:240ms]" />
+                    <span className="ml-1 text-[11px]">Thinking...</span>
+                  </div>
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
             <div className="flex gap-2">
               <input
                 value={agentInstruction}
                 onChange={(e) => setAgentInstruction(e.target.value)}
-                placeholder="e.g. 'Update price of Noor-e-Zar Charcoal Embroidered Georgette Three-Piece to 4650' or 'Set stock to 15'"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && agentInstruction.trim() && !aiBusy) {
+                    e.preventDefault();
+                    void submitAgentCommand(agentInstruction);
+                  }
+                }}
+                placeholder="e.g. 'Set price of Noor-e-Zar to 4650' or 'Set its stock to 15'"
                 className="atelier-input flex-1 text-xs py-2.5"
               />
               <button
                 type="button"
                 disabled={aiBusy || !agentInstruction.trim()}
-                onClick={() => {
-                  const cmd = agentInstruction.trim();
-                  setAgentInstruction('');
-                  void onRunAgentCommand(cmd);
-                }}
+                onClick={() => void submitAgentCommand(agentInstruction)}
                 className="atelier-btn-primary px-4 py-2 text-xs disabled:opacity-50 flex items-center gap-1.5 shrink-0"
               >
                 <Bot className="w-3.5 h-3.5" />
@@ -275,7 +610,7 @@ export function AdminAgentSection({
                   <button
                     type="button"
                     disabled={aiBusy}
-                    onClick={() => void onRunAgentCommand(pendingApproval.instruction, true)}
+                    onClick={() => void submitAgentCommand(pendingApproval.instruction, true)}
                     className="atelier-btn-primary px-4 py-2 text-xs disabled:opacity-50"
                   >
                     Confirm High-Risk Action
@@ -290,7 +625,7 @@ export function AdminAgentSection({
                 </div>
               </div>
             )}
-            {agentCommandOutput && (
+            {agentCommandOutput && chatMessages.length === 0 && (
               <pre className="p-3.5 rounded-lg bg-dp-paper-muted border border-dp-ink/12 text-xs text-dp-ink whitespace-pre-wrap font-sans-ui max-h-48 overflow-y-auto">
                 {agentCommandOutput}
               </pre>
@@ -320,7 +655,7 @@ export function AdminAgentSection({
                   Agent B · 24/7 Storefront Concierge
                 </div>
                 <div className="text-[11px] text-dp-ink-soft">
-                  Grounded in live catalog, stock &amp; order verification · Escalates to support tickets
+                  Grounded in live catalog, stock, 3-zone delivery &amp; order tracking · Escalates to support tickets
                 </div>
               </div>
               <label className="flex items-center gap-2 text-xs text-dp-ink cursor-pointer">
@@ -342,7 +677,7 @@ export function AdminAgentSection({
               <span className="text-dp-ink font-medium">
                 {lang === 'bn'
                   ? 'হাই-রিস্ক কমান্ডের আগে অনুমোদন বাধ্যতামূলক'
-                  : 'Require Admin Approval for High-Risk Actions (e.g. Delete Product)'}
+                  : 'Require Admin Approval for High-Risk Actions (Delete Product / Order Status)'}
               </span>
               <input
                 type="checkbox"
@@ -433,7 +768,7 @@ export function AdminAgentSection({
           disabled={aiBusy || !seoTopic.trim()}
           className="atelier-btn-primary px-5 py-2.5 text-xs disabled:opacity-50"
         >
-          {aiBusy ? 'Generating via Gemini...' : 'Generate Bilingual SEO Pack'}
+          {aiBusy ? 'Generating via AI...' : 'Generate Bilingual SEO Pack'}
         </button>
 
         {generatedSeoPack && (
@@ -470,14 +805,20 @@ export function AdminAgentSection({
               Draft Bilingual Product Listing from Image
             </h3>
             <p className="text-xs text-dp-ink-soft mt-0.5">
-              Extracts bilingual titles, descriptions, color, fabric/material, style, and SEO tags
-              into a draft saved in inactive draft state.
+              Automatically compresses uploaded photos client-side to JPEG ≤ 1024px (0.82) for fast
+              vision analysis, then extracts bilingual titles, copy, fabric, color, and SEO tags.
             </p>
           </div>
 
           {draftError && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
               {draftError}
+            </div>
+          )}
+
+          {draftCompressionNote && (
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 font-mono-num">
+              {draftCompressionNote}
             </div>
           )}
 
@@ -493,6 +834,7 @@ export function AdminAgentSection({
                   if (e.target.value) {
                     setDraftImageBase64('');
                     setDraftImageFileName('');
+                    setDraftCompressionNote('');
                   }
                 }}
                 placeholder="https://example.com/three-piece-emerald.jpg"
@@ -508,7 +850,7 @@ export function AdminAgentSection({
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
-                  onChange={handleDraftFileChange}
+                  onChange={(e) => void handleDraftFileChange(e)}
                 />
               </label>
             </div>
@@ -580,7 +922,7 @@ export function AdminAgentSection({
         </form>
       )}
 
-      {/* Pluggable SSRF-Safe AI Provider Settings & Voice Dictation */}
+      {/* Pluggable SSRF-Safe 3-Slot AI Failover Chain & Voice Dictation */}
       <AdminAiProviderCard
         lang={lang}
         onDictateText={(transcript) =>

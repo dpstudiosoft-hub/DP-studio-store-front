@@ -1358,7 +1358,10 @@ export function AdminPortal({
     setErrorMsg('');
     try {
       const data = await callAgentA({ action: 'test_connection', lang });
-      setWorkerStatusText(`[Connected · ${data.model}] ${data.text}`);
+      const slotInfo = data.slotLabel ? ` · ${String(data.slotLabel)}` : '';
+      const latencyInfo = typeof data.latencyMs === 'number' ? ` · ${data.latencyMs}ms` : '';
+      const failoverInfo = data.failoverUsed ? ' · failover' : '';
+      setWorkerStatusText(`[Connected${slotInfo} · ${data.model}${latencyInfo}${failoverInfo}] ${data.text}`);
       showNotice('Agent A Cloudflare Worker connection verified.');
     } catch (err) {
       setErrorMsg(parseError(err));
@@ -1367,7 +1370,14 @@ export function AdminPortal({
     }
   }
 
-  async function handleRunAgentCommand(instruction: string, confirmHighRisk = false) {
+  async function handleRunAgentCommand(
+    instruction: string,
+    confirmHighRisk = false,
+    extra?: {
+      messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      lastAffectedProductId?: string;
+    }
+  ) {
     if (!instruction.trim()) return;
     setAiBusy(true);
     setErrorMsg('');
@@ -1377,20 +1387,40 @@ export function AdminPortal({
         instruction,
         lang,
         confirmHighRisk,
+        ...(extra?.messages ? { messages: extra.messages } : {}),
+        ...(extra?.lastAffectedProductId ? { lastAffectedProductId: extra.lastAffectedProductId } : {}),
+        ...(agentConfig?.agentA?.permissions ? { permissions: agentConfig.agentA.permissions } : {}),
       });
 
       if (data.requiresApproval && !confirmHighRisk) {
+        const approvalMsg = String(
+          data.message || 'This high-risk command modifies or removes live catalog data.'
+        );
         setPendingAgentApproval({
           instruction,
           commandType: String(data.commandType || 'high_risk'),
-          message: String(
-            data.message || 'This high-risk command modifies or removes live catalog data.'
-          ),
+          message: approvalMsg,
         });
         setAgentCommandOutput(
-          `[approval_required · ${data.commandType || 'high_risk'}] ${data.message}`
+          `[approval_required · ${data.commandType || 'high_risk'}] ${approvalMsg}`
         );
-        return;
+        return {
+          commandType: String(data.commandType || 'high_risk'),
+          message: approvalMsg,
+          executed: false,
+          requiresApproval: true,
+          provider: typeof data.provider === 'string' ? data.provider : undefined,
+          model: typeof data.model === 'string' ? data.model : undefined,
+          slotLabel: typeof data.slotLabel === 'string' ? data.slotLabel : undefined,
+          failoverUsed: Boolean(data.failoverUsed),
+          latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+          lastAffectedProductId:
+            typeof data.lastAffectedProductId === 'string'
+              ? data.lastAffectedProductId
+              : data.lastAffectedProductId === null
+                ? null
+                : undefined,
+        };
       }
 
       setPendingAgentApproval(null);
@@ -1404,15 +1434,39 @@ export function AdminPortal({
         updatedStoreLabel = applied.executed ? ' (Mock Store Updated)' : '';
       }
 
+      const finalMsg = String(data.message || 'Done.');
       setAgentCommandOutput(
-        `[${data.commandType || 'response'}] ${data.message}${updatedStoreLabel}`
+        `[${data.commandType || 'response'}] ${finalMsg}${updatedStoreLabel}`
       );
       if (executed) {
         await loadDashboard();
         onStorefrontDataChanged();
       }
+      return {
+        commandType: String(data.commandType || 'response'),
+        message: finalMsg,
+        executed,
+        requiresApproval: false,
+        provider: typeof data.provider === 'string' ? data.provider : undefined,
+        model: typeof data.model === 'string' ? data.model : undefined,
+        slotLabel: typeof data.slotLabel === 'string' ? data.slotLabel : undefined,
+        failoverUsed: Boolean(data.failoverUsed),
+        latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
+        lastAffectedProductId:
+          typeof data.lastAffectedProductId === 'string'
+            ? data.lastAffectedProductId
+            : data.lastAffectedProductId === null
+              ? null
+              : undefined,
+      };
     } catch (err) {
-      setErrorMsg(parseError(err));
+      const errText = parseError(err);
+      setErrorMsg(errText);
+      return {
+        commandType: 'error',
+        message: errText,
+        executed: false,
+      };
     } finally {
       setAiBusy(false);
     }

@@ -35,6 +35,7 @@ export interface WorkerEnv {
   EMAIL_SENDER_NAME?: string;
   INITIAL_SUPER_ADMIN_EMAIL?: string;
   RATE_LIMITER?: WorkerRateLimiterBinding;
+  AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
   ASSETS?: { fetch: (request: Request | string) => Promise<Response> };
 }
 

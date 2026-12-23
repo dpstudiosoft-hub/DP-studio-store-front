@@ -1086,7 +1086,8 @@ export async function handleWorkerRequest(
       Response.json({
         ok: true,
         runtime: 'dp-fashion-worker',
-        geminiModel: env.GEMINI_MODEL || 'gemini-4-hydrogen',
+        geminiModel: env.GEMINI_MODEL || 'gemini-helium',
+        workersAiBinding: Boolean(env.AI && typeof env.AI.run === 'function'),
         sslcommerz: getSslCommerzConfigStatus(env),
         paymentAdapters: getPaymentAdaptersHealth(env),
         emailConfigured: Boolean(

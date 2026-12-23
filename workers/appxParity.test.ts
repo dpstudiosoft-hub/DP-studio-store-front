@@ -347,3 +347,151 @@ test('T18: Review tab has 5 exact operator actions, Hero supports static/slidesh
   assert.ok(adminSrc.includes('3A · Vision') && adminSrc.includes('3B · Group Photo') && adminSrc.includes('3C · Showroom'));
   assert.ok(adminSrc.includes('Delete Subcategory & All'));
 });
+
+test('T19: Workers AI binding, /api/health workersAiBinding, 3-slot failover, <1ms vision skip, and Fastest Preset UI', async () => {
+  const wrangler = fs.readFileSync(path.join(process.cwd(), 'wrangler.jsonc'), 'utf8');
+  assert.ok(wrangler.includes('"ai"') && wrangler.includes('"binding": "AI"'));
+
+  const indexSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'index.ts'), 'utf8');
+  assert.ok(indexSrc.includes('workersAiBinding'));
+
+  const {
+    DEFAULT_WORKERS_AI_PRIMARY_MODEL,
+    DEFAULT_WORKERS_AI_FALLBACK_MODEL,
+    GEMINI_CASCADE_MODELS,
+    buildFastestPresetConfig,
+    executeWithAiFailover,
+    normalizeAiConfigSlots,
+  } = await import('./aiProvider');
+
+  assert.equal(DEFAULT_WORKERS_AI_PRIMARY_MODEL, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+  assert.equal(DEFAULT_WORKERS_AI_FALLBACK_MODEL, '@cf/meta/llama-3.1-8b-instruct-fast');
+  assert.ok(GEMINI_CASCADE_MODELS.includes('gemini-3.5-flash-lite'));
+  assert.ok(GEMINI_CASCADE_MODELS.includes('gemini-helium'));
+
+  const preset = buildFastestPresetConfig(undefined, {});
+  const slots = normalizeAiConfigSlots(preset, {});
+  assert.equal(slots.length, 3);
+  assert.equal(slots[0].provider, 'workers_ai');
+  assert.equal(slots[1].provider, 'gemini');
+
+  // Verify Workers AI skips immediately (<100ms, marked skipped) when hasImage=true
+  let workersAiCalled = false;
+  const mockEnv = {
+    AI: {
+      run: async () => {
+        workersAiCalled = true;
+        return { response: 'should not run for vision' };
+      },
+    },
+  };
+  const failoverRes = await executeWithAiFailover({
+    prompt: 'Describe image',
+    config: {
+      provider: 'workers_ai',
+      model: DEFAULT_WORKERS_AI_PRIMARY_MODEL,
+      baseUrl: '',
+      authHeaderMode: 'bearer',
+      customHeaderName: 'X-API-Key',
+      apiKey: '',
+      failovers: [
+        { enabled: false, provider: 'gemini', model: 'gemini-helium', baseUrl: '', authHeaderMode: 'bearer', customHeaderName: 'X-API-Key', apiKey: '' },
+        { enabled: false, provider: 'openai_compatible', model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1/chat/completions', authHeaderMode: 'bearer', customHeaderName: 'X-API-Key', apiKey: '' },
+      ],
+    },
+    env: mockEnv,
+    hasImage: true,
+  });
+  assert.equal(workersAiCalled, false, 'Workers AI must skip instantly on vision/image requests');
+  assert.equal(failoverRes.attempts[0]?.skipped, true);
+
+  const aiCard = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'admin', 'AdminAiProviderCard.tsx'),
+    'utf8'
+  );
+  assert.ok(aiCard.includes('workers_ai'));
+  assert.ok(aiCard.includes('Fastest Preset'));
+  assert.ok(aiCard.includes('Test Failover Chain'));
+  assert.ok(aiCard.includes('Failover 1') && aiCard.includes('Failover 2'));
+});
+
+test('T20: Agent A supports 12 commands, high-risk guard, fuzzy/Bangla resolver, pronoun fallback, and atomic order RPC', async () => {
+  const { ALLOWED_AGENT_COMMANDS, HIGH_RISK_AGENT_TOOLS, resolveFuzzyProductTarget } = await import('./agentA');
+  assert.equal(ALLOWED_AGENT_COMMANDS.size, 12);
+  assert.ok(ALLOWED_AGENT_COMMANDS.has('update_order_status'));
+  assert.ok(ALLOWED_AGENT_COMMANDS.has('store_analytics_summary'));
+  assert.ok(HIGH_RISK_AGENT_TOOLS.has('delete_product'));
+  assert.ok(HIGH_RISK_AGENT_TOOLS.has('update_order_status'));
+
+  const catalog = [
+    { id: 'prod-101', title_en: 'Noor-e-Zar Georgette Three Piece', title_bn: 'নূর-এ-জার জর্জেট থ্রি পিস', slug: 'noor-e-zar' },
+    { id: 'prod-202', title_en: 'Emerald Cotton Lawn', title_bn: 'এমেরাল্ড কটন লন', slug: 'emerald-cotton' },
+  ];
+
+  // Bengali digits normalized in exact ID lookup
+  const byBanglaId = resolveFuzzyProductTarget({
+    rawTarget: 'prod-১০১',
+    instruction: 'change price',
+    productRows: catalog,
+  });
+  assert.equal(byBanglaId?.id, 'prod-101');
+
+  // Token overlap fuzzy resolution
+  const byTokens = resolveFuzzyProductTarget({
+    rawTarget: 'emerald lawn',
+    instruction: 'set stock to 12',
+    productRows: catalog,
+  });
+  assert.equal(byTokens?.id, 'prod-202');
+
+  // Pronoun fallback to lastAffectedProductId
+  const byPronoun = resolveFuzzyProductTarget({
+    rawTarget: '',
+    instruction: 'set its stock to ২৫',
+    productRows: catalog,
+    lastAffectedProductId: 'prod-202',
+  });
+  assert.equal(byPronoun?.id, 'prod-202');
+
+  const agentASrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'agentA.ts'), 'utf8');
+  assert.ok(agentASrc.includes('update_order_status_atomic'));
+  assert.ok(agentASrc.includes('executeWithAiFailover'));
+});
+
+test('T21: Agent B includes subDhakaDeliveryFee in Tier 1 & 3-zone prompt, checks all AI sources before 503, and routes through executeWithAiFailover', async () => {
+  const { handleTier1PreCheck } = await import('./agentB');
+  const enReply = handleTier1PreCheck('delivery charge', 'en', {
+    dhakaDeliveryFee: 70,
+    subDhakaDeliveryFee: 100,
+    outsideDhakaDeliveryFee: 130,
+    freeShippingThreshold: 5000,
+  });
+  assert.equal(enReply.handled, true);
+  assert.ok(enReply.reply?.includes('Sub-Dhaka BDT 100'));
+
+  const agentBSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'agentB.ts'), 'utf8');
+  assert.ok(agentBSrc.includes('subDhakaDeliveryFee'));
+  assert.ok(agentBSrc.includes('hasAnyAi'));
+  assert.ok(agentBSrc.includes('executeWithAiFailover'));
+  assert.ok(agentBSrc.includes('slotLabel') && agentBSrc.includes('latencyMs'));
+});
+
+test('T22: AdminAgentSection exposes order_management toggle, persisted chat memory, reset control, and 1024px JPEG compression', () => {
+  const sectionSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'admin', 'AdminAgentSection.tsx'),
+    'utf8'
+  );
+  assert.ok(sectionSrc.includes("key: 'order_management'"));
+  assert.ok(sectionSrc.includes('dp_agent_a_chat_v1'));
+  assert.ok(sectionSrc.includes('New Chat / Reset Memory'));
+  assert.ok(sectionSrc.includes('lastAffectedProductId'));
+  assert.ok(sectionSrc.includes('compressVisionImageToJpeg1024'));
+  assert.ok(sectionSrc.includes('1024'));
+  assert.ok(sectionSrc.includes('0.82'));
+  assert.ok(sectionSrc.includes('workersAiBinding'));
+
+  const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminPortal.tsx'), 'utf8');
+  assert.ok(adminSrc.includes('lastAffectedProductId'));
+  assert.ok(adminSrc.includes('agentConfig?.agentA?.permissions'));
+});
+

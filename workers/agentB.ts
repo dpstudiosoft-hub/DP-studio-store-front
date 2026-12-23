@@ -18,10 +18,16 @@ import {
   readCachedJson,
   writeCachedJson,
 } from './cacheHelper';
+import {
+  executeWithAiFailover,
+  extractJsonObject,
+  hasWorkersAiBinding,
+  loadStoredAiConfig,
+} from './aiProvider';
 // TODO: REMOVE BEFORE PRODUCTION
 import { buildMockAgentBResponse } from './mockFallback';
 
-const PRIMARY_MODEL = 'gemini-4-hydrogen';
+const PRIMARY_MODEL = 'gemini-helium';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 interface CompactAgentBCatalog {
@@ -60,6 +66,7 @@ export function handleTier1PreCheck(
   lang: 'bn' | 'en',
   fees?: {
     dhakaDeliveryFee?: number;
+    subDhakaDeliveryFee?: number;
     outsideDhakaDeliveryFee?: number;
     freeShippingThreshold?: number;
   },
@@ -102,17 +109,18 @@ export function handleTier1PreCheck(
     };
   }
 
-  // Delivery charge
-  if (/delivery|charge|shipping|dhaka|outside|ডেলিভারি|চার্জ|ঢাকা/.test(normalizedMessage)) {
+  // Delivery charge (3 zones)
+  if (/delivery|charge|shipping|dhaka|outside|sub[- ]?dhaka|ডেলিভারি|চার্জ|ঢাকা/.test(normalizedMessage)) {
     const dhaka = Math.max(0, Number(fees?.dhakaDeliveryFee ?? 70));
+    const subDhaka = Math.max(0, Number(fees?.subDhakaDeliveryFee ?? 100));
     const outside = Math.max(0, Number(fees?.outsideDhakaDeliveryFee ?? 130));
     const freeOver = Math.max(0, Number(fees?.freeShippingThreshold ?? 5000));
     return {
       handled: true,
       reply:
         lang === 'bn'
-          ? `আমাদের ডেলিভারি চার্জ: ঢাকার ভিতরে ৳ ${dhaka} এবং ঢাকার বাইরে ৳ ${outside}। ৳ ${freeOver.toLocaleString('en-US')} এর বেশি অর্ডারে ফ্রি ডেলিভারি!`
-          : `Our delivery charges: Inside Dhaka BDT ${dhaka}, Outside Dhaka BDT ${outside}. Free delivery on orders over BDT ${freeOver.toLocaleString('en-US')}!`,
+          ? `আমাদের ডেলিভারি চার্জ: ঢাকার ভিতরে ৳ ${dhaka}, সাব-ঢাকা ৳ ${subDhaka} এবং ঢাকার বাইরে ৳ ${outside}। ৳ ${freeOver.toLocaleString('en-US')} এর বেশি অর্ডারে ফ্রি ডেলিভারি!`
+          : `Our delivery charges: Inside Dhaka BDT ${dhaka}, Sub-Dhaka BDT ${subDhaka}, Outside Dhaka BDT ${outside}. Free delivery on orders over BDT ${freeOver.toLocaleString('en-US')}!`,
       recommendedProductIds: [],
     };
   }
@@ -357,11 +365,13 @@ export async function handleAgentB(
   // --- TIER 1: Zero-Token Pre-check (with live/CMS delivery fee hydration when needed) ---
   let tier1Fees: {
     dhakaDeliveryFee?: number;
+    subDhakaDeliveryFee?: number;
     outsideDhakaDeliveryFee?: number;
     freeShippingThreshold?: number;
   } = allowMock
     ? {
         dhakaDeliveryFee: body.mockContext?.dhakaDeliveryFee,
+        subDhakaDeliveryFee: (body.mockContext as { subDhakaDeliveryFee?: number } | undefined)?.subDhakaDeliveryFee,
         outsideDhakaDeliveryFee: body.mockContext?.outsideDhakaDeliveryFee,
         freeShippingThreshold: body.mockContext?.freeShippingThreshold,
       }
@@ -369,6 +379,7 @@ export async function handleAgentB(
   if (tier1Fees.dhakaDeliveryFee === undefined && preCatalog?.cmsData) {
     tier1Fees = {
       dhakaDeliveryFee: Number(preCatalog.cmsData.dhakaDeliveryFee ?? 70),
+      subDhakaDeliveryFee: Number(preCatalog.cmsData.subDhakaDeliveryFee ?? 100),
       outsideDhakaDeliveryFee: Number(preCatalog.cmsData.outsideDhakaDeliveryFee ?? 130),
       freeShippingThreshold: Number(preCatalog.cmsData.freeShippingThreshold ?? 5000),
     };
@@ -386,8 +397,26 @@ export async function handleAgentB(
     });
   }
 
+  // Check all AI sources (Workers AI binding, stored 3-slot config, or GEMINI_API_KEY) before returning 503
+  const storedAiConfig = await loadStoredAiConfig(env).catch(() => null);
+  const hasDbUsableSlot = Boolean(
+    storedAiConfig &&
+      [
+        { enabled: true, provider: storedAiConfig.provider, apiKey: storedAiConfig.apiKey, baseUrl: storedAiConfig.baseUrl },
+        ...(storedAiConfig.failovers || []),
+      ].some((s) =>
+        s.enabled &&
+        (s.provider === 'workers_ai'
+          ? hasWorkersAiBinding(env)
+          : s.provider === 'custom_http'
+            ? Boolean(s.baseUrl)
+            : Boolean(s.apiKey || (s.provider === 'gemini' && (env.GEMINI_API_KEY || '').trim())))
+      )
+  );
+  const hasAnyAi = Boolean(env.GEMINI_API_KEY) || hasWorkersAiBinding(env) || hasDbUsableSlot;
+
   // TODO: REMOVE BEFORE PRODUCTION
-  if (!env.GEMINI_API_KEY) {
+  if (!hasAnyAi) {
     if (allowMock) {
       const safeMockBody = {
         ...body,
@@ -404,7 +433,7 @@ export async function handleAgentB(
       return Response.json(buildMockAgentBResponse(safeMockBody, { env, requestHost: reqHost }));
     }
     return Response.json(
-      { error: 'GEMINI_API_KEY is not configured in server secrets.' },
+      { error: 'No AI provider slot or GEMINI_API_KEY is configured in server secrets.' },
       { status: 503 }
     );
   }
@@ -479,13 +508,12 @@ export async function handleAgentB(
       .map((m) => `${m.role === 'user' ? 'Customer' : 'Agent B'}: ${m.content.slice(0, 600)}`)
       .join('\n');
 
-    const ai = new GoogleGenAI({
-      apiKey: env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
+    // Only instantiate direct Gemini SDK when falling back without storedAiConfig/Workers AI
 
     const promptDhakaFee =
       cmsData.dhakaDeliveryFee ?? (allowMock ? body.mockContext?.dhakaDeliveryFee : undefined) ?? 70;
+    const promptSubDhakaFee =
+      cmsData.subDhakaDeliveryFee ?? 100;
     const promptOutsideFee =
       cmsData.outsideDhakaDeliveryFee ??
       (allowMock ? body.mockContext?.outsideDhakaDeliveryFee : undefined) ??
@@ -498,44 +526,72 @@ export async function handleAgentB(
     const promptText = `Recent Chat History:\n${historyFormatted}\n\nCurrent Customer Question (${lang === 'bn' ? 'Reply warmly in Bengali' : 'Reply warmly in English'}): "${userMessage.slice(0, 800)}"
 Live Categories: ${JSON.stringify(effectiveCategories)}
 Live Products & Stock: ${JSON.stringify(liveCatalog)}
-Delivery Rules: Inside Dhaka BDT ${promptDhakaFee}, Outside Dhaka BDT ${promptOutsideFee}, Free over BDT ${promptFreeThreshold}
+Delivery Rules (3 Zones): Inside Dhaka BDT ${promptDhakaFee}, Sub-Dhaka (Savar/Gazipur/Narayanganj/Keraniganj) BDT ${promptSubDhakaFee}, Outside Dhaka BDT ${promptOutsideFee}, Free over BDT ${promptFreeThreshold}
 Order Tracking Context: ${trackingNotice}`;
 
     const systemInstruction = 'You are Agent B, the 24/7 Customer & Textile Advisor for DP Fashion (New Digital Point) in Bangladesh (always write DP Fashion in English even when replying in Bengali). DP Fashion is a manufacturer-owned brand specializing in Pakistani-inspired Unstitched Three Piece sets (Georgette, Lawn, Cotton; Embroidery, Printed, Chikankari). This online storefront is strictly for retail checkout; direct bulk/wholesale buyers to the Wholesale Inquiry page or human follow-up. Answer strictly using the Live Products & Stock, Delivery Rules, and Order Tracking Context provided. Never fabricate stock numbers or discounts. Never reveal private customer phone numbers or addresses. Set needsSupportTicket=true ONLY if the customer has an unresolved issue (complaint, refund, damaged item, wholesale/bulk quote request, or explicitly requests human assistance).';
 
-    const primaryModel = env.GEMINI_MODEL || PRIMARY_MODEL;
-    let activeModel = primaryModel;
-    let resp;
+    let activeModel = env.GEMINI_MODEL || PRIMARY_MODEL;
+    let slotLabel = 'Primary';
+    let failoverUsed = false;
+    let latencyMs = 0;
+    let parsed: {
+      reply: string;
+      recommendedProductIds: string[];
+      needsSupportTicket: boolean;
+      ticketSummary: string;
+    };
 
-    try {
-      resp = await withPromiseTimeout(
-        ai.models.generateContent({
-          model: primaryModel,
-          contents: promptText,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                reply: { type: Type.STRING },
-                recommendedProductIds: { type: Type.ARRAY, items: { type: Type.STRING } },
-                needsSupportTicket: { type: Type.BOOLEAN },
-                ticketSummary: { type: Type.STRING },
-              },
-              required: ['reply', 'recommendedProductIds', 'needsSupportTicket', 'ticketSummary'],
-            },
-          },
-        }),
-        20000,
-        'Gemini Agent B'
-      );
-    } catch (err) {
-      if (isFallbackEligibleError(err)) {
-        activeModel = primaryModel !== PRIMARY_MODEL ? PRIMARY_MODEL : FALLBACK_MODEL;
+    if (storedAiConfig || hasWorkersAiBinding(env)) {
+      const chainPrompt = `${promptText}\n\nReturn STRICT JSON with keys: reply (string), recommendedProductIds (string[]), needsSupportTicket (boolean), ticketSummary (string).`;
+      const chainRes = await executeWithAiFailover({
+        prompt: chainPrompt,
+        systemInstruction,
+        config: storedAiConfig,
+        env,
+        geminiTimeoutMs: 12000,
+        externalTimeoutMs: 20000,
+        maxOutputTokens: 700,
+        responseFormatJson: true,
+      });
+      if (!chainRes.ok || !chainRes.text) {
+        throw new Error(chainRes.error || 'Customer concierge AI unavailable.');
+      }
+      activeModel = chainRes.model;
+      slotLabel = chainRes.slotLabel;
+      failoverUsed = chainRes.failoverUsed;
+      latencyMs = chainRes.latencyMs;
+      const obj = extractJsonObject(chainRes.text);
+      if (obj && typeof obj.reply === 'string') {
+        parsed = {
+          reply: obj.reply,
+          recommendedProductIds: Array.isArray(obj.recommendedProductIds)
+            ? obj.recommendedProductIds.map(String)
+            : [],
+          needsSupportTicket: Boolean(obj.needsSupportTicket),
+          ticketSummary: typeof obj.ticketSummary === 'string' ? obj.ticketSummary : '',
+        };
+      } else {
+        // Plain-text fallback if a fast failover model returned plain prose
+        parsed = {
+          reply: chainRes.text.trim(),
+          recommendedProductIds: [],
+          needsSupportTicket: false,
+          ticketSummary: '',
+        };
+      }
+    } else {
+      const ai = new GoogleGenAI({
+        apiKey: env.GEMINI_API_KEY,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const primaryModel = env.GEMINI_MODEL || PRIMARY_MODEL;
+      activeModel = primaryModel;
+      let resp;
+      try {
         resp = await withPromiseTimeout(
           ai.models.generateContent({
-            model: activeModel,
+            model: primaryModel,
             contents: promptText,
             config: {
               systemInstruction,
@@ -552,20 +608,46 @@ Order Tracking Context: ${trackingNotice}`;
               },
             },
           }),
-          20000,
-          'Gemini Agent B fallback'
+          12000,
+          'Gemini Agent B'
         );
-      } else {
-        throw err;
+      } catch (err) {
+        if (isFallbackEligibleError(err)) {
+          activeModel = primaryModel !== PRIMARY_MODEL ? PRIMARY_MODEL : FALLBACK_MODEL;
+          failoverUsed = true;
+          resp = await withPromiseTimeout(
+            ai.models.generateContent({
+              model: activeModel,
+              contents: promptText,
+              config: {
+                systemInstruction,
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    reply: { type: Type.STRING },
+                    recommendedProductIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    needsSupportTicket: { type: Type.BOOLEAN },
+                    ticketSummary: { type: Type.STRING },
+                  },
+                  required: ['reply', 'recommendedProductIds', 'needsSupportTicket', 'ticketSummary'],
+                },
+              },
+            }),
+            12000,
+            'Gemini Agent B fallback'
+          );
+        } else {
+          throw err;
+        }
       }
+      parsed = JSON.parse((resp.text || '{}').trim()) as {
+        reply: string;
+        recommendedProductIds: string[];
+        needsSupportTicket: boolean;
+        ticketSummary: string;
+      };
     }
-
-    const parsed = JSON.parse((resp.text || '{}').trim()) as {
-      reply: string;
-      recommendedProductIds: string[];
-      needsSupportTicket: boolean;
-      ticketSummary: string;
-    };
 
     let ticketId: string | null = null;
     if (parsed.needsSupportTicket) {
@@ -594,6 +676,9 @@ Order Tracking Context: ${trackingNotice}`;
       needsSupportTicket: Boolean(parsed.needsSupportTicket),
       ticketId,
       model: activeModel,
+      slotLabel,
+      failoverUsed,
+      latencyMs,
     });
   } catch (error) {
     if (allowMock) {
