@@ -14,10 +14,10 @@ import {
   type WorkerEnv,
 } from './supabaseAuth';
 import {
+  AI_BUDGET_MS_STORE_MANAGER,
   executeWithAiFailover,
   extractJsonObject,
-  hasWorkersAiBinding,
-  loadStoredAiConfig,
+  loadStoredDualAiConfigs,
   normalizeAiConfigSlots,
 } from './aiProvider';
 import { purgeStorefrontCaches } from './cacheHelper';
@@ -60,6 +60,164 @@ const MAX_BASE64_IMAGE_CHARS = 6_900_000;
 export interface AgentChatMessage {
   role: 'user' | 'assistant';
   content: string;
+}
+
+export const AGENT_A_IDEMPOTENCY_TTL_MS = 5 * 60 * 1000;
+const AGENT_A_IDEMPOTENCY_MAX_ENTRIES = 200;
+
+const agentAIdempotencyCache = new Map<
+  string,
+  { expiresAt: number; payload: Record<string, unknown> }
+>();
+
+export function resetAgentAIdempotencyCache(): void {
+  agentAIdempotencyCache.clear();
+}
+
+function getCachedAgentAResult(cacheKey: string): Record<string, unknown> | null {
+  const hit = agentAIdempotencyCache.get(cacheKey);
+  if (!hit) return null;
+  if (Date.now() >= hit.expiresAt) {
+    agentAIdempotencyCache.delete(cacheKey);
+    return null;
+  }
+  return hit.payload;
+}
+
+function storeCachedAgentAResult(cacheKey: string, payload: Record<string, unknown>): void {
+  if (agentAIdempotencyCache.size >= AGENT_A_IDEMPOTENCY_MAX_ENTRIES) {
+    const oldestKey = agentAIdempotencyCache.keys().next().value;
+    if (oldestKey) agentAIdempotencyCache.delete(oldestKey);
+  }
+  agentAIdempotencyCache.set(cacheKey, {
+    expiresAt: Date.now() + AGENT_A_IDEMPOTENCY_TTL_MS,
+    payload,
+  });
+}
+
+export interface AgentACommandPlan {
+  commandType?: string;
+  targetProductId?: string;
+  priceBDT?: number;
+  stock?: number;
+  featured?: boolean;
+  titleEn?: string;
+  titleBn?: string;
+  categoryId?: string;
+  nameEn?: string;
+  nameBn?: string;
+  parentId?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  tags?: string[];
+  dhakaDeliveryFee?: number;
+  subDhakaDeliveryFee?: number;
+  outsideDhakaDeliveryFee?: number;
+  freeShippingThreshold?: number;
+  announcementBn?: string;
+  announcementEn?: string;
+  orderNumber?: string;
+  status?: string;
+  message?: string;
+}
+
+/**
+ * Zero-LLM deterministic fast paths for unambiguous Store Manager operations
+ * (analytics summary, single-zone delivery fee updates, explicit order transitions).
+ */
+export function matchDeterministicAgentACommand(rawInstruction: string): AgentACommandPlan | null {
+  const clean = toAsciiDigits(rawInstruction || '').trim();
+  const lower = clean.toLowerCase();
+  if (!lower) return null;
+
+  // 1. Store analytics summary
+  if (
+    /^(?:please\s+)?(?:show|give|get|run|view)?\s*(?:me\s+)?(?:the\s+)?(?:store|sales|daily|live)?\s*(?:analytics|summary|stats|report)(?:\s+please)?[.?!]?$/.test(
+      lower
+    ) ||
+    /^(?:স্টোর\s*(?:সামারি|রিপোর্ট|হিসাব)|অ্যানালিটিক্স(?:\s*দেখাও)?)[।.?!]?$/.test(clean)
+  ) {
+    return {
+      commandType: 'store_analytics_summary',
+      message: 'Live Store Summary.',
+    };
+  }
+
+  // 2. Single-zone delivery fee / free shipping threshold update
+  const freeShipMatch =
+    /^(?:please\s+)?(?:set|change|update)\s+(?:the\s+)?free\s+(?:shipping|delivery)\s+(?:threshold|limit|minimum|over)\s+(?:to|at|=)?\s*(?:bdt|tk|৳)?\s*(\d{1,6})(?:\s*(?:bdt|tk|৳))?[.?!]?$/.exec(
+      lower
+    );
+  if (freeShipMatch) {
+    const val = Math.round(Number(freeShipMatch[1]));
+    if (Number.isFinite(val) && val >= 0 && val <= 100000) {
+      return {
+        commandType: 'update_cms_delivery',
+        freeShippingThreshold: val,
+        message: `Updated free shipping threshold to BDT ${val}.`,
+      };
+    }
+  }
+
+  const deliveryZoneMatch =
+    /^(?:please\s+)?(?:set|change|update)\s+(?:the\s+)?(inside\s+dhaka|dhaka|sub[\s-]?dhaka|outside\s+dhaka)\s+(?:delivery|shipping)(?:\s+(?:fee|charge))?\s+(?:to|at|=)?\s*(?:bdt|tk|৳)?\s*(\d{1,5})(?:\s*(?:bdt|tk|৳))?[.?!]?$/.exec(
+      lower
+    );
+  if (deliveryZoneMatch) {
+    const zoneRaw = deliveryZoneMatch[1].replace(/\s+/g, ' ').trim();
+    const fee = Math.round(Number(deliveryZoneMatch[2]));
+    if (Number.isFinite(fee) && fee >= 0 && fee <= 50000) {
+      if (zoneRaw === 'dhaka' || zoneRaw === 'inside dhaka') {
+        return {
+          commandType: 'update_cms_delivery',
+          dhakaDeliveryFee: fee,
+          message: `Updated Inside Dhaka delivery fee to BDT ${fee}.`,
+        };
+      }
+      if (zoneRaw.startsWith('sub')) {
+        return {
+          commandType: 'update_cms_delivery',
+          subDhakaDeliveryFee: fee,
+          message: `Updated Sub-Dhaka delivery fee to BDT ${fee}.`,
+        };
+      }
+      return {
+        commandType: 'update_cms_delivery',
+        outsideDhakaDeliveryFee: fee,
+        message: `Updated Outside Dhaka delivery fee to BDT ${fee}.`,
+      };
+    }
+  }
+
+  // 3. Explicit order status transition (strictly gated by order_management + confirmHighRisk)
+  const cancelOrderMatch =
+    /^(?:please\s+)?cancel\s+(?:the\s+)?order\s+([a-z]{2}-\d{4}-\d{3,6})[.?!]?$/i.exec(clean);
+  if (cancelOrderMatch) {
+    const orderNumber = cancelOrderMatch[1].toUpperCase();
+    return {
+      commandType: 'update_order_status',
+      orderNumber,
+      status: 'cancelled',
+      message: `Order ${orderNumber} will be updated to "cancelled". Please confirm.`,
+    };
+  }
+
+  const updateOrderMatch =
+    /^(?:please\s+)?(?:mark|set|update|change)\s+(?:the\s+)?order\s+([a-z]{2}-\d{4}-\d{3,6})(?:\s+status)?\s+(?:as|to)\s+(pending|confirmed|shipped|delivered|cancelled)[.?!]?$/i.exec(
+      clean
+    );
+  if (updateOrderMatch) {
+    const orderNumber = updateOrderMatch[1].toUpperCase();
+    const status = updateOrderMatch[2].toLowerCase();
+    return {
+      commandType: 'update_order_status',
+      orderNumber,
+      status,
+      message: `Order ${orderNumber} will be updated to "${status}". Please confirm.`,
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -134,21 +292,20 @@ function slugifyId(input: string, prefix: string): string {
   return clean ? `${prefix}-${clean}-${Date.now().toString(36)}` : `${prefix}-${Date.now().toString(36)}`;
 }
 
-function hasUsableAiProvider(
-  storedConfig: Awaited<ReturnType<typeof loadStoredAiConfig>>,
+function hasUsableStoreManagerProvider(
+  storedConfig: Awaited<ReturnType<typeof loadStoredDualAiConfigs>>['storeManager'],
   env: WorkerEnv
 ): boolean {
-  if (hasWorkersAiBinding(env)) return true;
+  // Store Manager strictly excludes workers_ai; requires Gemini, OpenAI-compatible, or Custom HTTPS
   if ((env.GEMINI_API_KEY || '').trim()) return true;
-  const slots = normalizeAiConfigSlots(storedConfig, env);
+  const slots = normalizeAiConfigSlots(storedConfig, env, 'store_manager');
   return slots.some(
     (s) =>
       s.enabled &&
-      (s.provider === 'workers_ai'
-        ? hasWorkersAiBinding(env)
-        : s.provider === 'custom_http'
-          ? Boolean(s.baseUrl)
-          : Boolean(s.apiKey || (s.provider === 'gemini' && (env.GEMINI_API_KEY || '').trim())))
+      s.provider !== 'workers_ai' &&
+      (s.provider === 'custom_http'
+        ? Boolean(s.baseUrl)
+        : Boolean(s.apiKey || (s.provider === 'gemini' && (env.GEMINI_API_KEY || '').trim())))
   );
 }
 
@@ -176,6 +333,7 @@ export async function handleAgentA(
     categoryName?: string;
     instruction?: string;
     confirmHighRisk?: boolean;
+    idempotencyKey?: string;
     messages?: AgentChatMessage[];
     lastAffectedProductId?: string;
     imageUrl?: string;
@@ -187,8 +345,31 @@ export async function handleAgentA(
     mockContext?: Parameters<typeof buildMockAgentAResponse>[0]['mockContext'];
   };
 
-  const storedConfig = await loadStoredAiConfig(env);
-  if (!hasUsableAiProvider(storedConfig, env)) {
+  const isCmsCommand =
+    body.action !== 'test_connection' &&
+    body.action !== 'generate_seo' &&
+    body.action !== 'analyze_product_image';
+
+  const rawIdempotencyKey =
+    typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim().slice(0, 120) : '';
+  const idempotencyCacheKey =
+    isCmsCommand && rawIdempotencyKey
+      ? `${authUser.uid}:${rawIdempotencyKey}:${body.confirmHighRisk ? 'confirm' : 'plan'}`
+      : '';
+  if (idempotencyCacheKey) {
+    const cached = getCachedAgentAResult(idempotencyCacheKey);
+    if (cached) {
+      return Response.json({ ...cached, deduplicated: true }, { status: 200 });
+    }
+  }
+
+  const trimmedInstruction = isCmsCommand
+    ? toAsciiDigits((body.instruction || '').trim()).slice(0, 800)
+    : '';
+  const fastPathPlan = isCmsCommand ? matchDeterministicAgentACommand(trimmedInstruction) : null;
+
+  const { storeManager: storedConfig } = await loadStoredDualAiConfigs(env);
+  if (!fastPathPlan && !hasUsableStoreManagerProvider(storedConfig, env)) {
     if (isMockFallbackAllowed(env, reqHost)) {
       return Response.json(
         buildMockAgentAResponse(body, { env, requestHost: reqHost }),
@@ -196,7 +377,7 @@ export async function handleAgentA(
       );
     }
     return Response.json(
-      { error: 'No AI provider slot or GEMINI_API_KEY is configured on the Cloudflare Worker.' },
+      { error: 'No Store Manager AI provider (Gemini/OpenAI-Compatible/Custom HTTPS) or GEMINI_API_KEY is configured.' },
       { status: 503 }
     );
   }
@@ -206,8 +387,10 @@ export async function handleAgentA(
       prompt: 'Respond with one concise sentence confirming DP Fashion Admin Agent A connectivity.',
       config: storedConfig,
       env,
+      target: 'store_manager',
+      budgetMs: AI_BUDGET_MS_STORE_MANAGER,
       geminiTimeoutMs: 9000,
-      externalTimeoutMs: 15000,
+      externalTimeoutMs: 12000,
       maxOutputTokens: 120,
     });
     if (!res.ok) {
@@ -239,8 +422,10 @@ export async function handleAgentA(
 Return STRICT JSON with keys: titleBn, titleEn, subtitleBn, subtitleEn, descriptionBn, descriptionEn, seoTitle, seoDescription, tags (string array).`,
       config: storedConfig,
       env,
+      target: 'store_manager',
+      budgetMs: AI_BUDGET_MS_STORE_MANAGER,
       geminiTimeoutMs: 12000,
-      externalTimeoutMs: 20000,
+      externalTimeoutMs: 16000,
       maxOutputTokens: 1100,
       responseFormatJson: true,
       requireJsonObject: true,
@@ -308,10 +493,12 @@ Return STRICT JSON with keys: titleBn, titleEn, subtitleBn, subtitleEn, descript
 Return STRICT JSON with keys: titleEn, titleBn, shortDescriptionEn, shortDescriptionBn, longDescriptionEn, longDescriptionBn, category, color, pattern, material, style, seoTags (string array), suggestedPriceBDT (number).`,
       config: storedConfig,
       env,
+      target: 'store_manager',
+      budgetMs: AI_BUDGET_MS_STORE_MANAGER,
       imageInline,
       hasImage: Boolean(imageInline || rawImageUrl),
-      geminiTimeoutMs: 16000,
-      externalTimeoutMs: 25000,
+      geminiTimeoutMs: 15000,
+      externalTimeoutMs: 18000,
       maxOutputTokens: 1400,
       responseFormatJson: true,
       requireJsonObject: true,
@@ -378,22 +565,42 @@ Return STRICT JSON with keys: titleEn, titleBn, shortDescriptionEn, shortDescrip
     }
   }
 
-  const recentHistory = Array.isArray(body.messages)
-    ? body.messages
-        .slice(-10)
-        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-        .map((m) => `${m.role === 'user' ? 'Admin' : 'Agent A'}: ${m.content.slice(0, 260)}`)
-        .join('\n')
-    : '';
+  let plan: AgentACommandPlan | null = fastPathPlan;
+  let meta: {
+    provider: string;
+    model: string;
+    slotLabel: string;
+    failoverUsed: boolean;
+    latencyMs: number;
+    fastPath?: boolean;
+  };
 
-  const catalogList = productRows
-    .map((p) => `${String(p.id)}: ${String(p.title_en)} | ${String(p.title_bn || '')} (${String(p.price_bdt)} BDT)`)
-    .join('\n');
-  const categoryList = categoryRows
-    .map((c) => `${String(c.id)}: ${String(c.name_en)}`)
-    .join(', ');
+  if (fastPathPlan) {
+    meta = {
+      provider: 'deterministic',
+      model: 'zero-llm-fast-path',
+      slotLabel: 'Fast Path',
+      failoverUsed: false,
+      latencyMs: 0,
+      fastPath: true,
+    };
+  } else {
+    const recentHistory = Array.isArray(body.messages)
+      ? body.messages
+          .slice(-10)
+          .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+          .map((m) => `${m.role === 'user' ? 'Admin' : 'Agent A'}: ${m.content.slice(0, 260)}`)
+          .join('\n')
+      : '';
 
-  const systemInstruction = `You are DP Fashion's Admin Operations Agent A. Map the admin's instruction to ONE structured JSON operation.
+    const catalogList = productRows
+      .map((p) => `${String(p.id)}: ${String(p.title_en)} | ${String(p.title_bn || '')} (${String(p.price_bdt)} BDT)`)
+      .join('\n');
+    const categoryList = categoryRows
+      .map((c) => `${String(c.id)}: ${String(c.name_en)}`)
+      .join(', ');
+
+    const systemInstruction = `You are DP Fashion's Admin Operations Agent A. Map the admin's instruction to ONE structured JSON operation.
 Allowed commandType values (12 total):
 - "answer_only"
 - "create_product" (titleEn, titleBn, priceBDT, categoryId, stock?)
@@ -410,54 +617,40 @@ Allowed commandType values (12 total):
 
 Never execute destructive changes silently. Return STRICT JSON only with "commandType", "message", and any relevant parameters.`;
 
-  const prompt = `${recentHistory ? `Recent Chat Memory:\n${recentHistory}\n\n` : ''}${
-    body.lastAffectedProductId ? `Last Affected Product ID: ${body.lastAffectedProductId}\n\n` : ''
-  }Catalog:\n${catalogList}\nCategories: ${categoryList}\n\nInstruction: "${instruction}"`;
+    const prompt = `${recentHistory ? `Recent Chat Memory:\n${recentHistory}\n\n` : ''}${
+      body.lastAffectedProductId ? `Last Affected Product ID: ${body.lastAffectedProductId}\n\n` : ''
+    }Catalog:\n${catalogList}\nCategories: ${categoryList}\n\nInstruction: "${instruction}"`;
 
-  const res = await executeWithAiFailover({
-    prompt,
-    systemInstruction,
-    config: storedConfig,
-    env,
-    geminiTimeoutMs: 12000,
-    externalTimeoutMs: 20000,
-    maxOutputTokens: 900,
-    responseFormatJson: true,
-    requireJsonObject: true,
-  });
+    const res = await executeWithAiFailover({
+      prompt,
+      systemInstruction,
+      config: storedConfig,
+      env,
+      target: 'store_manager',
+      budgetMs: AI_BUDGET_MS_STORE_MANAGER,
+      geminiTimeoutMs: 12000,
+      externalTimeoutMs: 16000,
+      maxOutputTokens: 900,
+      responseFormatJson: true,
+      requireJsonObject: true,
+    });
 
-  if (!res.ok || !res.text) {
-    return Response.json(
-      { error: res.error || 'Agent A returned an unsupported or invalid command payload.' },
-      { status: 502 }
-    );
+    if (!res.ok || !res.text) {
+      return Response.json(
+        { error: res.error || 'Agent A returned an unsupported or invalid command payload.' },
+        { status: 502 }
+      );
+    }
+
+    plan = extractJsonObject(res.text) as AgentACommandPlan | null;
+    meta = {
+      provider: res.provider,
+      model: res.model,
+      slotLabel: res.slotLabel,
+      failoverUsed: res.failoverUsed,
+      latencyMs: res.latencyMs,
+    };
   }
-
-  const plan = extractJsonObject(res.text) as {
-    commandType?: string;
-    targetProductId?: string;
-    priceBDT?: number;
-    stock?: number;
-    featured?: boolean;
-    titleEn?: string;
-    titleBn?: string;
-    categoryId?: string;
-    nameEn?: string;
-    nameBn?: string;
-    parentId?: string;
-    seoTitle?: string;
-    seoDescription?: string;
-    tags?: string[];
-    dhakaDeliveryFee?: number;
-    subDhakaDeliveryFee?: number;
-    outsideDhakaDeliveryFee?: number;
-    freeShippingThreshold?: number;
-    announcementBn?: string;
-    announcementEn?: string;
-    orderNumber?: string;
-    status?: string;
-    message?: string;
-  } | null;
 
   const commandType = String(plan?.commandType || '');
   if (!plan || !ALLOWED_AGENT_COMMANDS.has(commandType)) {
@@ -466,14 +659,6 @@ Never execute destructive changes silently. Return STRICT JSON only with "comman
       { status: 502 }
     );
   }
-
-  const meta = {
-    provider: res.provider,
-    model: res.model,
-    slotLabel: res.slotLabel,
-    failoverUsed: res.failoverUsed,
-    latencyMs: res.latencyMs,
-  };
 
   // Enforce order_management permission gate BEFORE asking for high-risk approval
   if (commandType === 'update_order_status' && body.permissions && body.permissions.order_management === false) {
@@ -620,12 +805,13 @@ Never execute destructive changes silently. Return STRICT JSON only with "comman
         supabaseRestUpsert({
           table: 'product_stock',
           row: {
+            id: `${targetProductId}_${firstVar.id}`,
             product_id: targetProductId,
             variant_id: firstVar.id,
             stock: nextStock,
             updated_at: nowIso,
           },
-          onConflict: 'product_id,variant_id',
+          onConflict: 'id',
           env,
         }),
         supabaseRestUpdate({
@@ -684,8 +870,8 @@ Never execute destructive changes silently. Return STRICT JSON only with "comman
     if (up.ok) {
       await supabaseRestUpsert({
         table: 'product_stock',
-        row: { id: `${newId}__${variantId}`, product_id: newId, variant_id: variantId, stock: stockQty, updated_at: nowIso },
-        onConflict: 'product_id,variant_id',
+        row: { id: `${newId}_${variantId}`, product_id: newId, variant_id: variantId, stock: stockQty, updated_at: nowIso },
+        onConflict: 'id',
         env,
       }).catch(() => undefined);
       executed = true;
@@ -790,15 +976,17 @@ Never execute destructive changes silently. Return STRICT JSON only with "comman
     });
   }
 
-  return Response.json(
-    {
-      ok: true,
-      ...meta,
-      executed,
-      commandType,
-      lastAffectedProductId: nextAffectedProductId,
-      message: responseMessage,
-    },
-    { status: 200 }
-  );
+  const finalPayload: Record<string, unknown> = {
+    ok: true,
+    ...meta,
+    executed,
+    commandType,
+    lastAffectedProductId: nextAffectedProductId,
+    message: responseMessage,
+  };
+  if (idempotencyCacheKey && (executed || commandType === 'store_analytics_summary')) {
+    storeCachedAgentAResult(idempotencyCacheKey, finalPayload);
+  }
+
+  return Response.json(finalPayload, { status: 200 });
 }

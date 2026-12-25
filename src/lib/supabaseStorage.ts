@@ -226,11 +226,3 @@ export async function uploadMediaWithStats(
 
   throw new Error('Admin Supabase authentication is required to upload media assets.');
 }
-
-export async function uploadMediaToStorage(
-  file: File,
-  folder: MediaFolder
-): Promise<string> {
-  const result = await uploadMediaWithStats(file, folder);
-  return result.url;
-}

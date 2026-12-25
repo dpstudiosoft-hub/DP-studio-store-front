@@ -7,6 +7,7 @@ import { toReadableErrorMessage } from '../src/lib/readableError';
 
 export type AiProviderType = 'workers_ai' | 'gemini' | 'openai_compatible' | 'custom_http';
 export type AiAuthHeaderMode = 'bearer' | 'x_api_key' | 'custom_header';
+export type AiPipelineTarget = 'customer_service' | 'store_manager';
 
 export interface AiSlotConfig {
   enabled: boolean;
@@ -41,6 +42,7 @@ export interface PublicAiSlotSummary {
   hasApiKey: boolean;
   maskedApiKey: string;
   source: 'binding' | 'database' | 'env' | 'none';
+  cooldownRemainingSec?: number;
 }
 
 export interface PublicAiProviderSummary {
@@ -87,7 +89,84 @@ export const GEMINI_CASCADE_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'] 
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1/chat/completions';
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 
+export const AI_BUDGET_MS_CUSTOMER_SERVICE = 12_000;
+export const AI_BUDGET_MS_STORE_MANAGER = 22_000;
+export const AI_COOLDOWN_429_MS = 5 * 60 * 1000;
+export const AI_COOLDOWN_TRANSIENT_MS = 60 * 1000;
+
 export const SLOT_LABELS = ['Primary', 'Failover 1', 'Failover 2'] as const;
+
+// Independent per-slot cooldown circuit breakers (reset automatically on AI/integrations save)
+const slotCircuitBreakers = new Map<string, { openUntilMs: number; reason: string }>();
+
+function circuitKey(target: AiPipelineTarget, slotIndex: number): string {
+  return `${target}:${slotIndex}`;
+}
+
+export function getSlotCooldownRemainingMs(target: AiPipelineTarget, slotIndex: number): number {
+  const entry = slotCircuitBreakers.get(circuitKey(target, slotIndex));
+  if (!entry) return 0;
+  const rem = entry.openUntilMs - Date.now();
+  if (rem <= 0) {
+    slotCircuitBreakers.delete(circuitKey(target, slotIndex));
+    return 0;
+  }
+  return rem;
+}
+
+export function recordSlotFailure(
+  target: AiPipelineTarget,
+  slotIndex: number,
+  status?: number,
+  errorText?: string
+): void {
+  const isQuota429 =
+    status === 429 || /\b429\b|quota|RESOURCE_EXHAUSTED|rate.?limit/i.test(errorText || '');
+  const isTransient =
+    isQuota429 ||
+    (typeof status === 'number' && (status >= 500 || status === 404 || status === 408)) ||
+    /timeout|aborted|UNAVAILABLE|overloaded|high demand|not found/i.test(errorText || '');
+  if (!isTransient) return;
+  const durationMs = isQuota429 ? AI_COOLDOWN_429_MS : AI_COOLDOWN_TRANSIENT_MS;
+  slotCircuitBreakers.set(circuitKey(target, slotIndex), {
+    openUntilMs: Date.now() + durationMs,
+    reason: isQuota429 ? 'quota_429' : 'transient',
+  });
+}
+
+export function clearSlotCooldown(target: AiPipelineTarget, slotIndex: number): void {
+  slotCircuitBreakers.delete(circuitKey(target, slotIndex));
+}
+
+export function resetAiCircuitBreakers(target?: AiPipelineTarget): void {
+  if (!target) {
+    slotCircuitBreakers.clear();
+    return;
+  }
+  for (const key of Array.from(slotCircuitBreakers.keys())) {
+    if (key.startsWith(`${target}:`)) {
+      slotCircuitBreakers.delete(key);
+    }
+  }
+}
+
+export function sanitizePipelineTarget(raw: unknown): AiPipelineTarget {
+  return raw === 'store_manager' ? 'store_manager' : 'customer_service';
+}
+
+export function isProviderAllowedForTarget(
+  provider: AiProviderType,
+  target: AiPipelineTarget
+): boolean {
+  if (target === 'store_manager' && provider === 'workers_ai') return false;
+  return true;
+}
+
+export function getBudgetMsForTarget(target: AiPipelineTarget): number {
+  return target === 'store_manager'
+    ? AI_BUDGET_MS_STORE_MANAGER
+    : AI_BUDGET_MS_CUSTOMER_SERVICE;
+}
 
 export function getSlotLabel(index: number): string {
   return SLOT_LABELS[index] || `Slot ${index}`;
@@ -224,12 +303,17 @@ export function defaultModelForProvider(provider: AiProviderType, env?: WorkerEn
   return '';
 }
 
-export function createDefaultSlot(index: number, env?: WorkerEnv): AiSlotConfig {
+export function createDefaultSlot(
+  index: number,
+  env?: WorkerEnv,
+  target: AiPipelineTarget = 'customer_service'
+): AiSlotConfig {
+  const allowWorkersAi = target !== 'store_manager' && hasWorkersAiBinding(env || {});
   if (index === 0) {
     return {
       enabled: true,
-      provider: hasWorkersAiBinding(env || {}) ? 'workers_ai' : 'gemini',
-      model: defaultModelForProvider(hasWorkersAiBinding(env || {}) ? 'workers_ai' : 'gemini', env),
+      provider: allowWorkersAi ? 'workers_ai' : 'gemini',
+      model: defaultModelForProvider(allowWorkersAi ? 'workers_ai' : 'gemini', env),
       baseUrl: '',
       authHeaderMode: 'bearer',
       customHeaderName: 'X-API-Key',
@@ -239,9 +323,9 @@ export function createDefaultSlot(index: number, env?: WorkerEnv): AiSlotConfig 
   if (index === 1) {
     return {
       enabled: false,
-      provider: 'gemini',
-      model: defaultModelForProvider('gemini', env),
-      baseUrl: '',
+      provider: target === 'store_manager' ? 'openai_compatible' : 'gemini',
+      model: target === 'store_manager' ? DEFAULT_OPENAI_MODEL : defaultModelForProvider('gemini', env),
+      baseUrl: target === 'store_manager' ? DEFAULT_OPENAI_BASE_URL : '',
       authHeaderMode: 'bearer',
       customHeaderName: 'X-API-Key',
       apiKey: '',
@@ -255,6 +339,62 @@ export function createDefaultSlot(index: number, env?: WorkerEnv): AiSlotConfig 
     authHeaderMode: 'bearer',
     customHeaderName: 'X-API-Key',
     apiKey: '',
+  };
+}
+
+export function buildStoreManagerPresetConfig(
+  existingSlots?: AiSlotConfig[],
+  env?: WorkerEnv
+): StoredAiProviderConfig {
+  const prev0 = existingSlots?.[0];
+  const prev1 = existingSlots?.[1];
+  const prev2 = existingSlots?.[2];
+  const existingGeminiKey =
+    prev0?.provider === 'gemini'
+      ? prev0.apiKey
+      : prev1?.provider === 'gemini'
+        ? prev1.apiKey
+        : prev2?.provider === 'gemini'
+          ? prev2.apiKey
+          : '';
+  const slot0: AiSlotConfig = {
+    enabled: true,
+    provider: 'gemini',
+    model: (env?.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL,
+    baseUrl: '',
+    authHeaderMode: 'bearer',
+    customHeaderName: 'X-API-Key',
+    apiKey: existingGeminiKey,
+  };
+  const slot1Candidate = prev1?.provider !== 'workers_ai' ? prev1 : undefined;
+  const slot1: AiSlotConfig = {
+    enabled: Boolean(slot1Candidate?.enabled && slot1Candidate?.apiKey && slot1Candidate?.baseUrl),
+    provider: slot1Candidate?.provider || 'openai_compatible',
+    model: slot1Candidate?.model || DEFAULT_OPENAI_MODEL,
+    baseUrl: slot1Candidate?.baseUrl || DEFAULT_OPENAI_BASE_URL,
+    authHeaderMode: slot1Candidate?.authHeaderMode || 'bearer',
+    customHeaderName: slot1Candidate?.customHeaderName || 'X-API-Key',
+    apiKey: slot1Candidate?.apiKey || '',
+  };
+  const slot2Candidate = prev2?.provider !== 'workers_ai' ? prev2 : undefined;
+  const slot2: AiSlotConfig = {
+    enabled: Boolean(slot2Candidate?.enabled && slot2Candidate?.apiKey && slot2Candidate?.baseUrl),
+    provider: slot2Candidate?.provider || 'openai_compatible',
+    model: slot2Candidate?.model || DEFAULT_OPENAI_MODEL,
+    baseUrl: slot2Candidate?.baseUrl || DEFAULT_OPENAI_BASE_URL,
+    authHeaderMode: slot2Candidate?.authHeaderMode || 'bearer',
+    customHeaderName: slot2Candidate?.customHeaderName || 'X-API-Key',
+    apiKey: slot2Candidate?.apiKey || '',
+  };
+  return {
+    provider: slot0.provider,
+    model: slot0.model,
+    baseUrl: slot0.baseUrl,
+    authHeaderMode: slot0.authHeaderMode,
+    customHeaderName: slot0.customHeaderName,
+    apiKey: slot0.apiKey,
+    failovers: [slot1, slot2],
+    updatedAt: new Date().toISOString(),
   };
 }
 
@@ -304,15 +444,30 @@ export function buildFastestPresetConfig(
   };
 }
 
-function normalizeSlot(raw: Partial<AiSlotConfig> | undefined, index: number, env?: WorkerEnv): AiSlotConfig {
-  const base = createDefaultSlot(index, env);
+function normalizeSlot(
+  raw: Partial<AiSlotConfig> | undefined,
+  index: number,
+  env?: WorkerEnv,
+  target: AiPipelineTarget = 'customer_service'
+): AiSlotConfig {
+  const base = createDefaultSlot(index, env, target);
   if (!raw || typeof raw !== 'object') return base;
-  const provider = sanitizeProviderType(raw.provider ?? base.provider);
+  let provider = sanitizeProviderType(raw.provider ?? base.provider);
+  let enabled = typeof raw.enabled === 'boolean' ? raw.enabled : index === 0;
+  let model = (typeof raw.model === 'string' && raw.model.trim()) || defaultModelForProvider(provider, env);
+
+  // Strictly exclude workers_ai from Store Manager pipeline
+  if (!isProviderAllowedForTarget(provider, target)) {
+    provider = 'gemini';
+    model = defaultModelForProvider('gemini', env);
+    if (index > 0) enabled = false;
+  }
+
   const rawBase = typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : '';
   return {
-    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : index === 0,
+    enabled,
     provider,
-    model: (typeof raw.model === 'string' && raw.model.trim()) || defaultModelForProvider(provider, env),
+    model,
     baseUrl:
       provider === 'openai_compatible' && rawBase
         ? normalizeOpenAiEndpoint(rawBase)
@@ -329,7 +484,8 @@ function normalizeSlot(raw: Partial<AiSlotConfig> | undefined, index: number, en
  */
 export function normalizeAiConfigSlots(
   stored: Partial<StoredAiProviderConfig> | null,
-  env?: WorkerEnv
+  env?: WorkerEnv,
+  target: AiPipelineTarget = 'customer_service'
 ): [AiSlotConfig, AiSlotConfig, AiSlotConfig] {
   const slot0: AiSlotConfig = stored
     ? normalizeSlot(
@@ -343,23 +499,26 @@ export function normalizeAiConfigSlots(
           apiKey: stored.apiKey,
         },
         0,
-        env
+        env,
+        target
       )
-    : createDefaultSlot(0, env);
+    : createDefaultSlot(0, env, target);
   const failovers = Array.isArray(stored?.failovers) ? stored.failovers : [];
-  const slot1 = normalizeSlot(failovers[0], 1, env);
-  const slot2 = normalizeSlot(failovers[1], 2, env);
+  const slot1 = normalizeSlot(failovers[0], 1, env, target);
+  const slot2 = normalizeSlot(failovers[1], 2, env, target);
   return [slot0, slot1, slot2];
 }
 
 function summarizeSingleSlot(
   slot: AiSlotConfig,
   index: number,
-  env: WorkerEnv
+  env: WorkerEnv,
+  target: AiPipelineTarget = 'customer_service'
 ): PublicAiSlotSummary {
   const dbKey = (slot.apiKey || '').trim();
   const envGeminiKey = (env.GEMINI_API_KEY || '').trim();
   const bindingAvailable = hasWorkersAiBinding(env);
+  const cooldownRemainingMs = getSlotCooldownRemainingMs(target, index);
 
   let source: PublicAiSlotSummary['source'] = 'none';
   let activeKey = '';
@@ -385,15 +544,17 @@ function summarizeSingleSlot(
     hasApiKey: slot.provider === 'workers_ai' ? bindingAvailable : activeKey.length > 0,
     maskedApiKey: slot.provider === 'workers_ai' ? (bindingAvailable ? 'Edge Binding' : '') : maskSecretKey(activeKey),
     source,
+    ...(cooldownRemainingMs > 0 ? { cooldownRemainingSec: Math.ceil(cooldownRemainingMs / 1000) } : {}),
   };
 }
 
 export function buildPublicAiSummary(
   stored: Partial<StoredAiProviderConfig> | null,
-  env: WorkerEnv
+  env: WorkerEnv,
+  target: AiPipelineTarget = 'customer_service'
 ): PublicAiProviderSummary {
-  const slots = normalizeAiConfigSlots(stored, env);
-  const slotSummaries = slots.map((s, idx) => summarizeSingleSlot(s, idx, env));
+  const slots = normalizeAiConfigSlots(stored, env, target);
+  const slotSummaries = slots.map((s, idx) => summarizeSingleSlot(s, idx, env, target));
   const primary = slotSummaries[0];
 
   return {
@@ -427,30 +588,78 @@ export function buildAuthHeaders(config: {
   return { Authorization: `Bearer ${key}` };
 }
 
-export async function loadStoredAiConfig(env: WorkerEnv): Promise<StoredAiProviderConfig | null> {
+function parseRawStoredAiConfig(
+  raw: unknown,
+  env: WorkerEnv,
+  target: AiPipelineTarget
+): StoredAiProviderConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const failovers = Array.isArray(obj.failovers)
+    ? obj.failovers
+        .slice(0, 2)
+        .map((item, idx) => normalizeSlot(item as Partial<AiSlotConfig>, idx + 1, env, target))
+    : undefined;
+
+  const normalized0 = normalizeSlot(
+    {
+      enabled: true,
+      provider: obj.provider as AiProviderType,
+      model: typeof obj.model === 'string' ? obj.model : '',
+      baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl : '',
+      authHeaderMode: sanitizeAuthHeaderMode(obj.authHeaderMode),
+      customHeaderName: sanitizeCustomHeaderName(obj.customHeaderName),
+      apiKey: typeof obj.apiKey === 'string' ? obj.apiKey : '',
+    },
+    0,
+    env,
+    target
+  );
+
+  return {
+    provider: normalized0.provider,
+    model: normalized0.model,
+    baseUrl: normalized0.baseUrl,
+    authHeaderMode: normalized0.authHeaderMode,
+    customHeaderName: normalized0.customHeaderName,
+    apiKey: normalized0.apiKey,
+    ...(failovers ? { failovers } : {}),
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
+  };
+}
+
+/**
+ * Loads independent Customer Service and Store Manager AI configs with zero-key-loss
+ * migration fallback from legacy flat `aiConfig`.
+ */
+export async function loadStoredDualAiConfigs(env: WorkerEnv): Promise<{
+  customerService: StoredAiProviderConfig | null;
+  storeManager: StoredAiProviderConfig | null;
+  legacy: StoredAiProviderConfig | null;
+}> {
   try {
     const row = await supabaseRestGetOne('site_settings', 'key=eq.admin_integrations', env);
     const val = row?.value as Record<string, unknown> | undefined;
-    const raw = val?.aiConfig as Record<string, unknown> | undefined;
-    if (!raw || typeof raw !== 'object') return null;
+    const legacyRaw = val?.aiConfig;
+    const csRaw = val?.aiConfigCustomerService;
+    const smRaw = val?.aiConfigStoreManager;
 
-    const failovers = Array.isArray(raw.failovers)
-      ? raw.failovers.slice(0, 2).map((item, idx) => normalizeSlot(item as Partial<AiSlotConfig>, idx + 1, env))
-      : undefined;
+    const legacy = parseRawStoredAiConfig(legacyRaw, env, 'customer_service');
+    const customerService =
+      parseRawStoredAiConfig(csRaw, env, 'customer_service') || legacy;
+    const storeManager =
+      parseRawStoredAiConfig(smRaw, env, 'store_manager') ||
+      parseRawStoredAiConfig(legacyRaw, env, 'store_manager');
 
-    return {
-      provider: sanitizeProviderType(raw.provider),
-      model: typeof raw.model === 'string' ? raw.model.trim() : '',
-      baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : '',
-      authHeaderMode: sanitizeAuthHeaderMode(raw.authHeaderMode),
-      customHeaderName: sanitizeCustomHeaderName(raw.customHeaderName),
-      apiKey: typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '',
-      ...(failovers ? { failovers } : {}),
-      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
-    };
+    return { customerService, storeManager, legacy };
   } catch {
-    return null;
+    return { customerService: null, storeManager: null, legacy: null };
   }
+}
+
+export async function loadStoredAiConfig(env: WorkerEnv): Promise<StoredAiProviderConfig | null> {
+  const dual = await loadStoredDualAiConfigs(env);
+  return dual.customerService;
 }
 
 export function extractJsonObject(raw: string): Record<string, unknown> | null {
@@ -648,7 +857,8 @@ export async function callConfiguredAiText(params: {
 
   try {
     if (provider === 'gemini') {
-      const candidateModels = Array.from(new Set([model, ...GEMINI_CASCADE_MODELS]));
+      // Trim nested Gemini retries to max 2 attempts so wall-clock budgets stay tight
+      const candidateModels = Array.from(new Set([model, ...GEMINI_CASCADE_MODELS])).slice(0, 2);
       let lastStatus: number | undefined;
       let lastErr = 'Gemini request failed.';
       let lastModel = model;
@@ -849,13 +1059,17 @@ export async function callConfiguredAiText(params: {
 
 /**
  * Executes an AI request strictly across Slot 0 (Primary) -> Slot 1 (Failover 1) -> Slot 2 (Failover 2).
- * Skips disabled or unconfigured slots immediately and aggregates errors cleanly if all slots fail.
+ * Enforces independent per-slot cooldown circuit breakers (5m 429 / 60s transient),
+ * Store Manager workers_ai exclusion, and hard wall-clock budgets (12s CS / 22s Store Manager).
  */
 export async function executeWithAiFailover(params: {
   prompt: string;
   systemInstruction?: string;
   config?: StoredAiProviderConfig | null;
   env: WorkerEnv;
+  target?: AiPipelineTarget;
+  budgetMs?: number;
+  bypassCircuitBreaker?: boolean;
   geminiTimeoutMs?: number;
   externalTimeoutMs?: number;
   responseFormatJson?: boolean;
@@ -864,9 +1078,18 @@ export async function executeWithAiFailover(params: {
   hasImage?: boolean;
   requireJsonObject?: boolean;
 }): Promise<AiExecutionResult> {
-  const slots = normalizeAiConfigSlots(params.config || null, params.env);
+  const target: AiPipelineTarget = params.target || 'customer_service';
+  const slots = normalizeAiConfigSlots(params.config || null, params.env, target);
   const attempts: AiExecutionResult['attempts'] = [];
   let firstAttemptedNonSkipped = -1;
+
+  const effectiveBudgetMs =
+    typeof params.budgetMs === 'number' && params.budgetMs > 0
+      ? params.budgetMs
+      : params.target
+        ? getBudgetMsForTarget(target)
+        : undefined;
+  const deadlineMs = effectiveBudgetMs ? Date.now() + effectiveBudgetMs : undefined;
 
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
@@ -885,14 +1108,67 @@ export async function executeWithAiFailover(params: {
       continue;
     }
 
+    if (!isProviderAllowedForTarget(slot.provider, target)) {
+      attempts.push({
+        slotIndex: i,
+        slotLabel,
+        provider: slot.provider,
+        model: slot.model,
+        ok: false,
+        latencyMs: 0,
+        skipped: true,
+        error: `Provider ${slot.provider} is excluded from ${target}.`,
+      });
+      continue;
+    }
+
+    if (!params.bypassCircuitBreaker) {
+      const remCooldownMs = getSlotCooldownRemainingMs(target, i);
+      if (remCooldownMs > 0) {
+        attempts.push({
+          slotIndex: i,
+          slotLabel,
+          provider: slot.provider,
+          model: slot.model,
+          ok: false,
+          latencyMs: 0,
+          skipped: true,
+          error: `Cooldown active (${Math.ceil(remCooldownMs / 1000)}s remaining).`,
+        });
+        continue;
+      }
+    }
+
+    let slotGeminiTimeout = params.geminiTimeoutMs;
+    let slotExternalTimeout = params.externalTimeoutMs;
+    if (deadlineMs !== undefined) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs <= 400) {
+        attempts.push({
+          slotIndex: i,
+          slotLabel,
+          provider: slot.provider,
+          model: slot.model,
+          ok: false,
+          latencyMs: 0,
+          skipped: true,
+          error: `Wall-clock budget (${Math.round((effectiveBudgetMs || 0) / 1000)}s) exhausted.`,
+        });
+        break;
+      }
+      const capped = Math.max(1000, remainingMs);
+      slotGeminiTimeout = slotGeminiTimeout ? Math.min(slotGeminiTimeout, capped) : capped;
+      slotExternalTimeout = slotExternalTimeout ? Math.min(slotExternalTimeout, capped) : capped;
+    }
+
     const started = Date.now();
     const res = await callConfiguredAiText({
       prompt: params.prompt,
       systemInstruction: params.systemInstruction,
       config: slot,
       env: params.env,
-      geminiTimeoutMs: params.geminiTimeoutMs,
-      externalTimeoutMs: params.externalTimeoutMs,
+      geminiTimeoutMs: slotGeminiTimeout,
+      externalTimeoutMs: slotExternalTimeout,
       responseFormatJson: params.responseFormatJson,
       maxOutputTokens: params.maxOutputTokens,
       imageInline: params.imageInline,
@@ -918,6 +1194,7 @@ export async function executeWithAiFailover(params: {
         });
         continue;
       }
+      clearSlotCooldown(target, i);
       attempts.push({
         slotIndex: i,
         slotLabel,
@@ -938,6 +1215,10 @@ export async function executeWithAiFailover(params: {
         latencyMs,
         attempts,
       };
+    }
+
+    if (!res.skipped) {
+      recordSlotFailure(target, i, res.status, res.error);
     }
 
     attempts.push({

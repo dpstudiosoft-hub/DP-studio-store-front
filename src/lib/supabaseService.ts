@@ -158,21 +158,6 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
-export async function purgeStorefrontEdgeCache(): Promise<void> {
-  if (shouldUseMockMode()) return;
-  try {
-    const token = await getActiveBearerToken();
-    if (!token) return;
-    await fetch('/api/storefront/purge', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      keepalive: true,
-    });
-  } catch {
-    // Non-blocking cache purge
-  }
-}
-
 export function reportClientError(message: string, context = 'spa'): void {
   try {
     void fetch('/api/telemetry/client-error', {
@@ -1203,36 +1188,6 @@ export async function recordFirstPartyAnalyticsEvent(evt: {
   }
 }
 
-export async function fetchAnalyticsTrafficSummary(
-  authToken?: string,
-  fromIso?: string,
-  toIso?: string
-): Promise<AnalyticsTrafficSummary> {
-  if (shouldUseMockMode()) {
-    return mockGetAnalyticsSummary();
-  }
-  if (!authToken) {
-    throw new Error('Admin authentication required for analytics.');
-  }
-
-  const qs = new URLSearchParams();
-  if (fromIso) qs.set('from', fromIso);
-  if (toIso) qs.set('to', toIso);
-  const query = qs.toString() ? `?${qs.toString()}` : '';
-
-  const res = await fetchJsonWithTimeout<AnalyticsTrafficSummary & { error?: string }>(
-    `/api/analytics/summary${query}`,
-    {
-      headers: { Authorization: `Bearer ${authToken}` },
-    },
-    10000
-  );
-  if (!res.ok || typeof res.data.totalVisitors !== 'number') {
-    throw new Error(res.data.error || 'Failed to load traffic analytics.');
-  }
-  return res.data;
-}
-
 // ---------- Customer Profiles, Checkout & Secure Order Tracking ----------
 
 export async function upsertCustomerProfile(user: AppAuthUser): Promise<CustomerPublic> {
@@ -1953,21 +1908,6 @@ export async function fetchAdminAnalyticsReport(params: {
   };
 }
 
-export async function fetchAdminDashboardData() {
-  const [bootstrap, ordersPage, customersPage, ticketsPage] = await Promise.all([
-    fetchAdminBootstrapData(),
-    fetchAdminOrdersPage({ page: 1, limit: 20 }),
-    fetchAdminCustomersPage({ page: 1, limit: 20 }),
-    fetchAdminTicketsPage({ page: 1, limit: 20 }),
-  ]);
-  return {
-    ...bootstrap,
-    orders: ordersPage.rows,
-    customers: customersPage.rows,
-    supportTickets: ticketsPage.rows,
-  };
-}
-
 export async function saveAdminCms(
   cms: SiteCMSConfig,
   trackingPublic?: Partial<TrackingConfig>,
@@ -2566,50 +2506,6 @@ export async function verifyAdminSessionWithBackend(
     }),
     httpStatus: res.status,
   };
-}
-
-export interface DbReconcileAuditResponse {
-  ok: boolean;
-  mode: 'audit' | 'dry_run';
-  readOnly: boolean;
-  checkedAt: string;
-  tables: Array<{ table: string; ok: boolean }>;
-  migration010ColumnsReady: boolean;
-  rpcs: {
-    get_analytics_summary: boolean;
-    get_admin_order_analytics: boolean;
-    check_dp_foundation_health: boolean;
-  };
-  foundationHealth: Record<string, unknown> | null;
-  driftNotes: string[];
-  stagedMigrations: string[];
-  error?: string;
-}
-
-export async function runAdminDbHealthCheck(
-  mode: 'audit' | 'dry_run' = 'audit',
-  authToken?: string
-): Promise<DbReconcileAuditResponse> {
-  const token = authToken || (await getActiveBearerToken());
-  if (!token) {
-    throw new Error('Super Admin authentication required.');
-  }
-  const res = await fetchJsonWithTimeout<DbReconcileAuditResponse>(
-    '/api/db/reconcile',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ mode }),
-    },
-    12000
-  );
-  if (!res.ok) {
-    throw new Error(res.data?.error || 'Database health audit failed.');
-  }
-  return res.data;
 }
 
 export interface AdminBootstrapStatus {

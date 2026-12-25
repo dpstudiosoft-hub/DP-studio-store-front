@@ -1,4 +1,4 @@
-# Work Done — AppX v2.0 Implementation Log
+# Work Done — AppX v2.0 / v2.1 Implementation Log
 
 **Companion Gap Tracker:** [`docs/WORK_NEEDED.md`](./WORK_NEEDED.md)
 **Rule:** Updated immediately after each implemented function/module with files touched and verification status.
@@ -119,4 +119,64 @@
 ### T23 — Post-Audit Bug Fixes (Agent B AI Gate, 3-Zone Tier 1, Legacy Model Default & Vision URL Guard)
 - **Files:** `workers/aiProvider.ts`, `wrangler.jsonc`, `workers/index.ts`, `workers/agentB.ts`, `workers/agentA.ts`, `workers/productionReadiness.test.ts`, `workers/appxParity.test.ts`
 - **Summary:** Replaced remaining `gemini-2.5-flash` default in `workers/aiProvider.ts` and `gemini-4-hydrogen` fallbacks in `workers/agentB.ts` / `workers/index.ts` with `gemini-helium` (also set in `wrangler.jsonc`). Fixed `workers/agentB.ts` early HTTP `503` check that bypassed Workers AI (`env.AI`) and DB-configured 3-slot providers when `GEMINI_API_KEY` was unset, moved `new GoogleGenAI(...)` instantiation to the fallback branch only, and added `subDhakaDeliveryFee` to Agent B's Tier 1 delivery-charge pre-check reply. Hardened `workers/agentA.ts` `analyze_product_image` to reject non-HTTPS/SVG URLs and set `hasImage: true` on `imageUrl` inputs so text-only Workers AI skips to a vision-capable slot, and moved the `order_management === false` permission check ahead of the high-risk approval prompt.
-- **Status:** Implemented (verified below).
+- **Status:** Verified & Complete (build succeeded, `tsc --noEmit` 0 errors, **121/121** tests passing, `db:health` clean, `wrangler deploy --dry-run` succeeded).
+
+### T24 — Legacy Documents & Dead Code Cleanup Log
+- **Scope:** Removed all unaligned/superseded documents, quarantined legacy artifacts, and verified-unused exports/helpers with zero active runtime or test references.
+
+#### Deleted Files & Directories
+| Deleted Path | What Was Inside | Why Deleted |
+| :--- | :--- | :--- |
+| `_legacy_quarantine/` (52 files) | Legacy `FUGLU_BLUEPRINT.md`, `blueprint.md`, `security_spec.md`, `walkthrough.md`, 16 old checklists/snapshots/reconciliation SQL drafts, 6 dead Express `server/*.ts` files, `data/fuglu-store.json`, and 26 unused Fuglu cosmetics/shoes images | Quarantined legacy artifacts excluded from `tsconfig.json` and unreferenced anywhere in the active DP Fashion codebase. |
+| `setup-instructions/` (7 files) | `01-supabase-configuration.txt`–`05-backup-recovery-and-r2-guide.txt`, `appx_feature_manual.md`, `appx_feature_manual.pdf` | Superseded legacy Fuglu setup notes (2-role schema) and older AppX manual copies; replaced by `docs/COMPLETE_CONFIGURATION_MANUAL.md` and the 19-page AppX v2.1 PDF. |
+| `public/docs/DP_Fashion_System_Manual.pdf` | Unlinked static system manual PDF | Contained stale architecture/migration counts and had zero references in UI, Worker, or docs. |
+| `scripts/generate-system-manual-pdf.mjs` | Script that generated the deleted PDF above | Unreferenced anywhere in `package.json`, CI, or docs; hardcoded outdated schema/doc content. |
+| `public/assets/aistudio/` (7 obsolete docs only) | `DP-FASHION-ARCHITECTURE-FREEZE-v1.4_17f9c317.md`, `DP-FASHION-EXECUTION-MASTER-v1.4_0d6e00dc.md`, `DPFASHION_PROJECT_CONSTITUTION_6adc98fb.md`, `DTech_Creative_Quotation_Fuglu_Collection__1__96ba225a.pdf`, `appx_feature_manual_6f1fb760_7cafb6f1.md`, `appx_feature_manual_a8895134_d0e955f9.pdf`, `appbin_f74b841f.txt` | Superseded v1.4/v2.0 docs and old Fuglu quotation with zero active references. **Retained** `appx_feature_manual_a8895134_2dd64475.pdf` (current AppX v2.1 spec) and uploaded image assets. |
+
+#### Deleted Code, Functions, Types & Config Entries
+| File | Removed Symbol / Logic | Why Deleted |
+| :--- | :--- | :--- |
+| `tsconfig.json` | `"_legacy_quarantine"` in `exclude` | Directory no longer exists. |
+| `src/components/MotionPrimitives.tsx` | `ATELIER_EASE`, `StaggerGroup`, `StaggerItem`, `ParallaxAtelierFrame`, `TiltShowcaseCard` | Leftover no-op wrappers/constant from removed JS animation library with zero callers anywhere (`BrandLogoMark` and `SectionReveal` kept). |
+| `src/lib/supabaseStorage.ts` | `uploadMediaToStorage()` | Superseded thin wrapper around `uploadMediaWithStats()` with zero callers anywhere. |
+| `src/lib/supabaseService.ts` | `purgeStorefrontEdgeCache()`, `fetchAnalyticsTrafficSummary()`, `fetchAdminDashboardData()`, `runAdminDbHealthCheck()`, `DbReconcileAuditResponse` | Unreferenced legacy client helpers superseded by `fetchAdminAnalyticsReport`, paginated admin loaders, and `scripts/check-db-health.ts` (`POST /api/db/reconcile` Worker route retained as it is covered by `workers/databaseAuth.test.ts`). |
+| `workers/supabaseAuth.ts` | `verifyAdminAccess()` | Unreferenced wrapper around `verifyAdminRole()` with zero callers anywhere. |
+| `workers/payments/directMerchantAdapter.ts` | `getDirectMerchantProviderStatus()`, `resolveDirectMerchantProviderForMethod()`, `DirectMerchantProvider`, `DirectMerchantGatewayConfig`, unused `PaymentMethod` import | Unused helper functions/types inside the disabled-by-default adapter skeleton (`directMerchantAdapter` contract kept registered in `workers/payments/index.ts`). |
+
+- **Status:** Verified & Complete.
+
+### T25 — Dual-Pipeline AI Separation, Circuit Breakers & Wall-Clock Budgets (AppX v2.3)
+- **Files:** `workers/aiProvider.ts`, `workers/adminApi.ts`, `workers/agentA.ts`, `workers/agentB.ts`, `src/components/admin/AdminAiProviderCard.tsx`, `workers/appxParity.test.ts`
+- **Summary:** Split legacy `aiConfig` into independent `aiConfigCustomerService` (`/api/agent-b`, `12s` budget) and `aiConfigStoreManager` (`/api/agent-a`, `22s` budget) with zero-key-loss migration fallback. Strictly excluded `workers_ai` from Store Manager (HTTP 400 on save/test, excluded at runtime and UI). Added independent per-slot cooldown circuit breakers (`5m` on `429`, `60s` on transient `5xx`/`404`/timeout) reset automatically on AI/integrations save, trimmed nested Gemini retries (`<= 2` attempts), and rebuilt `AdminAiProviderCard` as two slim 1-line auto-collapsing Failover Bars.
+- **Verification:** `vite build` succeeded, `tsc --noEmit` 0 errors, `npm test` **122/122** passed.
+- **Status:** Verified & Complete.
+
+### T26 — Customer Service (`/api/agent-b`) Strict Text-Only, 600-Char Cap, 12 req/min, Top-6 Catalog & 90s Reply Cache (AppX v2.3)
+- **Files:** `workers/agentB.ts`, `workers/cacheHelper.ts`, `workers/index.ts`, `src/components/AIConciergeWidget.tsx`, `workers/appxParity.test.ts`
+- **Summary:** Hardened `/api/agent-b` to strictly accept text & numbers only (HTTP `400` on any media/audio/file attachment payload or messages `> 600` chars). Tightened `/api/agent-b` IP rate limit from `25/min` → `12/min`. Added top-6 query-matched compact catalog injection (`selectTopRelevantProducts`), `90s` normalized reply Edge caching (`buildAgentBReplyCacheUrl`), and expanded Tier 1 zero-token replies for active promos and contact/showroom details (with word-boundary regex fix so `'address'` no longer collides with `'dress'`). Enforced `maxLength={600}` and counter in `AIConciergeWidget.tsx`.
+- **Verification:** `vite build` succeeded, `tsc --noEmit` 0 errors, `npm test` **123/123** passed, `npm run cf:dry-run` succeeded (`Total Upload: 1614.26 KiB / gzip: 250.62 KiB`).
+- **Status:** Verified & Complete.
+
+### T27 — Store Manager (`/api/agent-a`) 768px WebP Vision Compression, Zero-LLM Fast Paths & `idempotencyKey` Dedup (AppX v2.3)
+- **Files:** `workers/agentA.ts`, `src/components/admin/AdminAgentSection.tsx`, `src/components/AdminPortal.tsx`, `workers/appxParity.test.ts`
+- **Summary:** Upgraded vision compression to `768px` WebP `0.76` (with JPEG `0.76` fallback), added deterministic zero-LLM fast paths (analytics summary EN/BN, single-zone delivery fees / free-shipping threshold, explicit order transitions strictly gated by `order_management` + `confirmHighRisk`), and added 5-minute TTL `idempotencyKey` mutation deduplication wired end-to-end from Admin Tab 11.
+- **Verification:** `vite build` succeeded, `tsc --noEmit` 0 errors, `npm test` **126/126** passed.
+- **Status:** Verified & Complete.
+
+### T28 — SQL Migration #20: Explicit `save_product_atomic` `text[]` Cast Hardening (AppX v2.3)
+- **Files:** `supabase/migrations/20261225010000_appx_v2_3_save_product_atomic.sql`, `workers/productionReadiness.test.ts`, `workers/appxParity.test.ts`
+- **Summary:** Added forward Migration #20 emitting `public.save_product_atomic(jsonb, jsonb)` with deduplicated trimmed `text[]` casting via `jsonb_array_elements_text` for `tags`, `sizes`, and `colors`, balanced `$$`, `security definer`, `set search_path = public`, `revoke`/`grant`, and `notify pgrst, 'reload schema'`. Updated migration count check `19` → `20`.
+- **Verification:** Balanced `$$`, `20` ordered migrations, and T28 contract tests passed (**126/126**).
+- **Status:** Verified & Complete.
+
+### T29 — Lightweight Browser Canvas `.webm` Promo Reel Builder (`15 fps / 450 kbps`) (AppX v2.3)
+- **Files:** `src/components/admin/AdminPromoReelBuilder.tsx`, `src/components/admin/AdminAgentSection.tsx`, `workers/appxParity.test.ts`
+- **Summary:** Added client-side 540×960 vertical `.webm` promo reel builder (`15 fps / 450 kbps`, Canvas + `MediaRecorder` VP9/VP8/WebM fallback) inside Admin Tab 11 Section 05 with 2–4 validated slide images, crossfade/zoom, optional headline/price overlays, inline preview, and download.
+- **Verification:** `vite build` succeeded, `tsc --noEmit` 0 errors, `npm test` **126/126** passed, `npm run cf:dry-run` succeeded (`Total Upload: 1619.68 KiB / gzip: 251.82 KiB`).
+- **Status:** Verified & Complete.
+
+### Post-Audit Hardening & Full Verification Pass (2026-12-25)
+- **Files:** `workers/agentA.ts`, `workers/adminApi.ts`, `workers/agentB.ts`, `workers/appxParity.test.ts`
+- **Summary:** Full backend/logic/security audit caught and fixed 3 live-flow bugs: (1) `product_stock` single-underscore PK format (`${prodId}_${varId}`) + missing `id` + invalid `onConflict: 'product_id,variant_id'` in `workers/agentA.ts`; (2) double-underscore `${id}__${v.id}` in `workers/adminApi.ts` `42804` fallback; and (3) `starts_at`/`expires_at`/`usage_limit` filtering for Agent B Tier 1 promo replies. Confirmed zero `VITE_*` secret leaks, route allowlist coverage, `Permissions-Policy` parity, and `workers_ai` exclusion on Store Manager.
+- **Verification:** `vite build` succeeded, `tsc --noEmit` 0 errors, `npm test` **127/127** passed, `npm run cf:dry-run` succeeded (`Total Upload: 1620.62 KiB / gzip: 252.05 KiB`).
+- **Status:** Verified & Complete.

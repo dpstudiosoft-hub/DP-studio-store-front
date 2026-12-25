@@ -17,17 +17,23 @@ import { dispatchTransactionalEmail, type EmailTemplateKey } from './emailServic
 import { resolveCanonicalAppOrigin } from '../src/lib/domainConfig';
 import { fetchPrivatePaymentProof, handleAdminMediaUpload } from './mediaPipeline';
 import {
+  buildFastestPresetConfig,
   buildPublicAiSummary,
-  loadStoredAiConfig,
+  buildStoreManagerPresetConfig,
+  executeWithAiFailover,
+  getBudgetMsForTarget,
+  isProviderAllowedForTarget,
+  loadStoredDualAiConfigs,
+  normalizeAiConfigSlots,
   normalizeOpenAiEndpoint,
+  resetAiCircuitBreakers,
   sanitizeAuthHeaderMode,
   sanitizeCustomHeaderName,
+  sanitizePipelineTarget,
   sanitizeProviderType,
   testAiProviderConnection,
-  buildFastestPresetConfig,
-  executeWithAiFailover,
-  normalizeAiConfigSlots,
   validateAiEndpointUrl,
+  type AiPipelineTarget,
   type AiSlotConfig,
   type StoredAiProviderConfig,
 } from './aiProvider';
@@ -818,6 +824,7 @@ export async function handleAdminMutationOrQuery(
       );
     }
 
+    resetAiCircuitBreakers();
     await purgeStorefrontCaches(ctx);
     logWorkerEvent('info', 'admin_mutation_audit', {
       uid: auth.user.uid,
@@ -827,7 +834,7 @@ export async function handleAdminMutationOrQuery(
     return Response.json({ ok: true }, { status: 200, headers: NO_STORE_HEADERS });
   }
 
-  // 5b. Pluggable AI Provider Configuration (Super Admin Only, SSRF-Safe, Masked Keys)
+  // 5b. Dual-Pipeline Pluggable AI Provider Configuration (Super Admin Only, SSRF-Safe, Masked Keys)
   if (pathname === '/api/admin/ai-config' && request.method === 'GET') {
     if (auth.role !== 'super_admin') {
       return Response.json(
@@ -835,9 +842,19 @@ export async function handleAdminMutationOrQuery(
         { status: 403, headers: NO_STORE_HEADERS }
       );
     }
-    const stored = await loadStoredAiConfig(env);
+    const targetParam = new URL(request.url).searchParams.get('target');
+    const target = sanitizePipelineTarget(targetParam);
+    const dual = await loadStoredDualAiConfigs(env);
+    const customerService = buildPublicAiSummary(dual.customerService, env, 'customer_service');
+    const storeManager = buildPublicAiSummary(dual.storeManager, env, 'store_manager');
     return Response.json(
-      { ok: true, config: buildPublicAiSummary(stored, env) },
+      {
+        ok: true,
+        target,
+        config: target === 'store_manager' ? storeManager : customerService,
+        customerService,
+        storeManager,
+      },
       { status: 200, headers: NO_STORE_HEADERS }
     );
   }
@@ -850,6 +867,7 @@ export async function handleAdminMutationOrQuery(
       );
     }
     const body = (await request.json().catch(() => ({}))) as {
+      target?: AiPipelineTarget;
       action?: 'save' | 'save_slot' | 'save_fastest_preset' | 'test_connection' | 'test_slot' | 'test_chain';
       slotIndex?: number;
       enabled?: boolean;
@@ -881,17 +899,25 @@ export async function handleAdminMutationOrQuery(
       };
     };
 
-    const stored = await loadStoredAiConfig(env);
-    const currentSlots = normalizeAiConfigSlots(stored, env);
+    const target: AiPipelineTarget = sanitizePipelineTarget(body.target);
+    const dual = await loadStoredDualAiConfigs(env);
+    const storedForTarget = target === 'store_manager' ? dual.storeManager : dual.customerService;
+    const currentSlots = normalizeAiConfigSlots(storedForTarget, env, target);
 
     const persistAiConfig = async (nextAiConfig: StoredAiProviderConfig, actionName: string) => {
       const existingIntRow = await supabaseRestGetOne('site_settings', 'key=eq.admin_integrations', env);
       const prevIntVal = (existingIntRow?.value as Record<string, unknown> | undefined) || {};
+      const nextIntVal: Record<string, unknown> = {
+        ...prevIntVal,
+        ...(target === 'store_manager'
+          ? { aiConfigStoreManager: nextAiConfig }
+          : { aiConfigCustomerService: nextAiConfig, aiConfig: nextAiConfig }),
+      };
       const saveRes = await supabaseRestUpsert({
         table: 'site_settings',
         row: {
           key: 'admin_integrations',
-          value: { ...prevIntVal, aiConfig: nextAiConfig },
+          value: nextIntVal,
           updated_at: nextAiConfig.updatedAt,
         },
         env,
@@ -902,30 +928,60 @@ export async function handleAdminMutationOrQuery(
           { status: 500, headers: NO_STORE_HEADERS }
         );
       }
+      resetAiCircuitBreakers(target);
+      const nextCs = target === 'customer_service' ? nextAiConfig : dual.customerService;
+      const nextSm = target === 'store_manager' ? nextAiConfig : dual.storeManager;
+      const csSummary = buildPublicAiSummary(nextCs, env, 'customer_service');
+      const smSummary = buildPublicAiSummary(nextSm, env, 'store_manager');
       logWorkerEvent('info', 'admin_mutation_audit', {
         uid: auth.user.uid,
         role: auth.role,
-        action: actionName,
+        action: `${actionName}_${target}`,
         provider: nextAiConfig.provider,
       });
       return Response.json(
-        { ok: true, config: buildPublicAiSummary(nextAiConfig, env) },
+        {
+          ok: true,
+          target,
+          config: target === 'store_manager' ? smSummary : csSummary,
+          customerService: csSummary,
+          storeManager: smSummary,
+        },
         { status: 200, headers: NO_STORE_HEADERS }
       );
+    };
+
+    const rejectDisallowedProvider = (provider: string) => {
+      const sanitized = sanitizeProviderType(provider);
+      if (!isProviderAllowedForTarget(sanitized, target)) {
+        return Response.json(
+          {
+            ok: false,
+            error:
+              'Cloudflare Workers AI is strictly excluded from Store Manager (/api/agent-a). Choose Gemini, OpenAI-Compatible, or Custom HTTPS.',
+          },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+      return null;
     };
 
     if (body.action === 'test_chain') {
       const chainRes = await executeWithAiFailover({
         prompt: 'Reply with exactly: OK',
-        config: stored,
+        config: storedForTarget,
         env,
+        target,
+        budgetMs: getBudgetMsForTarget(target),
+        bypassCircuitBreaker: true,
         geminiTimeoutMs: 9000,
-        externalTimeoutMs: 15000,
+        externalTimeoutMs: 12000,
         maxOutputTokens: 80,
       });
       return Response.json(
         {
           ok: chainRes.ok,
+          target,
           provider: chainRes.provider,
           model: chainRes.model,
           slotIndex: chainRes.slotIndex,
@@ -947,7 +1003,11 @@ export async function handleAdminMutationOrQuery(
           ? Math.floor(tc.slotIndex)
           : 0;
       const prevSlot = currentSlots[slotIdx];
-      const provider = sanitizeProviderType(tc.provider ?? prevSlot?.provider);
+      const rawProvider = String(tc.provider ?? prevSlot?.provider ?? 'gemini');
+      const blocked = rejectDisallowedProvider(rawProvider);
+      if (blocked) return blocked;
+
+      const provider = sanitizeProviderType(rawProvider);
       const rawBase =
         typeof tc.baseUrl === 'string' && tc.baseUrl.trim()
           ? tc.baseUrl.trim()
@@ -980,7 +1040,7 @@ export async function handleAdminMutationOrQuery(
 
       const testResult = await testAiProviderConnection(candidate, env);
       return Response.json(
-        { ...testResult, slotIndex: slotIdx },
+        { ...testResult, target, slotIndex: slotIdx },
         {
           status: testResult.ok ? 200 : 400,
           headers: NO_STORE_HEADERS,
@@ -989,7 +1049,10 @@ export async function handleAdminMutationOrQuery(
     }
 
     if (body.action === 'save_fastest_preset') {
-      const preset = buildFastestPresetConfig(currentSlots, env);
+      const preset =
+        target === 'store_manager'
+          ? buildStoreManagerPresetConfig(currentSlots, env)
+          : buildFastestPresetConfig(currentSlots, env);
       return persistAiConfig(preset, 'save_ai_fastest_preset');
     }
 
@@ -1000,7 +1063,11 @@ export async function handleAdminMutationOrQuery(
           ? Math.floor(body.slotIndex)
           : 0;
       const prev = currentSlots[slotIdx];
-      const provider = sanitizeProviderType(body.provider ?? prev.provider);
+      const rawProvider = String(body.provider ?? prev.provider);
+      const blocked = rejectDisallowedProvider(rawProvider);
+      if (blocked) return blocked;
+
+      const provider = sanitizeProviderType(rawProvider);
       const rawBaseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : prev.baseUrl;
       const normalizedBaseUrl =
         provider === 'openai_compatible' && rawBaseUrl
@@ -1053,7 +1120,11 @@ export async function handleAdminMutationOrQuery(
         const inc = body.slots[i];
         if (!inc || typeof inc !== 'object') continue;
         const prev = currentSlots[i];
-        const provider = sanitizeProviderType(inc.provider ?? prev.provider);
+        const rawProvider = String(inc.provider ?? prev.provider);
+        const blocked = rejectDisallowedProvider(rawProvider);
+        if (blocked) return blocked;
+
+        const provider = sanitizeProviderType(rawProvider);
         const rawBaseUrl = typeof inc.baseUrl === 'string' ? inc.baseUrl.trim() : prev.baseUrl;
         const normalizedBaseUrl =
           provider === 'openai_compatible' && rawBaseUrl
@@ -1094,7 +1165,11 @@ export async function handleAdminMutationOrQuery(
     }
 
     // Legacy flat Slot 0 save (preserves existing failovers!)
-    const provider = sanitizeProviderType(body.provider);
+    const rawProvider = String(body.provider ?? 'gemini');
+    const blocked = rejectDisallowedProvider(rawProvider);
+    if (blocked) return blocked;
+
+    const provider = sanitizeProviderType(rawProvider);
     const rawBaseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
     const normalizedBaseUrl =
       provider === 'openai_compatible' && rawBaseUrl
@@ -1113,7 +1188,7 @@ export async function handleAdminMutationOrQuery(
       ? ''
       : incomingKey
         ? incomingKey
-        : stored?.apiKey || '';
+        : storedForTarget?.apiKey || '';
 
     const nextAiConfig: StoredAiProviderConfig = {
       provider,
@@ -1122,7 +1197,7 @@ export async function handleAdminMutationOrQuery(
       authHeaderMode: sanitizeAuthHeaderMode(body.authHeaderMode),
       customHeaderName: sanitizeCustomHeaderName(body.customHeaderName),
       apiKey: nextApiKey,
-      ...(stored?.failovers ? { failovers: stored.failovers } : {}),
+      ...(storedForTarget?.failovers ? { failovers: storedForTarget.failovers } : {}),
       updatedAt: new Date().toISOString(),
     };
     return persistAiConfig(nextAiConfig, 'save_ai_config');
@@ -1611,7 +1686,7 @@ export async function handleAdminMutationOrQuery(
           await supabaseRestUpsert({
             table: 'product_stock',
             row: {
-              id: `${id}__${v.id}`,
+              id: `${id}_${v.id}`,
               product_id: id,
               variant_id: v.id,
               stock: Math.max(0, Math.round(Number(v.stock || 0))),

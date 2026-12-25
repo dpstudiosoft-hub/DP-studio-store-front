@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
 import { LogoSlot } from './LogoSlot';
 
-export const ATELIER_EASE = [0.16, 1, 0.3, 1] as const;
-
 /**
  * Compatibility adapter mapping legacy BrandLogoMark props onto the single-file DP Fashion LogoSlot.
  */
@@ -43,47 +41,4 @@ export function SectionReveal({
   className?: string;
 }) {
   return <div className={className}>{children}</div>;
-}
-
-export function StaggerGroup({
-  children,
-  className = '',
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  return <div className={className}>{children}</div>;
-}
-
-export function StaggerItem({
-  children,
-  className = '',
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  return <div className={className}>{children}</div>;
-}
-
-export function ParallaxAtelierFrame({
-  children,
-  className = '',
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  return <div className={`relative ${className}`}>{children}</div>;
-}
-
-/**
- * CSS-only 3D hover tilt showcase card wrapper (disabled automatically under prefers-reduced-motion).
- */
-export function TiltShowcaseCard({
-  children,
-  className = '',
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  return <div className={`dp-showcase-card ${className}`}>{children}</div>;
 }

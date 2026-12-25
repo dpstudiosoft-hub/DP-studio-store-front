@@ -46,7 +46,7 @@ export function AIConciergeWidget({
 
   async function handleAsk(e: FormEvent) {
     e.preventDefault();
-    const trimmed = input.trim();
+    const trimmed = input.trim().slice(0, 600);
     if (!trimmed || loading) return;
     setMessages((prev) => [...prev, { role: 'user', text: trimmed }]);
     setInput('');
@@ -264,23 +264,31 @@ export function AIConciergeWidget({
 
           <form
             onSubmit={handleAsk}
-            className="p-2.5 bg-dp-ink-input border-t border-dp-on-dark/10 flex gap-1.5"
+            className="p-2.5 bg-dp-ink-input border-t border-dp-on-dark/10 space-y-1"
           >
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={t(lang, 'aiAskPlaceholder')}
-              aria-label={t(lang, 'aiAskPlaceholder')}
-              className="flex-1 px-2.5 py-1.5 rounded-lg bg-dp-ink border border-dp-on-dark/18 text-xs text-dp-on-dark focus:outline-none focus:border-dp-accent-dark"
-            />
-            <button
-              type="submit"
-              disabled={loading || !input.trim()}
-              aria-label={t(lang, 'send')}
-              className="atelier-btn-primary px-3 py-1.5 text-xs flex items-center justify-center disabled:opacity-40 shrink-0"
-            >
-              <Send className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex gap-1.5">
+              <input
+                value={input}
+                maxLength={600}
+                onChange={(e) => setInput(e.target.value.slice(0, 600))}
+                placeholder={t(lang, 'aiAskPlaceholder')}
+                aria-label={t(lang, 'aiAskPlaceholder')}
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-dp-ink border border-dp-on-dark/18 text-xs text-dp-on-dark focus:outline-none focus:border-dp-accent-dark"
+              />
+              <button
+                type="submit"
+                disabled={loading || !input.trim()}
+                aria-label={t(lang, 'send')}
+                className="atelier-btn-primary px-3 py-1.5 text-xs flex items-center justify-center disabled:opacity-40 shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {input.length > 450 && (
+              <div className="text-[10px] font-mono-num text-dp-on-dark/60 text-right">
+                {input.length}/600
+              </div>
+            )}
           </form>
         </div>
       )}

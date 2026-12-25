@@ -1241,7 +1241,7 @@ export async function handleWorkerRequest(
     const rl = await checkDistributedRateLimit({
       ip,
       bucket: 'agent-b',
-      max: 25,
+      max: 12,
       windowSeconds: 60,
       env,
       ctx,

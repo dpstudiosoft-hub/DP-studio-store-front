@@ -17,6 +17,7 @@ import type {
 } from '../../lib/commerce';
 import { validateMediaUploadFile } from '../../lib/supabaseStorage';
 import { AdminAiProviderCard } from './AdminAiProviderCard';
+import { AdminPromoReelBuilder } from './AdminPromoReelBuilder';
 
 export interface GeneratedSeoPack {
   titleBn: string;
@@ -87,6 +88,7 @@ interface AdminAgentSectionProps {
     extra?: {
       messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
       lastAffectedProductId?: string;
+      idempotencyKey?: string;
     }
   ) => Promise<AgentCommandExecutionResult | void>;
   pendingApproval?: { instruction: string; commandType: string; message: string } | null;
@@ -112,8 +114,9 @@ interface AdminAgentSectionProps {
 
 const CHAT_MEMORY_STORAGE_KEY = 'dp_agent_a_chat_v1';
 const MAX_STORED_TURNS = 10;
-const VISION_MAX_DIM_PX = 1024;
-const VISION_JPEG_QUALITY = 0.82;
+const VISION_MAX_DIM_PX = 768;
+const VISION_WEBP_QUALITY = 0.76;
+const VISION_JPEG_FALLBACK_QUALITY = 0.76;
 
 const PERMISSION_LABELS: { key: AgentPermissionKey; labelEn: string; labelBn: string }[] = [
   { key: 'read_only', labelEn: 'Read-only Catalog & Analytics', labelBn: 'শুধু রিড-অনলি ক্যাটালগ' },
@@ -174,10 +177,12 @@ function savePersistedChatState(state: PersistedAgentChatState) {
 }
 
 /**
- * Compresses vision uploads client-side to JPEG (<= 1024px max side, quality 0.82)
- * before sending base64 payloads to Agent A vision drafting.
+ * Compresses vision uploads client-side to WebP (<= 768px max side, quality 0.76)
+ * with JPEG (0.76) fallback before sending base64 payloads to Agent A vision drafting.
  */
-async function compressVisionImageToJpeg1024(file: File): Promise<string> {
+async function compressVisionImageToWebp768(
+  file: File
+): Promise<{ dataUrl: string; format: 'WebP' | 'JPEG' | 'Original' }> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -189,16 +194,16 @@ async function compressVisionImageToJpeg1024(file: File): Promise<string> {
   });
 
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
-    return dataUrl;
+    return { dataUrl, format: 'Original' };
   }
 
-  return new Promise<string>((resolve) => {
+  return new Promise<{ dataUrl: string; format: 'WebP' | 'JPEG' | 'Original' }>((resolve) => {
     const img = new Image();
     img.onload = () => {
       const natW = img.naturalWidth || img.width;
       const natH = img.naturalHeight || img.height;
       if (!natW || !natH) {
-        resolve(dataUrl);
+        resolve({ dataUrl, format: 'Original' });
         return;
       }
       const scale = Math.min(1, VISION_MAX_DIM_PX / Math.max(natW, natH));
@@ -209,19 +214,30 @@ async function compressVisionImageToJpeg1024(file: File): Promise<string> {
       canvas.height = targetH;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        resolve(dataUrl);
+        resolve({ dataUrl, format: 'Original' });
         return;
       }
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, targetW, targetH);
       ctx.drawImage(img, 0, 0, targetW, targetH);
       try {
-        resolve(canvas.toDataURL('image/jpeg', VISION_JPEG_QUALITY));
+        const webpUrl = canvas.toDataURL('image/webp', VISION_WEBP_QUALITY);
+        if (webpUrl.startsWith('data:image/webp')) {
+          resolve({ dataUrl: webpUrl, format: 'WebP' });
+          return;
+        }
+        const jpegUrl = canvas.toDataURL('image/jpeg', VISION_JPEG_FALLBACK_QUALITY);
+        resolve({ dataUrl: jpegUrl, format: 'JPEG' });
       } catch {
-        resolve(dataUrl);
+        try {
+          const jpegUrl = canvas.toDataURL('image/jpeg', VISION_JPEG_FALLBACK_QUALITY);
+          resolve({ dataUrl: jpegUrl, format: 'JPEG' });
+        } catch {
+          resolve({ dataUrl, format: 'Original' });
+        }
       }
     };
-    img.onerror = () => resolve(dataUrl);
+    img.onerror = () => resolve({ dataUrl, format: 'Original' });
     img.src = dataUrl;
   });
 }
@@ -345,9 +361,15 @@ export function AdminAgentSection({
       setAgentInstruction('');
     }
 
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `agenta-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
     const result = await onRunAgentCommand(trimmed, confirmHighRisk, {
       messages: historyForApi,
       lastAffectedProductId: lastAffectedProductId || undefined,
+      idempotencyKey,
     });
 
     if (result && result.message) {
@@ -382,14 +404,14 @@ export function AdminAgentSection({
       return;
     }
     try {
-      const compressedJpeg = await compressVisionImageToJpeg1024(file);
+      const { dataUrl: compressedDataUrl, format } = await compressVisionImageToWebp768(file);
       const origKb = Math.max(1, Math.round(file.size / 1024));
-      const approxBytes = Math.round(((compressedJpeg.length - compressedJpeg.indexOf(',') - 1) * 3) / 4);
+      const approxBytes = Math.round(((compressedDataUrl.length - compressedDataUrl.indexOf(',') - 1) * 3) / 4);
       const nextKb = Math.max(1, Math.round(approxBytes / 1024));
-      setDraftImageBase64(compressedJpeg);
+      setDraftImageBase64(compressedDataUrl);
       setDraftImageFileName(file.name);
       setDraftImageUrl('');
-      setDraftCompressionNote(`Compressed to JPEG <=1024px (${origKb} KB -> ~${nextKb} KB)`);
+      setDraftCompressionNote(`Compressed to ${format} <=768px (0.76) (${origKb} KB -> ~${nextKb} KB)`);
     } catch (err) {
       setDraftError(err instanceof Error ? err.message : 'Failed to compress image.');
     }
@@ -805,8 +827,9 @@ export function AdminAgentSection({
               Draft Bilingual Product Listing from Image
             </h3>
             <p className="text-xs text-dp-ink-soft mt-0.5">
-              Automatically compresses uploaded photos client-side to JPEG ≤ 1024px (0.82) for fast
-              vision analysis, then extracts bilingual titles, copy, fabric, color, and SEO tags.
+              Automatically compresses uploaded photos client-side to WebP ≤ 768px (0.76, with JPEG
+              0.76 fallback) for fast vision analysis, then extracts bilingual titles, copy, fabric,
+              color, and SEO tags.
             </p>
           </div>
 
@@ -921,6 +944,9 @@ export function AdminAgentSection({
           )}
         </form>
       )}
+
+      {/* Lightweight Browser Canvas .webm Promo Reel Builder (15 fps / 450 kbps) */}
+      <AdminPromoReelBuilder lang={lang} />
 
       {/* Pluggable SSRF-Safe 3-Slot AI Failover Chain & Voice Dictation */}
       <AdminAiProviderCard

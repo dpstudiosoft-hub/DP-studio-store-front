@@ -15,14 +15,16 @@ import {
 } from './supabaseAuth';
 import {
   AGENT_B_CATALOG_CACHE_URL,
+  buildAgentBReplyCacheUrl,
   readCachedJson,
   writeCachedJson,
 } from './cacheHelper';
 import {
+  AI_BUDGET_MS_CUSTOMER_SERVICE,
   executeWithAiFailover,
   extractJsonObject,
   hasWorkersAiBinding,
-  loadStoredAiConfig,
+  loadStoredDualAiConfigs,
 } from './aiProvider';
 // TODO: REMOVE BEFORE PRODUCTION
 import { buildMockAgentBResponse } from './mockFallback';
@@ -30,19 +32,120 @@ import { buildMockAgentBResponse } from './mockFallback';
 const PRIMARY_MODEL = 'gemini-helium';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
+export const AGENT_B_MAX_MESSAGE_CHARS = 600;
+export const AGENT_B_REPLY_CACHE_TTL_SECONDS = 90;
+export const AGENT_B_TOP_PRODUCTS_LIMIT = 6;
+
+const DISALLOWED_MEDIA_FIELDS = [
+  'imageBase64',
+  'imageUrl',
+  'image',
+  'audio',
+  'audioBase64',
+  'video',
+  'videoUrl',
+  'file',
+  'files',
+  'attachments',
+  'media',
+] as const;
+
+export function hasDisallowedAgentBMediaPayload(body: Record<string, unknown> | null | undefined): boolean {
+  if (!body || typeof body !== 'object') return false;
+  for (const field of DISALLOWED_MEDIA_FIELDS) {
+    const val = body[field];
+    if (val === undefined || val === null || val === false || val === '') continue;
+    if (Array.isArray(val) && val.length === 0) continue;
+    return true;
+  }
+  return false;
+}
+
+export interface CompactAgentBProduct {
+  id: unknown;
+  categoryId: unknown;
+  titleBn: unknown;
+  titleEn: unknown;
+  priceBDT: unknown;
+  colors?: string[];
+  variants: Array<{ labelBn: unknown; labelEn: unknown; color?: unknown; stock: number }>;
+}
+
 interface CompactAgentBCatalog {
-  products: Array<{
-    id: unknown;
-    categoryId: unknown;
-    titleBn: unknown;
-    titleEn: unknown;
-    priceBDT: unknown;
-    colors?: string[];
-    variants: Array<{ labelBn: unknown; labelEn: unknown; color?: unknown; stock: number }>;
-  }>;
+  products: CompactAgentBProduct[];
   categories: Array<{ id: unknown; nameBn: unknown; nameEn: unknown }>;
+  promos?: Array<{ code: string; discountPercent: number; minOrderBDT: number }>;
   agentBEnabled: boolean;
   cmsData: Record<string, unknown>;
+}
+
+/**
+ * Selects up to `limit` (default 6) query-matched products in ultra-compact format
+ * to cut Edge Neuron/token usage by ~70–85%.
+ */
+export interface AgentBProductSummary {
+  id?: unknown;
+  categoryId?: unknown;
+  titleBn?: unknown;
+  titleEn?: unknown;
+  priceBDT?: unknown;
+  colors?: string[];
+  variants?: Array<{ labelBn?: unknown; labelEn?: unknown; color?: unknown; stock?: number }>;
+}
+
+export function selectTopRelevantProducts(
+  products: ReadonlyArray<AgentBProductSummary>,
+  rawQuery: string,
+  limit = AGENT_B_TOP_PRODUCTS_LIMIT
+): Array<{
+  id: unknown;
+  tEn: unknown;
+  tBn: unknown;
+  p: unknown;
+  c?: string[];
+  st: number;
+}> {
+  if (!Array.isArray(products) || products.length === 0) return [];
+  const safeLimit = Math.max(1, Math.min(12, Math.floor(limit)));
+  const tokens = (rawQuery || '')
+    .toLowerCase()
+    .split(/[\s,.;:!?/\\\-_()]+/)
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length >= 2);
+
+  const scored = products.map((prod, idx) => {
+    const titleEn = String(prod.titleEn || '').toLowerCase();
+    const titleBn = String(prod.titleBn || '').toLowerCase();
+    const catId = String(prod.categoryId || '').toLowerCase();
+    const colorText = Array.isArray(prod.colors) ? prod.colors.join(' ').toLowerCase() : '';
+    const variants: Array<{ labelBn?: unknown; labelEn?: unknown; color?: unknown; stock?: number }> =
+      Array.isArray(prod.variants) ? prod.variants : [];
+    const variantText = variants
+      .map((v) => `${String(v.labelEn || '')} ${String(v.labelBn || '')} ${String(v.color || '')}`)
+      .join(' ')
+      .toLowerCase();
+    const haystack = `${titleEn} ${titleBn} ${catId} ${colorText} ${variantText}`;
+    const totalStock = variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock ?? 0)), 0);
+
+    let score = 0;
+    for (const tok of tokens) {
+      if (titleEn.includes(tok) || titleBn.includes(tok)) score += 4;
+      else if (colorText.includes(tok) || variantText.includes(tok)) score += 2;
+      else if (haystack.includes(tok)) score += 1;
+    }
+    if (totalStock > 0) score += 0.25;
+    return { prod, score, idx, totalStock };
+  });
+
+  scored.sort((a, b) => b.score - a.score || b.totalStock - a.totalStock || a.idx - b.idx);
+  return scored.slice(0, safeLimit).map(({ prod, totalStock }) => ({
+    id: prod.id,
+    tEn: prod.titleEn,
+    tBn: prod.titleBn,
+    p: prod.priceBDT,
+    ...(Array.isArray(prod.colors) && prod.colors.length > 0 ? { c: prod.colors.slice(0, 4) } : {}),
+    st: totalStock,
+  }));
 }
 
 export {
@@ -86,11 +189,19 @@ export function handleTier1PreCheck(
       displayNameBn?: string;
       displayNameEn?: string;
     }>;
+  },
+  promoInfo?: Array<{ code: string; discountPercent: number; minOrderBDT: number }>,
+  contactInfo?: {
+    phone?: string;
+    whatsapp?: string;
+    email?: string;
+    addressBn?: string;
+    addressEn?: string;
   }
 ): { handled: boolean; reply?: string; recommendedProductIds?: string[] } {
   // Skip Tier 1 and go to LLM whenever product search, stock check, pricing, or order status/confirmation is needed
   if (
-    /(search|dress|three[- ]?piece|georgette|lawn|cotton|embroid|kine|dekho|stock|available|koto|price|dp-|fc-|order|track|status|দাম|স্টক|ডেলিভারি চার্জ বাদে|অর্ডার|ট্র্যাক)/.test(
+    /(?:\b(?:search|dress|three[- ]?piece|georgette|lawn|cotton|kine|dekho|stock|available|koto|price|order|track|status)\b|embroid|dp-|fc-|দাম|স্টক|ডেলিভারি চার্জ বাদে|অর্ডার|ট্র্যাক)/.test(
       normalizedMessage
     )
   ) {
@@ -135,6 +246,56 @@ export function handleTier1PreCheck(
           : 'We offer a 3-day easy exchange policy. Unused and undamaged items can be easily exchanged.',
       recommendedProductIds: [],
     };
+  }
+
+  // Active Promos / Coupons (Tier 1 zero-token)
+  if (/promo|coupon|discount|offer|sale|ছাড়|অফার|কুপন|ডিসকাউন্ট/.test(normalizedMessage)) {
+    const activePromos = (promoInfo || []).filter((p) => p && p.code && p.discountPercent > 0).slice(0, 3);
+    if (activePromos.length > 0) {
+      const list = activePromos
+        .map((p) =>
+          lang === 'bn'
+            ? `${p.code} (${p.discountPercent}% ছাড়, ন্যূনতম ৳${p.minOrderBDT})`
+            : `${p.code} (${p.discountPercent}% off, min BDT ${p.minOrderBDT})`
+        )
+        .join(', ');
+      return {
+        handled: true,
+        reply:
+          lang === 'bn'
+            ? `বর্তমানে সক্রিয় প্রোমো কোড: ${list}। চেকআউটে কোডটি ব্যবহার করুন!`
+            : `Active promo codes right now: ${list}. Apply at checkout to save!`,
+        recommendedProductIds: [],
+      };
+    }
+    return {
+      handled: true,
+      reply:
+        lang === 'bn'
+          ? 'আমাদের স্পেশাল অফার ও চলমান ছাড় দেখতে স্টোরের Special Offers সেকশনটি দেখুন। কোনো নতুন প্রোমো কোড বর্তমানে সক্রিয় নেই।'
+          : 'Check our Special Offers section for marked-down collections. There are no active coupon codes right now.',
+      recommendedProductIds: [],
+    };
+  }
+
+  // Contact / Showroom (Tier 1 zero-token)
+  if (/contact|phone|number|whatsapp|showroom|location|address|shop|store|ঠিকানা|শোরুম|যোগাযোগ|নম্বর|ফোন/.test(normalizedMessage)) {
+    const parts: string[] = [];
+    if (contactInfo?.phone) parts.push(`${lang === 'bn' ? 'ফোন' : 'Phone'}: ${contactInfo.phone}`);
+    if (contactInfo?.whatsapp) parts.push(`WhatsApp: ${contactInfo.whatsapp}`);
+    if (contactInfo?.email) parts.push(`Email: ${contactInfo.email}`);
+    const addr = lang === 'bn' ? contactInfo?.addressBn || contactInfo?.addressEn : contactInfo?.addressEn || contactInfo?.addressBn;
+    if (addr) parts.push(`${lang === 'bn' ? 'ঠিকানা' : 'Address'}: ${addr}`);
+    if (parts.length > 0) {
+      return {
+        handled: true,
+        reply:
+          lang === 'bn'
+            ? `DP Fashion-এর সাথে যোগাযোগ করুন — ${parts.join(' | ')}।`
+            : `Reach DP Fashion directly — ${parts.join(' | ')}.`,
+        recommendedProductIds: [],
+      };
+    }
   }
 
   // Payment claims must reflect live CMS settings, not a hard-coded list.
@@ -202,7 +363,7 @@ async function getAgentBCatalogContext(
     return null;
   }
 
-  const [products, categories, stockRows, publicSettingsRow] = await Promise.all([
+  const [products, categories, stockRows, publicSettingsRow, promoRows] = await Promise.all([
     supabaseRestSelect(
       'products',
       'select=id,category_id,title_bn,title_en,price_bdt,colors,color_options,variants&is_active=eq.true&limit=200',
@@ -215,6 +376,11 @@ async function getAgentBCatalogContext(
     ),
     supabaseRestSelect('product_stock', 'select=product_id,variant_id,stock&limit=500', env),
     supabaseRestGetOne('site_settings', 'key=eq.public', env),
+    supabaseRestSelect(
+      'promo_codes',
+      'select=code,discount_percent,min_order_bdt,starts_at,expires_at,usage_limit,used_count&is_active=eq.true&limit=12',
+      env
+    ).catch(() => []),
   ]);
 
   const stockMap = new Map<string, number>();
@@ -268,6 +434,33 @@ async function getAgentBCatalogContext(
       nameBn: c.name_bn,
       nameEn: c.name_en,
     })),
+    promos: (() => {
+      const nowMs = Date.now();
+      return (promoRows || [])
+        .filter((pr) => {
+          const code = String(pr.code || '').trim();
+          const pct = Number(pr.discount_percent ?? 0);
+          if (!code || pct <= 0) return false;
+          if (typeof pr.starts_at === 'string' && pr.starts_at) {
+            const startMs = Date.parse(pr.starts_at);
+            if (!Number.isNaN(startMs) && nowMs < startMs) return false;
+          }
+          if (typeof pr.expires_at === 'string' && pr.expires_at) {
+            const expMs = Date.parse(pr.expires_at);
+            if (!Number.isNaN(expMs) && nowMs > expMs) return false;
+          }
+          const usageLimit = pr.usage_limit === null || pr.usage_limit === undefined ? 0 : Number(pr.usage_limit);
+          const usedCount = Number(pr.used_count ?? 0);
+          if (usageLimit > 0 && usedCount >= usageLimit) return false;
+          return true;
+        })
+        .slice(0, 6)
+        .map((pr) => ({
+          code: String(pr.code || '').trim(),
+          discountPercent: Number(pr.discount_percent ?? 0),
+          minOrderBDT: Number(pr.min_order_bdt ?? 0),
+        }));
+    })(),
     agentBEnabled: publicSettings?.agentBEnabled !== false,
     cmsData,
   };
@@ -315,9 +508,23 @@ export async function handleAgentB(
     };
   };
 
+  // Strictly text & numbers only — reject media/audio/file/video payloads with HTTP 400
+  if (hasDisallowedAgentBMediaPayload(body as Record<string, unknown>)) {
+    return Response.json(
+      { error: 'Customer Service chat supports text and numbers only. Media and file attachments are not allowed.' },
+      { status: 400 }
+    );
+  }
+
   const userMessage = (body.message || '').trim();
   if (!userMessage) {
     return Response.json({ error: 'Please enter a message.' }, { status: 400 });
+  }
+  if (userMessage.length > AGENT_B_MAX_MESSAGE_CHARS) {
+    return Response.json(
+      { error: `Message must be ${AGENT_B_MAX_MESSAGE_CHARS} characters or fewer.` },
+      { status: 400 }
+    );
   }
 
   const lang = body.lang === 'en' ? 'en' : 'bn';
@@ -385,7 +592,24 @@ export async function handleAgentB(
     };
   }
 
-  const tier1Result = handleTier1PreCheck(normalized, lang, tier1Fees, preCatalog?.cmsData?.paymentConfig as Parameters<typeof handleTier1PreCheck>[3]);
+  const cmsPages = (preCatalog?.cmsData?.pages as Record<string, unknown> | undefined) || {};
+  const cmsSocial = (preCatalog?.cmsData?.socialLinks as Record<string, unknown> | undefined) || {};
+  const tier1Contact = {
+    phone: typeof cmsPages.contactPhone === 'string' ? cmsPages.contactPhone : undefined,
+    whatsapp: typeof cmsSocial.whatsappNumber === 'string' ? cmsSocial.whatsappNumber : undefined,
+    email: typeof cmsPages.contactEmail === 'string' ? cmsPages.contactEmail : undefined,
+    addressBn: typeof cmsPages.contactAddressBn === 'string' ? cmsPages.contactAddressBn : undefined,
+    addressEn: typeof cmsPages.contactAddressEn === 'string' ? cmsPages.contactAddressEn : undefined,
+  };
+
+  const tier1Result = handleTier1PreCheck(
+    normalized,
+    lang,
+    tier1Fees,
+    preCatalog?.cmsData?.paymentConfig as Parameters<typeof handleTier1PreCheck>[3],
+    preCatalog?.promos,
+    tier1Contact
+  );
   if (tier1Result.handled) {
     return Response.json({
       ok: true,
@@ -397,8 +621,34 @@ export async function handleAgentB(
     });
   }
 
-  // Check all AI sources (Workers AI binding, stored 3-slot config, or GEMINI_API_KEY) before returning 503
-  const storedAiConfig = await loadStoredAiConfig(env).catch(() => null);
+  // 90s Edge Cache for normalized, non-order-specific CS replies
+  const isCacheableQuery =
+    !body.orderNumber?.trim() &&
+    !Array.isArray(body.messages?.length ? body.messages : null) &&
+    !/(order|track|status|refund|complaint|damaged|অর্ডার|ট্র্যাক|অভিযোগ|রিফান্ড)/.test(normalized);
+  const replyCacheUrl = isCacheableQuery ? buildAgentBReplyCacheUrl(lang, normalized) : '';
+  if (replyCacheUrl && !allowMock) {
+    const cachedReply = await readCachedJson<{
+      reply: string;
+      recommendedProductIds: string[];
+      model?: string;
+    }>(replyCacheUrl);
+    if (cachedReply && cachedReply.reply) {
+      return Response.json({
+        ok: true,
+        reply: cachedReply.reply,
+        recommendedProductIds: cachedReply.recommendedProductIds || [],
+        needsSupportTicket: false,
+        ticketId: null,
+        model: cachedReply.model,
+        cacheHit: true,
+      });
+    }
+  }
+
+  // Check all AI sources (Workers AI binding, stored Customer Service 3-slot config, or GEMINI_API_KEY) before returning 503
+  const dualAi = await loadStoredDualAiConfigs(env).catch(() => ({ customerService: null, storeManager: null, legacy: null }));
+  const storedAiConfig = dualAi.customerService;
   const hasDbUsableSlot = Boolean(
     storedAiConfig &&
       [
@@ -523,9 +773,12 @@ export async function handleAgentB(
       (allowMock ? body.mockContext?.freeShippingThreshold : undefined) ??
       5000;
 
-    const promptText = `Recent Chat History:\n${historyFormatted}\n\nCurrent Customer Question (${lang === 'bn' ? 'Reply warmly in Bengali' : 'Reply warmly in English'}): "${userMessage.slice(0, 800)}"
-Live Categories: ${JSON.stringify(effectiveCategories)}
-Live Products & Stock: ${JSON.stringify(liveCatalog)}
+    // Top-6 query-matched compact catalog (~70-85% token/Neuron reduction)
+    const top6Products = selectTopRelevantProducts(liveCatalog, userMessage, AGENT_B_TOP_PRODUCTS_LIMIT);
+
+    const promptText = `Recent Chat History:\n${historyFormatted}\n\nCurrent Customer Question (${lang === 'bn' ? 'Reply warmly in Bengali' : 'Reply warmly in English'}): "${userMessage}"
+Categories: ${JSON.stringify(effectiveCategories.slice(0, 12))}
+Top-6 Matching Products (tEn=titleEn,tBn=titleBn,p=BDT,c=colors,st=stock): ${JSON.stringify(top6Products)}
 Delivery Rules (3 Zones): Inside Dhaka BDT ${promptDhakaFee}, Sub-Dhaka (Savar/Gazipur/Narayanganj/Keraniganj) BDT ${promptSubDhakaFee}, Outside Dhaka BDT ${promptOutsideFee}, Free over BDT ${promptFreeThreshold}
 Order Tracking Context: ${trackingNotice}`;
 
@@ -549,8 +802,10 @@ Order Tracking Context: ${trackingNotice}`;
         systemInstruction,
         config: storedAiConfig,
         env,
-        geminiTimeoutMs: 12000,
-        externalTimeoutMs: 20000,
+        target: 'customer_service',
+        budgetMs: AI_BUDGET_MS_CUSTOMER_SERVICE,
+        geminiTimeoutMs: 7000,
+        externalTimeoutMs: 8000,
         maxOutputTokens: 700,
         responseFormatJson: true,
       });
@@ -667,6 +922,19 @@ Order Tracking Context: ${trackingNotice}`;
         },
         env,
       }).catch(() => ({ ok: false }));
+    }
+
+    if (replyCacheUrl && !parsed.needsSupportTicket && !allowMock && parsed.reply) {
+      await writeCachedJson(
+        replyCacheUrl,
+        {
+          reply: parsed.reply,
+          recommendedProductIds: parsed.recommendedProductIds || [],
+          model: activeModel,
+        },
+        AGENT_B_REPLY_CACHE_TTL_SECONDS,
+        ctx
+      );
     }
 
     return Response.json({

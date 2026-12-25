@@ -476,7 +476,7 @@ test('T21: Agent B includes subDhakaDeliveryFee in Tier 1 & 3-zone prompt, check
   assert.ok(agentBSrc.includes('slotLabel') && agentBSrc.includes('latencyMs'));
 });
 
-test('T22: AdminAgentSection exposes order_management toggle, persisted chat memory, reset control, and 1024px JPEG compression', () => {
+test('T22: AdminAgentSection exposes order_management toggle, persisted chat memory, reset control, and 768px WebP compression', () => {
   const sectionSrc = fs.readFileSync(
     path.join(process.cwd(), 'src', 'components', 'admin', 'AdminAgentSection.tsx'),
     'utf8'
@@ -485,9 +485,10 @@ test('T22: AdminAgentSection exposes order_management toggle, persisted chat mem
   assert.ok(sectionSrc.includes('dp_agent_a_chat_v1'));
   assert.ok(sectionSrc.includes('New Chat / Reset Memory'));
   assert.ok(sectionSrc.includes('lastAffectedProductId'));
-  assert.ok(sectionSrc.includes('compressVisionImageToJpeg1024'));
-  assert.ok(sectionSrc.includes('1024'));
-  assert.ok(sectionSrc.includes('0.82'));
+  assert.ok(sectionSrc.includes('compressVisionImageToWebp768'));
+  assert.ok(sectionSrc.includes('768'));
+  assert.ok(sectionSrc.includes('0.76'));
+  assert.ok(sectionSrc.includes('image/webp'));
   assert.ok(sectionSrc.includes('workersAiBinding'));
 
   const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminPortal.tsx'), 'utf8');
@@ -495,3 +496,385 @@ test('T22: AdminAgentSection exposes order_management toggle, persisted chat mem
   assert.ok(adminSrc.includes('agentConfig?.agentA?.permissions'));
 });
 
+test('T25: Dual-pipeline AI separation excludes workers_ai on Store Manager, enforces independent 5m/60s circuit breakers, and budgets 12s/22s', async () => {
+  const {
+    AI_BUDGET_MS_CUSTOMER_SERVICE,
+    AI_BUDGET_MS_STORE_MANAGER,
+    buildStoreManagerPresetConfig,
+    clearSlotCooldown,
+    getSlotCooldownRemainingMs,
+    isProviderAllowedForTarget,
+    normalizeAiConfigSlots,
+    recordSlotFailure,
+    resetAiCircuitBreakers,
+  } = await import('./aiProvider');
+
+  assert.equal(AI_BUDGET_MS_CUSTOMER_SERVICE, 12_000);
+  assert.equal(AI_BUDGET_MS_STORE_MANAGER, 22_000);
+  assert.equal(isProviderAllowedForTarget('workers_ai', 'customer_service'), true);
+  assert.equal(isProviderAllowedForTarget('workers_ai', 'store_manager'), false);
+  assert.equal(isProviderAllowedForTarget('gemini', 'store_manager'), true);
+
+  // Store Manager preset & normalization strictly exclude workers_ai
+  const smPreset = buildStoreManagerPresetConfig(undefined, {});
+  assert.equal(smPreset.provider, 'gemini');
+  const normalizedSm = normalizeAiConfigSlots(
+    {
+      provider: 'workers_ai',
+      model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      baseUrl: '',
+      authHeaderMode: 'bearer',
+      customHeaderName: 'X-API-Key',
+      apiKey: '',
+    },
+    { AI: { run: async () => ({ response: 'ok' }) } },
+    'store_manager'
+  );
+  assert.notEqual(normalizedSm[0].provider, 'workers_ai');
+
+  // Independent per-slot cooldown circuit breakers
+  resetAiCircuitBreakers();
+  recordSlotFailure('customer_service', 0, 429, 'Quota exceeded');
+  const cs429 = getSlotCooldownRemainingMs('customer_service', 0);
+  assert.ok(cs429 > 4 * 60 * 1000 && cs429 <= 5 * 60 * 1000, 'Expected ~5m cooldown on 429');
+  assert.equal(getSlotCooldownRemainingMs('store_manager', 0), 0, 'CS 429 must not cool down Store Manager');
+  assert.equal(getSlotCooldownRemainingMs('customer_service', 1), 0, 'Slot 0 cooldown must not affect Slot 1');
+
+  recordSlotFailure('store_manager', 0, 503, 'Service unavailable');
+  const sm503 = getSlotCooldownRemainingMs('store_manager', 0);
+  assert.ok(sm503 > 45 * 1000 && sm503 <= 60 * 1000, 'Expected ~60s transient cooldown on 503');
+
+  clearSlotCooldown('customer_service', 0);
+  assert.equal(getSlotCooldownRemainingMs('customer_service', 0), 0);
+  assert.ok(getSlotCooldownRemainingMs('store_manager', 0) > 0);
+  resetAiCircuitBreakers();
+  assert.equal(getSlotCooldownRemainingMs('store_manager', 0), 0);
+
+  // Admin API & UI contract checks
+  const adminApi = fs.readFileSync(path.join(process.cwd(), 'workers', 'adminApi.ts'), 'utf8');
+  assert.ok(adminApi.includes('aiConfigCustomerService'));
+  assert.ok(adminApi.includes('aiConfigStoreManager'));
+  assert.ok(adminApi.includes('resetAiCircuitBreakers'));
+
+  const agentASrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'agentA.ts'), 'utf8');
+  assert.ok(agentASrc.includes('AI_BUDGET_MS_STORE_MANAGER'));
+  assert.ok(agentASrc.includes("target: 'store_manager'"));
+
+  const agentBSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'agentB.ts'), 'utf8');
+  assert.ok(agentBSrc.includes('AI_BUDGET_MS_CUSTOMER_SERVICE'));
+  assert.ok(agentBSrc.includes("target: 'customer_service'"));
+
+  const aiCard = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'admin', 'AdminAiProviderCard.tsx'),
+    'utf8'
+  );
+  assert.ok(aiCard.includes('Customer Service Agent Failover System'));
+  assert.ok(aiCard.includes('Store Manager Failover System'));
+  assert.ok(aiCard.includes('!isStoreManager && ('));
+  assert.ok(aiCard.includes('setExpanded(false)'));
+});
+
+test('T26: Agent B enforces text-only HTTP 400, 600-char cap, 12 req/min limit, top-6 compact catalog, 90s reply cache, and expanded Tier 1 promos/contact', async () => {
+  const {
+    AGENT_B_MAX_MESSAGE_CHARS,
+    AGENT_B_REPLY_CACHE_TTL_SECONDS,
+    AGENT_B_TOP_PRODUCTS_LIMIT,
+    handleAgentB,
+    handleTier1PreCheck,
+    hasDisallowedAgentBMediaPayload,
+    selectTopRelevantProducts,
+  } = await import('./agentB');
+  const { buildAgentBReplyCacheUrl } = await import('./cacheHelper');
+
+  assert.equal(AGENT_B_MAX_MESSAGE_CHARS, 600);
+  assert.equal(AGENT_B_REPLY_CACHE_TTL_SECONDS, 90);
+  assert.equal(AGENT_B_TOP_PRODUCTS_LIMIT, 6);
+
+  // Media payload guard
+  assert.equal(hasDisallowedAgentBMediaPayload({ message: 'hi' }), false);
+  assert.equal(hasDisallowedAgentBMediaPayload({ message: 'hi', attachments: [] }), false);
+  assert.equal(hasDisallowedAgentBMediaPayload({ message: 'hi', imageBase64: 'data:image/png;base64,abc' }), true);
+  assert.equal(hasDisallowedAgentBMediaPayload({ message: 'hi', audio: 'blob' }), true);
+  assert.equal(hasDisallowedAgentBMediaPayload({ message: 'hi', file: 'doc.pdf' }), true);
+
+  // HTTP 400 on media attachment & >600 chars
+  const mediaRes = await handleAgentB(
+    new Request('https://dpfashion.com/api/agent-b', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Check this', imageUrl: 'https://example.com/a.jpg' }),
+    }),
+    {}
+  );
+  assert.equal(mediaRes.status, 400);
+
+  const longRes = await handleAgentB(
+    new Request('https://dpfashion.com/api/agent-b', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'a'.repeat(601) }),
+    }),
+    {}
+  );
+  assert.equal(longRes.status, 400);
+
+  // Top-6 compact catalog ranking
+  const sampleProducts = Array.from({ length: 10 }, (_, idx) => ({
+    id: `p-${idx}`,
+    categoryId: idx === 8 ? 'cat-lawn' : 'cat-georgette',
+    titleEn: idx === 8 ? 'Emerald Lawn Three Piece' : `Dress ${idx}`,
+    titleBn: idx === 8 ? 'এমেরাল্ড লন থ্রি পিস' : `ড্রেস ${idx}`,
+    priceBDT: 3000 + idx * 100,
+    colors: idx === 8 ? ['Emerald'] : ['Black'],
+    variants: [{ labelEn: 'Unstitched', labelBn: 'আনস্টিচড', stock: 5 }],
+  }));
+  const top6 = selectTopRelevantProducts(sampleProducts, 'emerald lawn');
+  assert.equal(top6.length, 6);
+  assert.equal(top6[0].id, 'p-8');
+  assert.equal(top6[0].st, 5);
+  assert.ok('tEn' in top6[0] && 'p' in top6[0]);
+
+  // Expanded Tier 1: promos & contact/showroom
+  const promoReply = handleTier1PreCheck(
+    'any promo code discount',
+    'en',
+    undefined,
+    undefined,
+    [{ code: 'EID10', discountPercent: 10, minOrderBDT: 2000 }]
+  );
+  assert.equal(promoReply.handled, true);
+  assert.ok(promoReply.reply?.includes('EID10'));
+
+  const contactReply = handleTier1PreCheck(
+    'showroom address phone',
+    'en',
+    undefined,
+    undefined,
+    undefined,
+    { phone: '01700000000', addressEn: 'Dhanmondi, Dhaka' }
+  );
+  assert.equal(contactReply.handled, true);
+  assert.ok(contactReply.reply?.includes('01700000000') && contactReply.reply?.includes('Dhanmondi'));
+
+  // Cache URL normalization
+  assert.equal(
+    buildAgentBReplyCacheUrl('en', '  Red  Georgette '),
+    buildAgentBReplyCacheUrl('en', 'red georgette')
+  );
+
+  // Worker rate limit & widget text-only 600-char guard
+  const indexSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'index.ts'), 'utf8');
+  assert.match(indexSrc, /bucket:\s*'agent-b',[\s\S]{0,60}max:\s*12,/);
+
+  const widgetSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'AIConciergeWidget.tsx'),
+    'utf8'
+  );
+  assert.ok(widgetSrc.includes('maxLength={600}'));
+  assert.ok(!widgetSrc.includes('type="file"'));
+});
+
+test('T27: Agent A deterministic zero-LLM fast paths, order RBAC/approval gating, idempotencyKey dedup, and 768px WebP compression', async () => {
+  const {
+    handleAgentA,
+    matchDeterministicAgentACommand,
+    resetAgentAIdempotencyCache,
+  } = await import('./agentA');
+
+  resetAgentAIdempotencyCache();
+
+  // Analytics summary fast path
+  assert.equal(matchDeterministicAgentACommand('show store summary')?.commandType, 'store_analytics_summary');
+  assert.equal(matchDeterministicAgentACommand('স্টোর সামারি')?.commandType, 'store_analytics_summary');
+
+  // Single-zone delivery fee fast paths
+  const dhakaPlan = matchDeterministicAgentACommand('set dhaka delivery fee to 80');
+  assert.equal(dhakaPlan?.commandType, 'update_cms_delivery');
+  assert.equal(dhakaPlan?.dhakaDeliveryFee, 80);
+
+  const subDhakaPlan = matchDeterministicAgentACommand('update sub dhaka shipping charge to 110');
+  assert.equal(subDhakaPlan?.subDhakaDeliveryFee, 110);
+
+  const outsidePlan = matchDeterministicAgentACommand('change outside dhaka delivery fee to 150');
+  assert.equal(outsidePlan?.outsideDhakaDeliveryFee, 150);
+
+  const freePlan = matchDeterministicAgentACommand('set free shipping threshold to 4500');
+  assert.equal(freePlan?.freeShippingThreshold, 4500);
+
+  // Explicit order transition fast paths
+  const shipPlan = matchDeterministicAgentACommand('mark order dp-2026-0042 as shipped');
+  assert.equal(shipPlan?.commandType, 'update_order_status');
+  assert.equal(shipPlan?.orderNumber, 'DP-2026-0042');
+  assert.equal(shipPlan?.status, 'shipped');
+
+  const cancelPlan = matchDeterministicAgentACommand('cancel order FC-2026-0009');
+  assert.equal(cancelPlan?.commandType, 'update_order_status');
+  assert.equal(cancelPlan?.orderNumber, 'FC-2026-0009');
+  assert.equal(cancelPlan?.status, 'cancelled');
+
+  // Non-deterministic prompt falls through to LLM
+  assert.equal(matchDeterministicAgentACommand('recommend a price for eid velvet collection'), null);
+
+  // Verify fast path executes WITHOUT LLM key, gates order status, and deduplicates idempotencyKey
+  let ordersFetchCount = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    if (u.pathname === '/auth/v1/user') {
+      return Response.json({ id: 'sa-1', email: 'owner@dpfashion.com', email_confirmed_at: '2026-01-01T00:00:00Z' });
+    }
+    if (u.pathname === '/rest/v1/admins') {
+      return Response.json([{ uid: 'sa-1', role: 'super_admin' }]);
+    }
+    if (u.pathname === '/rest/v1/site_settings') {
+      return Response.json([]);
+    }
+    if (u.pathname === '/rest/v1/products') {
+      return Response.json([{ id: 'p-1', title_en: 'Test', price_bdt: 3000 }]);
+    }
+    if (u.pathname === '/rest/v1/categories') {
+      return Response.json([{ id: 'c-1', name_en: 'Three Piece' }]);
+    }
+    if (u.pathname === '/rest/v1/orders') {
+      ordersFetchCount += 1;
+      return Response.json([{ status: 'pending', total_bdt: 3500 }]);
+    }
+    return Response.json([]);
+  }) as typeof fetch;
+
+  try {
+    const noLlmEnv = {
+      ENVIRONMENT: 'production',
+      ENABLE_MOCK_FALLBACK: 'false',
+      SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'srv-key-test',
+    };
+
+    // Unconfirmed order fast path requires approval (no LLM needed)
+    const approvalRes = await handleAgentA(
+      new Request('https://dpfashion.com/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
+        body: JSON.stringify({
+          action: 'cms_command',
+          instruction: 'mark order DP-2026-0042 as shipped',
+          permissions: { order_management: true },
+        }),
+      }),
+      noLlmEnv
+    );
+    assert.equal(approvalRes.status, 200);
+    const approvalJson = (await approvalRes.json()) as Record<string, unknown>;
+    assert.equal(approvalJson.requiresApproval, true);
+    assert.equal(approvalJson.fastPath, true);
+
+    // Order management disabled blocks fast path
+    const blockedRes = await handleAgentA(
+      new Request('https://dpfashion.com/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
+        body: JSON.stringify({
+          action: 'cms_command',
+          instruction: 'mark order DP-2026-0042 as shipped',
+          permissions: { order_management: false },
+        }),
+      }),
+      noLlmEnv
+    );
+    const blockedJson = (await blockedRes.json()) as Record<string, unknown>;
+    assert.equal(blockedJson.executed, false);
+    assert.equal(blockedJson.requiresApproval, undefined);
+
+    // Idempotency deduplication on analytics fast path
+    const first = await handleAgentA(
+      new Request('https://dpfashion.com/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
+        body: JSON.stringify({
+          action: 'cms_command',
+          instruction: 'store summary',
+          idempotencyKey: 'idem-summary-1',
+        }),
+      }),
+      noLlmEnv
+    );
+    const firstJson = (await first.json()) as Record<string, unknown>;
+    assert.equal(firstJson.fastPath, true);
+    assert.equal(firstJson.deduplicated, undefined);
+
+    const second = await handleAgentA(
+      new Request('https://dpfashion.com/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
+        body: JSON.stringify({
+          action: 'cms_command',
+          instruction: 'store summary',
+          idempotencyKey: 'idem-summary-1',
+        }),
+      }),
+      noLlmEnv
+    );
+    const secondJson = (await second.json()) as Record<string, unknown>;
+    assert.equal(secondJson.deduplicated, true);
+    assert.equal(ordersFetchCount, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+    resetAgentAIdempotencyCache();
+  }
+});
+
+test('T28: SQL Migration #20 hardens save_product_atomic with deduplicated jsonb_array_elements_text casting', () => {
+  const migPath = path.join(
+    process.cwd(),
+    'supabase',
+    'migrations',
+    '20261225010000_appx_v2_3_save_product_atomic.sql'
+  );
+  assert.ok(fs.existsSync(migPath), 'Expected Migration #20 SQL file');
+  const sql = fs.readFileSync(migPath, 'utf8');
+  assert.ok(sql.includes('create or replace function public.save_product_atomic('));
+  assert.ok(sql.includes('array_agg(distinct trim(val))'));
+  const executableSql = sql.replace(/--[^\n]*/g, '');
+  assert.equal((executableSql.match(/jsonb_array_elements_text/g) || []).length, 3);
+  assert.ok(sql.includes('security definer'));
+  assert.ok(sql.includes('set search_path = public'));
+  assert.ok(sql.includes('revoke all on function public.save_product_atomic(jsonb, jsonb)'));
+  assert.ok(sql.includes("notify pgrst, 'reload schema';"));
+});
+
+test('T29: AdminPromoReelBuilder implements 15 fps / 450 kbps Canvas + MediaRecorder .webm export inside Tab 11', () => {
+  const reelSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'admin', 'AdminPromoReelBuilder.tsx'),
+    'utf8'
+  );
+  assert.ok(reelSrc.includes('REEL_FPS = 15'));
+  assert.ok(reelSrc.includes('REEL_VIDEO_BPS = 450_000'));
+  assert.ok(reelSrc.includes('captureStream(REEL_FPS)'));
+  assert.ok(reelSrc.includes('new MediaRecorder('));
+  assert.ok(reelSrc.includes('video/webm'));
+  assert.ok(reelSrc.includes('validateMediaUploadFile'));
+  assert.ok(!reelSrc.includes('window.alert') && !reelSrc.includes('window.open'));
+
+  const agentSectionSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'admin', 'AdminAgentSection.tsx'),
+    'utf8'
+  );
+  assert.ok(agentSectionSrc.includes('<AdminPromoReelBuilder'));
+});
+
+test('Post-audit invariants: single-underscore product_stock IDs, valid onConflict target, and promo validity filtering', () => {
+  const agentASrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'agentA.ts'), 'utf8');
+  assert.ok(!agentASrc.includes("onConflict: 'product_id,variant_id'"));
+  assert.ok(!agentASrc.includes('`${newId}__${variantId}`'));
+  assert.ok(agentASrc.includes('`${targetProductId}_${firstVar.id}`'));
+  assert.ok(agentASrc.includes('`${newId}_${variantId}`'));
+
+  const adminApiSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'adminApi.ts'), 'utf8');
+  assert.ok(!adminApiSrc.includes('`${id}__${v.id}`'));
+  assert.ok(adminApiSrc.includes('`${id}_${v.id}`'));
+
+  const agentBSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'agentB.ts'), 'utf8');
+  assert.ok(agentBSrc.includes('starts_at,expires_at,usage_limit,used_count'));
+  assert.ok(agentBSrc.includes('nowMs > expMs'));
+  assert.ok(agentBSrc.includes('usageLimit > 0 && usedCount >= usageLimit'));
+});

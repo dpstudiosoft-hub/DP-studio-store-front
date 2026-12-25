@@ -510,15 +510,6 @@ export async function verifyAdminRole(
   return result.ok ? result.role : null;
 }
 
-export async function verifyAdminAccess(
-  user: VerifiedSupabaseUser | null,
-  env: WorkerEnv,
-  requestHost?: string
-): Promise<boolean> {
-  const role = await verifyAdminRole(user, env, requestHost);
-  return role === 'super_admin' || role === 'admin' || role === 'manager';
-}
-
 export interface TurnstileVerifyOptions {
   allowFallback?: boolean;
   honeypot?: string;

@@ -3,6 +3,8 @@
 Authoritative deployment, infrastructure, secrets, database, Git/CI, and security guide for the **DP Fashion** storefront and Admin CMS.
 
 > **Security Principle:** Internal infrastructure, database tools, and SQL bootstrap procedures are intentionally kept **out of the storefront and Admin CMS UI**. Use this repository manual for all infrastructure setup, secret management, and super-admin initialization.
+>
+> **Authoritative Docs Only:** Active repository documentation lives exclusively in `docs/` (`COMPLETE_CONFIGURATION_MANUAL.md`, `WORK_NEEDED.md`, `WORK_DONE.md`). Obsolete `setup-instructions/`, `_legacy_quarantine/`, and unlinked PDF manual copies have been removed (see **T24** in `docs/WORK_DONE.md`).
 
 ---
 
@@ -14,7 +16,7 @@ DP Fashion runs as a two-layer serverless application:
 | :--- | :--- | :--- | :--- |
 | **Storefront & Admin SPA** | React 19 + Vite + TypeScript + Tailwind CSS v4 | `src/`, `vite.config.ts`, `index.html` | Public storefront, checkout, customer portal, Admin CMS |
 | **Edge API & Asset Worker** | Cloudflare Workers + Assets (`wrangler`) | `workers/index.ts`, `wrangler.jsonc` | Authenticated admin APIs, checkout/order orchestration, PDF commercial invoice generation, Meta CAPI, Gemini AI (`Agent A` & `Agent B`), Turnstile validation, SSLCommerz callbacks |
-| **Database, Auth & Storage** | Supabase (PostgreSQL + GoTrue Auth + Storage + Realtime) | `supabase/migrations/` (15 files), `scripts/apply-supabase-migrations.ts`, `scripts/check-db-health.ts` | Persistent catalog, stock, orders, RBAC (`public.admins`), RLS isolation, payment proofs |
+| **Database, Auth & Storage** | Supabase (PostgreSQL + GoTrue Auth + Storage + Realtime) | `supabase/migrations/` (20 files), `scripts/apply-supabase-migrations.ts`, `scripts/check-db-health.ts` | Persistent catalog, stock, orders, RBAC (`public.admins` + `public.client_access_control`), RLS isolation, risk flags, SMS/email logs, payment proofs |
 | **CI/CD & Offsite Backups** | GitHub Actions + Cloudflare R2 | `.github/workflows/ci.yml`, `.github/workflows/supabase-migrations.yml`, `.github/workflows/offsite-backup.yml` | Typecheck/unit tests/build, migration automation, AES-256 encrypted Postgres & Storage backups |
 
 > **Note on Wrangler Config:** This repository uses **`wrangler.jsonc`** (not `wrangler.toml`). Worker name: **`dp-studio-store-front`**, entrypoint: **`workers/index.ts`**.
@@ -45,6 +47,7 @@ Safe non-secret runtime defaults already configured in `wrangler.jsonc`:
 
 - `ENVIRONMENT`: `"production"`
 - `ENABLE_MOCK_FALLBACK`: `"false"`
+- `GEMINI_MODEL`: `"gemini-helium"`
 - `APP_URL`: `"https://dp-studio-store-front.dpstudio-soft.workers.dev"` (update when binding a custom domain)
 - `ALLOWED_ORIGINS`: `"https://dp-studio-store-front.dpstudio-soft.workers.dev"` (comma-separated origins allowed for CORS/API requests; include custom domain + `www.` if used)
 - `STAGING_HOSTNAMES`: `""`
@@ -52,6 +55,7 @@ Safe non-secret runtime defaults already configured in `wrangler.jsonc`:
 - `EMAIL_SENDER_NAME`: `"DP Fashion"`
 - `SUPABASE_URL`: `"https://tyeebvrgypbjcuivyezz.supabase.co"`
 - `SUPABASE_ANON_KEY`: `"sb_publishable_fXeib1YdArzr5DjEOXwtmw_jFrdJJzq"`
+- **Bindings:** `AI` (`"ai": { "binding": "AI" }` for free native Cloudflare Workers AI Edge Neurons), `RATE_LIMITER` (`120` requests / `60s`), `ASSETS` (`./dist`)
 
 ### 2.3 Worker Runtime Secrets (Cloudflare Worker Secrets ONLY)
 Set **only** via Cloudflare Dashboard (**Workers & Pages -> dp-studio-store-front -> Settings -> Variables and Secrets -> Encrypt/Secret**) or via CLI (`npx wrangler secret put <NAME>`). **NEVER prefix any of these with `VITE_` or put them in `wrangler.jsonc`:**
@@ -60,8 +64,8 @@ Set **only** via Cloudflare Dashboard (**Workers & Pages -> dp-studio-store-fron
 | :--- | :---: | :--- |
 | `SUPABASE_SERVICE_ROLE_KEY` | **Yes** | Privileged server key for admin APIs, signed invoice/proof URLs, order creation, and CAPI lookups. |
 | `TURNSTILE_SECRET_KEY` | **Yes** | Server-side Cloudflare Turnstile verification secret for checkout & contact/wholesale endpoints. |
-| `GEMINI_API_KEY` | Recommended | Enables `Agent A` (CMS assistant) & `Agent B` (Storefront concierge). |
-| `GEMINI_MODEL` | Optional | Defaults to `gemini-4-hydrogen` if omitted. |
+| `GEMINI_API_KEY` | Recommended | Enables Gemini vision/backup slot in `Agent A` (CMS assistant) & `Agent B` (Storefront concierge). |
+| `GEMINI_MODEL` | Optional | Set to `gemini-helium` in `wrangler.jsonc` vars (overrideable via Worker vars). |
 | `INITIAL_SUPER_ADMIN_EMAIL` | Recommended | Verified email address authorized for one-time `super_admin` bootstrap when `public.admins` is empty. |
 | `META_PIXEL_ID` | Optional | Server-side Meta Conversions API Pixel ID. |
 | `META_CAPI_ACCESS_TOKEN` | Optional | Server-side Meta Conversions API access token. |
@@ -82,7 +86,7 @@ Set **only** via Cloudflare Dashboard (**Workers & Pages -> dp-studio-store-fron
 ## 3. Supabase Configuration
 
 ### 3.1 Migrations & Schema Health
-All 15 SQL migrations reside in `supabase/migrations/`:
+All 20 SQL migrations reside in `supabase/migrations/`:
 
 1. `001_initial_schema.sql` — Core tables (`categories`, `products`, `product_stock`, `customers`, `orders`, `promo_codes`, `promo_pages`, `site_settings`, `admins`, `support_tickets`, `wishlists`, etc.)
 2. `002_fuglu_master_enhancements.sql` — Variations, CMS schema fields, enhancements
@@ -99,6 +103,11 @@ All 15 SQL migrations reside in `supabase/migrations/`:
 13. `20261215074230_security_hardening_trigger_functions.sql` — Search-path security on trigger functions
 14. `20261219123000_fix_anon_rls_helper_execute.sql` — Anon/authenticated `EXECUTE` permissions on RLS helper functions
 15. `20261219143000_grant_service_role_and_authenticated_table_privileges.sql` — Table privileges for `service_role` & `authenticated`
+16. `20261220013000_create_system_logs.sql` — `public.system_logs` audit & telemetry table
+17. `20261220100000_client_access_control_redesign.sql` — Email-keyed `public.client_access_control`, `public.v_admin_directory`, sync triggers & RPC updates
+18. `20261223015000_appx_v2_parity.sql` — *(Pending live SQL run)* `customer_risk_flags`, `sms_logs`, `orders.review_*`, 3-zone `sub_dhaka`, `manage_admin_account_by_email`, `update_order_status_atomic`, storage buckets
+19. `20261223023000_appx_v2_1_parity.sql` — *(Pending live SQL run)* `'none'` risk flag, `sms_logs.recipient_phone` + `'not_configured'` status, storage MIME/size caps, schema cache reload
+20. `20261225010000_appx_v2_3_save_product_atomic.sql` — *(Pending live SQL run)* Explicit `save_product_atomic(jsonb, jsonb)` hardening with deduplicated `text[]` casting via `jsonb_array_elements_text`
 
 **CLI Commands (Local or CI):**
 ```bash
@@ -237,9 +246,13 @@ Configure under **GitHub Repository -> Settings -> Secrets and variables -> Acti
 - **Meta Pixel + Conversions API:** Set `VITE_META_PIXEL_ID` (browser) + `META_PIXEL_ID` & `META_CAPI_ACCESS_TOKEN` (Worker secrets) so browser Pixel and server CAPI share `event_id` deduplication. Remove `META_TEST_EVENT_CODE` before live launch.
 - **GA4 / GTM / Stape sGTM / Search Console:** Configure measurement IDs, custom Stape sGTM transport URL, and verification meta tag inside CMS **Tracking & CAPI** / **SEO & Sitemap** tabs. `/sitemap.xml` and `/robots.txt` are dynamically served by the Worker.
 
-### 6.4 Gemini AI (`Agent A` & `Agent B`)
-- Store `GEMINI_API_KEY` solely as a **Worker Runtime Secret** (never in `VITE_*` or database tables).
-- Fine-tune Agent A & Agent B permissions and escalation rules inside CMS **AI & Agent Studio**.
+### 6.4 Dual-Pipeline 3-Slot AI Failover System (`Agent A` & `Agent B`)
+- Uses **two independent 3-slot chains** stored in `site_settings['admin_integrations']` (with zero-key-loss fallback from legacy `aiConfig`):
+  - **Customer Service (`aiConfigCustomerService`, `/api/agent-b`, `12s` wall-clock budget):** Strict text & numbers only (HTTP `400` on media/audio/file payloads or `> 600` chars), `12 req/min` IP rate limit, top-6 compact catalog injection, `90s` normalized reply Edge cache, expanded Tier 1 zero-token replies (promos + contact/showroom), and `workers_ai` primary (`@cf/meta/llama-3.3-70b-instruct-fp8-fast` → `@cf/meta/llama-3.1-8b-instruct-fast`) + Gemini / OpenAI-compatible / Custom HTTPS failovers.
+  - **Store Manager (`aiConfigStoreManager`, `/api/agent-a`, `22s` wall-clock budget):** Vision and large models only — `workers_ai` is strictly excluded (HTTP `400` on save/test, omitted in UI). Uses `768px` WebP (`0.76`) vision compression (JPEG fallback), zero-LLM fast paths (analytics, single-zone delivery, order status under RBAC + approval), 5-minute `idempotencyKey` deduplication, and an in-browser `15 fps / 450 kbps` `.webm` promo reel builder.
+- **Independent Circuit Breakers:** Per-slot cooldowns (`5m` on HTTP `429`/quota, `60s` on transient `5xx`/`404`/timeout) reset automatically whenever AI config or integrations are saved.
+- Store `GEMINI_API_KEY` solely as a **Worker Runtime Secret** (never in `VITE_*`). Optional DB-stored non-Gemini provider keys are write-only and masked in all API responses (`type="text"` + `WebkitTextSecurity: 'disc'`).
+- Configure both slim auto-collapsing Failover Bars, Agent A's 6 RBAC permissions (including `order_management`), high-risk confirmation gate, persisted chat memory (`dp_agent_a_chat_v1`), and Agent B's 3-zone concierge settings inside CMS Tab **11 · AI & Agents**.
 
 ---
 

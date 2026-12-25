@@ -1,5 +1,15 @@
 export const STOREFRONT_CACHE_URL = 'https://cache.dpfashion.internal/v1/storefront';
 export const AGENT_B_CATALOG_CACHE_URL = 'https://cache.dpfashion.internal/v1/agent-b-catalog';
+export const AGENT_B_REPLY_CACHE_PREFIX = 'https://cache.dpfashion.internal/v1/agent-b-reply/';
+
+export function buildAgentBReplyCacheUrl(lang: 'bn' | 'en', normalizedMessage: string): string {
+  const safeKey = (normalizedMessage || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .slice(0, 180);
+  return `${AGENT_B_REPLY_CACHE_PREFIX}${lang}/${encodeURIComponent(safeKey)}`;
+}
 
 interface WorkerCacheStorageLike {
   default?: {

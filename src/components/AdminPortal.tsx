@@ -1376,6 +1376,7 @@ export function AdminPortal({
     extra?: {
       messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
       lastAffectedProductId?: string;
+      idempotencyKey?: string;
     }
   ) {
     if (!instruction.trim()) return;
@@ -1387,6 +1388,7 @@ export function AdminPortal({
         instruction,
         lang,
         confirmHighRisk,
+        ...(extra?.idempotencyKey ? { idempotencyKey: extra.idempotencyKey } : {}),
         ...(extra?.messages ? { messages: extra.messages } : {}),
         ...(extra?.lastAffectedProductId ? { lastAffectedProductId: extra.lastAffectedProductId } : {}),
         ...(agentConfig?.agentA?.permissions ? { permissions: agentConfig.agentA.permissions } : {}),
@@ -3599,58 +3601,61 @@ export function AdminPortal({
                         cmsSubTab === 'all' || cmsSubTab === 'layout' ? '' : 'hidden'
                       }`}
                     >
-                      <div className="border-b border-dp-ink/10 pb-2.5">
-                        <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          06 · Layout &amp; Semantic Theme Tokens
-                        </div>
-                        <h2 className="font-display text-lg font-semibold text-dp-ink">
-                          Storefront Layout Preset &amp; Brand Color Architecture
-                        </h2>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        {(
-                          [
-                            {
-                              id: 'editorial',
-                              title: 'Editorial Atelier',
-                              desc: 'Signature balanced split hero with rotating crest stamp.',
-                            },
-                            {
-                              id: 'minimal',
-                              title: 'Minimal Gallery',
-                              desc: 'Extra airy whitespace prioritizing fabric photography.',
-                            },
-                            {
-                              id: 'atelier',
-                              title: 'Heritage Loom',
-                              desc: 'Compact editorial density for high-volume seasonal drops.',
-                            },
-                          ] as const
-                        ).map((preset) => {
-                          const selected = (cms.layoutVersion || 'editorial') === preset.id;
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              onClick={() => setCms({ ...cms, layoutVersion: preset.id })}
-                              className={`p-3.5 rounded-lg border text-left transition-colors ${
-                                selected
-                                  ? 'bg-dp-ink text-dp-on-dark border-dp-ink'
-                                  : 'bg-dp-paper-muted/60 text-dp-ink border-dp-ink/12 hover:border-dp-accent'
-                              }`}
-                            >
-                              <div className="text-xs font-semibold">{preset.title}</div>
-                              <div
-                                className={`text-[11px] mt-1 ${
-                                  selected ? 'text-dp-on-dark/75' : 'text-dp-ink-soft'
-                                }`}
-                              >
-                                {preset.desc}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
+                     {/* Layout Version Selection UI hidden per client add-on scope policy — see docs/HIDDEN_FEATURES.md */}
+                     <div className="hidden">
+                       <div className="border-b border-dp-ink/10 pb-2.5">
+                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
+                           06 · Layout &amp; Semantic Theme Tokens
+                         </div>
+                         <h2 className="font-display text-lg font-semibold text-dp-ink">
+                           Storefront Layout Preset &amp; Brand Color Architecture
+                         </h2>
+                       </div>
+                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                         {(
+                           [
+                             {
+                               id: 'editorial',
+                               title: 'Editorial Atelier',
+                               desc: 'Signature balanced split hero with rotating crest stamp.',
+                             },
+                             {
+                               id: 'minimal',
+                               title: 'Minimal Gallery',
+                               desc: 'Extra airy whitespace prioritizing fabric photography.',
+                             },
+                             {
+                               id: 'atelier',
+                               title: 'Heritage Loom',
+                               desc: 'Compact editorial density for high-volume seasonal drops.',
+                             },
+                           ] as const
+                         ).map((preset) => {
+                           const selected = (cms.layoutVersion || 'editorial') === preset.id;
+                           return (
+                             <button
+                               key={preset.id}
+                               type="button"
+                               onClick={() => setCms({ ...cms, layoutVersion: preset.id })}
+                               className={`p-3.5 rounded-lg border text-left transition-colors ${
+                                 selected
+                                   ? 'bg-dp-ink text-dp-on-dark border-dp-ink'
+                                   : 'bg-dp-paper-muted/60 text-dp-ink border-dp-ink/12 hover:border-dp-accent'
+                               }`}
+                             >
+                               <div className="text-xs font-semibold">{preset.title}</div>
+                               <div
+                                 className={`text-[11px] mt-1 ${
+                                   selected ? 'text-dp-on-dark/75' : 'text-dp-ink-soft'
+                                 }`}
+                               >
+                                 {preset.desc}
+                               </div>
+                             </button>
+                           );
+                         })}
+                       </div>
+                     </div>
                     </div>
 
                     {/* 07 Typography & Custom Fonts */}
