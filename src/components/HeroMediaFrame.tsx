@@ -5,6 +5,7 @@ import type { Language, SiteCMSConfig } from '../lib/commerce';
 interface HeroMediaFrameProps {
   lang: Language;
   cms: SiteCMSConfig;
+  hasBottomLeftBall?: boolean;
   onNavigateCollections: () => void;
   onNavigateHref?: (href: string) => void;
 }
@@ -22,6 +23,7 @@ export function clampHeroSlideIntervalMs(raw?: number): number {
 export function HeroMediaFrame({
   lang,
   cms,
+  hasBottomLeftBall = true,
   onNavigateCollections,
   onNavigateHref,
 }: HeroMediaFrameProps) {
@@ -190,18 +192,36 @@ export function HeroMediaFrame({
         </div>
       )}
 
-      {/* Bottom editorial caption bar inside hero margin */}
-      <div className="dp-card-bottom-scrim absolute inset-x-0 bottom-0 z-10 p-5 sm:p-6 flex items-end justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark">
+      {/* Bottom editorial caption bar inside hero margin with continuous running ticker */}
+      <div
+        className={`dp-card-bottom-scrim absolute inset-x-0 bottom-0 z-10 py-4 pr-4 sm:py-5 sm:pr-6 flex items-end justify-between gap-3 ${
+          hasBottomLeftBall ? 'pl-[104px] sm:pl-[124px]' : 'pl-4 sm:pl-6'
+        }`}
+      >
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="text-[10px] sm:text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark">
             {lang === 'bn' ? 'নতুন ফ্যাক্টরি ব্যাচ' : 'Atelier Loom Release'}
           </p>
-          <p className="font-display text-lg sm:text-xl text-dp-on-dark mt-0.5 truncate">
+          <p className="font-display text-base sm:text-xl text-dp-on-dark truncate">
             {(lang === 'bn' ? currentSlide?.captionBn : currentSlide?.captionEn) ||
               (lang === 'bn'
                 ? 'জর্জেট, সুইস লন ও কম্বড কটন'
                 : 'Georgette, Swiss Lawn & Cotton')}
           </p>
+          <div className="dp-hero-marquee-wrap overflow-hidden w-full border-t border-dp-on-dark/15 pt-1">
+            <div className="dp-hero-marquee-track text-[10px] sm:text-[11px] font-sans-ui uppercase tracking-[0.18em] text-dp-accent-dark/95 whitespace-nowrap">
+              <span className="pr-8">
+                {lang === 'bn'
+                  ? 'DP Fashion • নিজস্ব গার্মেন্টস কারখানা • পাকিস্তানি অনুপ্রাণিত থ্রি-পিস • ২৪–৪৮ ঘণ্টায় ডেলিভারি •'
+                  : 'DP Fashion • Own Factory Direct • Pakistani-Inspired 3-Piece • 24–48h Express COD •'}
+              </span>
+              <span className="pr-8" aria-hidden="true">
+                {lang === 'bn'
+                  ? 'DP Fashion • নিজস্ব গার্মেন্টস কারখানা • পাকিস্তানি অনুপ্রাণিত থ্রি-পিস • ২৪–৪৮ ঘণ্টায় ডেলিভারি •'
+                  : 'DP Fashion • Own Factory Direct • Pakistani-Inspired 3-Piece • 24–48h Express COD •'}
+              </span>
+            </div>
+          </div>
         </div>
         <button
           type="button"
@@ -209,7 +229,7 @@ export function HeroMediaFrame({
             if (currentSlide?.href && onNavigateHref) onNavigateHref(currentSlide.href);
             else onNavigateCollections();
           }}
-          className="text-xs font-sans-ui uppercase tracking-wider text-dp-on-dark hover:text-dp-accent-dark whitespace-nowrap inline-flex items-center gap-1 shrink-0"
+          className="text-xs font-sans-ui uppercase tracking-wider text-dp-on-dark hover:text-dp-accent-dark whitespace-nowrap inline-flex items-center gap-1 shrink-0 pb-0.5"
         >
           <span>{lang === 'bn' ? 'কালেকশন' : 'Collections'}</span>
           <ArrowRight className="w-3.5 h-3.5" />

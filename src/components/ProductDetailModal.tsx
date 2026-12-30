@@ -8,6 +8,7 @@ import {
   getProductColorOptions,
   getVariantsForColor,
   isColorInStock,
+  isSafeMediaUrl,
   type Category,
   type Language,
   type Product,
@@ -171,7 +172,7 @@ export function ProductDetailModal({
                 key={currentImg}
                 src={currentImg}
                 alt={lang === 'bn' ? product.titleBn : product.titleEn}
-                aspectClass="aspect-[3/4]"
+                aspectClass="aspect-[4/5]"
                 imgClassName="object-top"
                 surface="ivory"
                 className="rounded-xl"
@@ -204,6 +205,22 @@ export function ProductDetailModal({
                     />
                   </button>
                 ))}
+              </div>
+            )}
+
+            {product.promoVideoUrl && isSafeMediaUrl(product.promoVideoUrl) && (
+              <div className="rounded-xl overflow-hidden border border-dp-ink/12 bg-dp-paper-elevated p-2.5 space-y-1.5">
+                <div className="text-[10px] uppercase tracking-[0.16em] text-dp-accent-deep font-semibold">
+                  {lang === 'bn' ? 'প্রোডাক্ট শোকেস ভিডিও' : 'Product Showcase Video'}
+                </div>
+                <video
+                  src={product.promoVideoUrl}
+                  controls
+                  muted
+                  playsInline
+                  preload="metadata"
+                  className="w-full rounded-lg max-h-60 bg-black object-contain"
+                />
               </div>
             )}
           </div>

@@ -196,12 +196,12 @@ test('T12: AdminPortal matches exact AppX v2.0 13-tab order, headings, *Super Ad
     "'cms'",
     "'catalog'",
     "'promo'",
-    "'clients'",
     "'payments'",
     "'tracking'",
     "'seo'",
     "'admins'",
     "'ai'",
+    "'clients'",
     "'logs'",
   ];
   const tabsBlockStart = adminSrc.indexOf('const tabs:');
@@ -240,7 +240,7 @@ test('T12: AdminPortal matches exact AppX v2.0 13-tab order, headings, *Super Ad
     assert.ok(adminSrc.includes(summaryLabel), `Expected Daily Summary label "${summaryLabel}"`);
   }
   assert.ok(adminSrc.includes('subDhakaDeliveryFee'), 'Expected Sub-Dhaka fee editor in Tab 04');
-  assert.ok(adminSrc.includes("'Global'") && adminSrc.includes("'Typography & Fonts'"));
+  assert.ok(adminSrc.includes("'Global'") && adminSrc.includes("'Fonts'"));
   assert.ok(adminSrc.includes('Main Category Box') && adminSrc.includes('Scoped Product Editor'));
   assert.ok(adminSrc.includes('Compare Price / Regular (Optional)'));
   assert.ok(adminSrc.includes('Cascade Permanent Delete'));
@@ -368,7 +368,7 @@ test('T18: Review tab has 5 exact operator actions, Hero supports static/slidesh
   assert.ok(heroPanel.includes('heroShowLogoBadge') && heroPanel.includes('glow_blur'));
 
   const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminPortal.tsx'), 'utf8');
-  assert.ok(adminSrc.includes('All Sections'));
+  assert.ok(adminSrc.includes("id: 'all'") && adminSrc.includes("label: 'All'"));
   assert.ok(adminSrc.includes('sticky top-[72px] z-20'));
   assert.ok(adminSrc.includes('Vision &amp; Passion') && adminSrc.includes('Group Photo Gallery') && adminSrc.includes('Showroom Left &amp; Right'));
   assert.ok(adminSrc.includes('Delete Subcategory & All'));
@@ -1328,7 +1328,7 @@ test('Phase 3: StorefrontProductCard fixed geometry and unified grid usage', () 
     path.join(process.cwd(), 'src', 'components', 'StorefrontProductCard.tsx'),
     'utf8'
   );
-  assert.ok(cardSrc.includes('aspect-[3/4]'));
+  assert.ok(cardSrc.includes('aspect-[4/5]'));
   assert.ok(cardSrc.includes('object-top'));
   assert.ok(cardSrc.includes('w-8 h-8 sm:w-9 sm:h-9 rounded-full'));
   assert.ok(cardSrc.includes('h-4 flex items-center justify-between gap-2'));

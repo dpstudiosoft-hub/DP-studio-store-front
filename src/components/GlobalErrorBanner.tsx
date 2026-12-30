@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, X } from 'lucide-react';
+import { subscribeAppErrors } from '../lib/errorReporter';
 import { toReadableErrorMessage } from '../lib/readableError';
 
 interface ErrorItem {
@@ -69,10 +70,14 @@ export function GlobalErrorBanner() {
 
     window.addEventListener('error', onWindowError);
     window.addEventListener('unhandledrejection', onUnhandledRejection);
+    const unsubscribeReported = subscribeAppErrors((notice) => {
+      pushError(notice.message);
+    });
 
     return () => {
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
+      unsubscribeReported();
     };
   }, []);
 

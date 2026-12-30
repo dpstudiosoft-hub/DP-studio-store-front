@@ -9,6 +9,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { Language, SiteCMSConfig } from '../../lib/commerce';
+import { removeBadgeBackground } from '../../lib/mediaCompression';
 import { toReadableErrorMessage } from '../../lib/readableError';
 import { HERO_SLIDE_DEFAULT_MS, HERO_SLIDE_MAX_MS, HERO_SLIDE_MIN_MS } from '../HeroMediaFrame';
 import { AdminUploadThumb } from './AdminUploadThumb';
@@ -25,72 +26,6 @@ interface AdminHeroCmsPanelProps {
   ) => Promise<void>;
   onNotice: (msg: string) => void;
   onError: (msg: string) => void;
-}
-
-/**
- * Zero-dependency browser Canvas solid-background remover for offer badge artwork.
- * Samples the 4 corners, computes average background RGB, and makes near-matching pixels transparent.
- */
-async function removeSolidBackgroundFromImageUrl(imageUrl: string, tolerance = 42): Promise<File> {
-  const res = await fetch(imageUrl, { mode: 'cors' });
-  if (!res.ok) throw new Error('Unable to read badge image for background removal.');
-  const blob = await res.blob();
-  const bitmap = await createImageBitmap(bitmapSafeBlob(blob));
-  const canvas = document.createElement('canvas');
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    bitmap.close();
-    throw new Error('Canvas context unavailable in this browser.');
-  }
-  ctx.drawImage(bitmap, 0, 0);
-  bitmap.close();
-
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const data = img.data;
-  const w = canvas.width;
-  const h = canvas.height;
-
-  const samplePoints = [
-    [0, 0],
-    [w - 1, 0],
-    [0, h - 1],
-    [w - 1, h - 1],
-  ];
-  let rSum = 0;
-  let gSum = 0;
-  let bSum = 0;
-  for (const [x, y] of samplePoints) {
-    const i = (y * w + x) * 4;
-    rSum += data[i];
-    gSum += data[i + 1];
-    bSum += data[i + 2];
-  }
-  const bgR = rSum / 4;
-  const bgG = gSum / 4;
-  const bgB = bSum / 4;
-
-  for (let i = 0; i < data.length; i += 4) {
-    const dr = data[i] - bgR;
-    const dg = data[i + 1] - bgG;
-    const db = data[i + 2] - bgB;
-    const dist = Math.sqrt(dr * dr + dg * dg + db * db);
-    if (dist <= tolerance) {
-      data[i + 3] = 0;
-    } else if (dist <= tolerance + 18) {
-      data[i + 3] = Math.round(((dist - tolerance) / 18) * data[i + 3]);
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  const outBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-  if (!outBlob) throw new Error('Could not export transparent PNG badge.');
-  return new File([outBlob], `hero-badge-nobg-${Date.now()}.png`, { type: 'image/png' });
-}
-
-function bitmapSafeBlob(blob: Blob): Blob {
-  return blob;
 }
 
 export function AdminHeroCmsPanel({
@@ -182,7 +117,7 @@ export function AdminHeroCmsPanel({
     if (!badge.imageUrl) return;
     setRemovingBg(true);
     try {
-      const transparentFile = await removeSolidBackgroundFromImageUrl(badge.imageUrl, 45);
+      const transparentFile = await removeBadgeBackground(badge.imageUrl, 45);
       await onUploadImage(
         transparentFile,
         'site',

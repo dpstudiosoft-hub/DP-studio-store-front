@@ -47,7 +47,7 @@ import {
   dispatchWhatsAppAlert,
   type ExtendedNotificationEnv,
 } from './notificationService';
-import { canDispatchOrderWithPayment } from './payments';
+import { canDispatchOrderWithPayment, refundBkashPayment } from './payments';
 import { buildOrderInvoicePdfBytes } from './pdfInvoice';
 import {
   hasSupabaseServiceRole,
@@ -542,6 +542,9 @@ export async function handleAdminMutationOrQuery(
     pathname === '/api/admin/notifications/test' ||
     pathname === '/api/admin/risk-flags' ||
     pathname === '/api/admin/customers/risk-flag' ||
+    pathname === '/api/admin/payments/transactions' ||
+    pathname === '/api/admin/payments/verify' ||
+    pathname === '/api/admin/payments/refund' ||
     (pathname.startsWith('/api/admin/orders/') &&
       (pathname.endsWith('/invoice') || pathname.endsWith('/payment-proof')));
 
@@ -1430,6 +1433,242 @@ export async function handleAdminMutationOrQuery(
     );
   }
 
+  // 5d. Super Admin Payment Ledger, Gateway Verification & Refunds
+  if (
+    pathname === '/api/admin/payments/transactions' ||
+    pathname === '/api/admin/payments/verify' ||
+    pathname === '/api/admin/payments/refund'
+  ) {
+    if (auth.role !== 'super_admin') {
+      return Response.json(
+        { error: 'Forbidden: Super Admin privileges required for payment gateway operations.' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (pathname === '/api/admin/payments/transactions' && request.method === 'GET') {
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+      const gatewayFilter = (url.searchParams.get('gateway') || '').trim().toLowerCase();
+      const statusFilter = (url.searchParams.get('status') || '').trim().toLowerCase();
+      let query = `select=*&order=created_at.desc&limit=${limit}`;
+      if (gatewayFilter) query += `&gateway=eq.${encodeURIComponent(gatewayFilter)}`;
+      if (statusFilter) query += `&status=eq.${encodeURIComponent(statusFilter)}`;
+
+      const rows = await supabaseRestSelect('payment_transactions', query, env).catch(() => []);
+      return Response.json(
+        {
+          ok: true,
+          transactions: rows.map((r) => ({
+            id: String(r.id || ''),
+            tranId: String(r.tran_id || ''),
+            orderId: String(r.order_id || ''),
+            orderNumber: String(r.order_number || ''),
+            gateway: String(r.gateway || ''),
+            amountBDT: Number(r.amount_bdt || 0),
+            currency: String(r.currency || 'BDT'),
+            status: String(r.status || ''),
+            sessionKey: typeof r.session_key === 'string' ? r.session_key : undefined,
+            valId: typeof r.val_id === 'string' ? r.val_id : undefined,
+            bankTranId: typeof r.bank_tran_id === 'string' ? r.bank_tran_id : undefined,
+            validatedAt: typeof r.validated_at === 'string' ? r.validated_at : undefined,
+            createdAt: String(r.created_at || ''),
+            updatedAt: String(r.updated_at || ''),
+          })),
+        },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (pathname === '/api/admin/payments/verify' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        tranId?: string;
+        orderNumber?: string;
+        txRef?: string;
+        note?: string;
+      };
+      const tranId = String(body.tranId || '').trim();
+      const orderNumber = String(body.orderNumber || '').trim();
+      if (!tranId && !orderNumber) {
+        return Response.json(
+          { error: 'Either tranId or orderNumber is required.' },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      const txRow = tranId
+        ? await supabaseRestGetOne('payment_transactions', `tran_id=eq.${encodeURIComponent(tranId)}&select=*`, env)
+        : await supabaseRestGetOne(
+            'payment_transactions',
+            `order_number=eq.${encodeURIComponent(orderNumber)}&order=created_at.desc&select=*`,
+            env
+          );
+
+      const resolvedOrderNumber = orderNumber || (txRow ? String(txRow.order_number || '') : '');
+      const orderRow = resolvedOrderNumber
+        ? await supabaseRestGetOne('orders', `order_number=eq.${encodeURIComponent(resolvedOrderNumber)}&select=*`, env)
+        : null;
+
+      if (!txRow && !orderRow) {
+        return Response.json(
+          { error: 'No matching payment transaction or order found.' },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      if (txRow) {
+        await supabaseRestUpdate({
+          table: 'payment_transactions',
+          filterQuery: `id=eq.${encodeURIComponent(String(txRow.id || ''))}`,
+          patch: {
+            status: 'validated',
+            bank_tran_id: body.txRef?.trim() || (typeof txRow.bank_tran_id === 'string' ? txRow.bank_tran_id : null),
+            validated_at: nowIso,
+            updated_at: nowIso,
+          },
+          env,
+        });
+      }
+
+      if (orderRow) {
+        await supabaseRestUpdate({
+          table: 'orders',
+          filterQuery: `id=eq.${encodeURIComponent(String(orderRow.id || ''))}`,
+          patch: {
+            payment_verification_status: 'verified',
+            ...(body.txRef?.trim() ? { payment_reference: body.txRef.trim().slice(0, 120) } : {}),
+            paid_at: orderRow.paid_at || nowIso,
+            updated_at: nowIso,
+          },
+          env,
+        });
+      }
+
+      logWorkerEvent('info', 'admin_payment_verified', {
+        uid: auth.user.uid,
+        tranId: txRow ? String(txRow.tran_id || '') : tranId,
+        orderNumber: resolvedOrderNumber,
+      });
+
+      return Response.json(
+        {
+          ok: true,
+          verified: true,
+          orderNumber: resolvedOrderNumber,
+          tranId: txRow ? String(txRow.tran_id || '') : tranId || undefined,
+          verifiedAt: nowIso,
+        },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (pathname === '/api/admin/payments/refund' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        tranId?: string;
+        orderNumber?: string;
+        amountBDT?: number;
+        reason?: string;
+      };
+      const tranId = String(body.tranId || '').trim();
+      const orderNumber = String(body.orderNumber || '').trim();
+      if (!tranId && !orderNumber) {
+        return Response.json(
+          { error: 'Either tranId or orderNumber is required for a refund.' },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      const txRow = tranId
+        ? await supabaseRestGetOne('payment_transactions', `tran_id=eq.${encodeURIComponent(tranId)}&select=*`, env)
+        : await supabaseRestGetOne(
+            'payment_transactions',
+            `order_number=eq.${encodeURIComponent(orderNumber)}&order=created_at.desc&select=*`,
+            env
+          );
+
+      const resolvedOrderNumber = orderNumber || (txRow ? String(txRow.order_number || '') : '');
+      const orderRow = resolvedOrderNumber
+        ? await supabaseRestGetOne('orders', `order_number=eq.${encodeURIComponent(resolvedOrderNumber)}&select=*`, env)
+        : null;
+
+      if (!txRow && !orderRow) {
+        return Response.json(
+          { error: 'No matching payment transaction or order found to refund.' },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      const amountBDT = Number(body.amountBDT ?? txRow?.amount_bdt ?? orderRow?.total_bdt ?? 0);
+      if (!Number.isFinite(amountBDT) || amountBDT <= 0) {
+        return Response.json(
+          { error: 'Refund amount must be greater than zero.' },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      let gatewayRefundId: string | undefined;
+      const gateway = String(txRow?.gateway || orderRow?.payment_gateway || '').toLowerCase();
+      if (gateway === 'bkash' && txRow?.session_key && txRow?.bank_tran_id) {
+        const bkashRes = await refundBkashPayment({
+          paymentId: String(txRow.session_key),
+          trxId: String(txRow.bank_tran_id),
+          amountBDT,
+          reason: body.reason?.trim() || 'Admin Refund',
+          env,
+        });
+        if (!bkashRes.ok) {
+          return Response.json(
+            { error: bkashRes.error },
+            { status: bkashRes.status, headers: NO_STORE_HEADERS }
+          );
+        }
+        gatewayRefundId = bkashRes.refundTrxId;
+      }
+
+      const nowIso = new Date().toISOString();
+      if (txRow) {
+        await supabaseRestUpdate({
+          table: 'payment_transactions',
+          filterQuery: `id=eq.${encodeURIComponent(String(txRow.id || ''))}`,
+          patch: { status: 'refunded', updated_at: nowIso },
+          env,
+        });
+      }
+
+      if (orderRow) {
+        await supabaseRestUpdate({
+          table: 'orders',
+          filterQuery: `id=eq.${encodeURIComponent(String(orderRow.id || ''))}`,
+          patch: {
+            payment_verification_status: 'refunded',
+            updated_at: nowIso,
+          },
+          env,
+        });
+      }
+
+      logWorkerEvent('info', 'admin_payment_refunded', {
+        uid: auth.user.uid,
+        tranId: txRow ? String(txRow.tran_id || '') : tranId,
+        orderNumber: resolvedOrderNumber,
+        amountBDT,
+        gatewayRefundId: gatewayRefundId || null,
+      });
+
+      return Response.json(
+        {
+          ok: true,
+          refunded: true,
+          orderNumber: resolvedOrderNumber,
+          amountBDT,
+          ...(gatewayRefundId ? { gatewayRefundId } : {}),
+          refundedAt: nowIso,
+        },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    }
+  }
+
   // 5d. SMS Delivery Logs & Multi-Channel Alert Test
   if (pathname === '/api/admin/sms-logs' && request.method === 'GET') {
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
@@ -1822,6 +2061,7 @@ export async function handleAdminMutationOrQuery(
       promo_video_url: prod.promoVideoUrl || null,
       variants,
       featured: prod.featured !== false,
+      in_offer_page: Boolean(prod.inOfferPage),
       is_active: prod.isActive !== false,
       updated_at: new Date().toISOString(),
     };
@@ -1904,6 +2144,7 @@ export async function handleAdminMutationOrQuery(
           id,
           slug,
           variants,
+          inOfferPage: Boolean(prod.inOfferPage),
           colors: mergedColors.length > 0 ? mergedColors : undefined,
           colorOptions: colorOptions.length > 0 ? colorOptions : undefined,
         },

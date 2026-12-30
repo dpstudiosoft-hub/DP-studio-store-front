@@ -29,12 +29,23 @@ export function AdminPaymentsSection({
     sandbox: boolean;
     baseUrl: string;
   } | null>(null);
+  const [directGateways, setDirectGateways] = useState<{
+    bkash?: { configured: boolean; sandbox: boolean };
+    nagad?: { configured: boolean; sandbox: boolean };
+    rocket?: { configured: boolean; sandbox: boolean };
+  } | null>(null);
+  const [smsStatus, setSmsStatus] = useState<{ configured: boolean; provider: string } | null>(null);
 
   useEffect(() => {
     let active = true;
     void fetchGatewayHealthStatus().then((h) => {
-      if (active && h?.sslcommerz) {
-        setServerGateway(h.sslcommerz);
+      if (!active || !h) return;
+      if (h.sslcommerz) setServerGateway(h.sslcommerz);
+      if ('directGateways' in h && h.directGateways && typeof h.directGateways === 'object') {
+        setDirectGateways(h.directGateways as typeof directGateways);
+      }
+      if ('sms' in h && h.sms && typeof h.sms === 'object') {
+        setSmsStatus(h.sms as typeof smsStatus);
       }
     });
     return () => {
@@ -115,10 +126,41 @@ export function AdminPaymentsSection({
               : 'Awaiting Server Env Vars: SSLCZ_STORE_ID, SSLCZ_STORE_PASSWD'}
           </span>
         </div>
-        <div className="text-xs text-dp-ink-soft font-mono-num space-y-1">
+        <div className="text-xs text-dp-ink-soft font-mono-num space-y-1.5">
           <div>
             Callbacks: /api/payments/sslcommerz/success · /api/payments/sslcommerz/fail ·
             /api/payments/sslcommerz/cancel · /api/payments/sslcommerz/ipn
+          </div>
+          <div>
+            Direct MFS Callbacks: /api/payments/bkash/callback · /api/payments/nagad/callback ·
+            /api/payments/rocket/callback
+          </div>
+          <div className="flex flex-wrap gap-2 pt-1">
+            {(['bkash', 'nagad', 'rocket'] as const).map((gw) => {
+              const st = directGateways?.[gw];
+              return (
+                <span
+                  key={gw}
+                  className={`px-2 py-0.5 rounded text-[10px] border ${
+                    st?.configured
+                      ? 'bg-dp-ink text-dp-accent-dark border-dp-ink'
+                      : 'bg-dp-paper-muted text-dp-ink-soft border-dp-ink/15'
+                  }`}
+                >
+                  {gw.toUpperCase()} API:{' '}
+                  {st?.configured ? (st.sandbox ? 'Sandbox Ready' : 'Live Ready') : 'Env Vars Unset'}
+                </span>
+              );
+            })}
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] border ${
+                smsStatus?.configured
+                  ? 'bg-dp-ink text-dp-accent-dark border-dp-ink'
+                  : 'bg-dp-paper-muted text-dp-ink-soft border-dp-ink/15'
+              }`}
+            >
+              SMS: {smsStatus?.configured ? smsStatus.provider.toUpperCase() : 'Env Vars Unset'}
+            </span>
           </div>
         </div>
       </div>

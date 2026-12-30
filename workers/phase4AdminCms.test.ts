@@ -14,12 +14,12 @@ test('Phase 4: All 13 exact Admin tabs exist with exact super_admin gating and z
     'cms',
     'catalog',
     'promo',
-    'clients',
     'payments',
     'tracking',
     'seo',
     'admins',
     'ai',
+    'clients',
     'logs',
   ];
   for (const id of expectedIds) {

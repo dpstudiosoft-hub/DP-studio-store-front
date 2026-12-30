@@ -32,6 +32,7 @@ import { toReadableErrorMessage } from '../../lib/readableError';
 import { getActiveBearerToken } from '../../lib/supabaseService';
 import { validateMediaUploadFile } from '../../lib/supabaseStorage';
 import { sanitizeAssistantReply } from '../AIConciergeWidget';
+import { BrowserPermissionsPrompt } from '../BrowserPermissionsPrompt';
 import { AdminAiProviderCard } from './AdminAiProviderCard';
 import { AdminPromoReelBuilder } from './AdminPromoReelBuilder';
 import { AdminUploadThumb } from './AdminUploadThumb';
@@ -1099,6 +1100,7 @@ export function AdminAgentSection({
       {/* FULL-WIDTH STORE MANAGER STUDIO + COLLAPSIBLE CS/PERMISSIONS */}
       <div className="space-y-4">
         <div className={`${aiViewMode === 'studio' ? 'block' : 'hidden'} atelier-panel p-4 sm:p-5 space-y-4`}>
+          <BrowserPermissionsPrompt lang={lang} needsMicrophone={true} needsNotifications={true} />
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dp-ink/10 pb-3">
             <div className="space-y-0.5">
               <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">

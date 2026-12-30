@@ -104,7 +104,7 @@ export function StorefrontProductCard({
         darkSurface ? 'atelier-panel-dark border-dp-on-dark/12' : 'atelier-panel'
       } atelier-card-hover h-full flex flex-col justify-between overflow-hidden rounded-xl sm:rounded-2xl ${className}`}
     >
-      {/* Image Container: Uniform aspect-[3/4] with object-top portrait framing across mobile & desktop */}
+      {/* Image Container: Original DP Fashion uniform aspect-[4/5] with object-top portrait framing */}
       <div
         className={`relative overflow-hidden ${
           darkSurface ? 'bg-dp-ink-input border-b border-dp-on-dark/10' : 'bg-dp-paper-muted border-b border-dp-ink/8'
@@ -119,7 +119,7 @@ export function StorefrontProductCard({
           <MediaImage
             src={displayImage}
             alt={title}
-            aspectClass="aspect-[3/4]"
+            aspectClass="aspect-[4/5]"
             imgClassName="object-top"
             surface={darkSurface ? 'ink' : 'ivory'}
             zoomOnHover
@@ -177,7 +177,7 @@ export function StorefrontProductCard({
           className="text-left focus-visible:outline-none"
         >
           <h3
-            className={`font-display text-sm sm:text-base font-semibold line-clamp-2 min-h-[2.25rem] sm:min-h-[3.05rem] leading-[1.35] transition-colors ${
+            className={`dp-product-title font-display text-sm sm:text-base font-semibold line-clamp-2 min-h-[2.25rem] sm:min-h-[3.05rem] leading-[1.35] transition-colors ${
               darkSurface
                 ? 'text-dp-on-dark group-hover:text-dp-accent-dark'
                 : 'text-dp-ink group-hover:text-dp-accent-deep'

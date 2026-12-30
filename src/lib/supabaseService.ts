@@ -227,6 +227,7 @@ interface DbProductRow {
   promo_video_url?: string | null;
   variants?: ProductVariant[] | null;
   featured?: boolean | null;
+  in_offer_page?: boolean | null;
   is_active?: boolean | null;
   created_at?: string | null;
 }
@@ -360,6 +361,7 @@ function mapProductFromRow(row: DbProductRow, stockMap?: Map<string, number>): P
       return typeof liveStock === 'number' ? { ...v, stock: liveStock } : v;
     }),
     featured: row.featured !== false,
+    inOfferPage: row.in_offer_page === true,
     isActive: row.is_active !== false,
     createdAt: row.created_at || undefined,
   };
@@ -511,6 +513,25 @@ function mergePublicCms(rawCms?: Partial<SiteCMSConfig>): SiteCMSConfig {
       },
     },
     pages: { ...DEFAULT_CMS.pages, ...(rawCms.pages || {}) },
+    ...(DEFAULT_CMS.heroOfferBadge || rawCms.heroOfferBadge
+      ? {
+          heroOfferBadge: {
+            enabled: false,
+            imageUrl: '',
+            sizePx: 96,
+            ...(DEFAULT_CMS.heroOfferBadge || {}),
+            ...(rawCms.heroOfferBadge || {}),
+          },
+        }
+      : {}),
+    ...(DEFAULT_CMS.typographyConfig || rawCms.typographyConfig
+      ? {
+          typographyConfig: {
+            ...(DEFAULT_CMS.typographyConfig || {}),
+            ...(rawCms.typographyConfig || {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -871,6 +892,7 @@ export async function bootstrapSupabaseIfEmpty(): Promise<void> {
         promo_video_url: prod.promoVideoUrl || null,
         variants: prod.variants,
         featured: prod.featured,
+        in_offer_page: Boolean(prod.inOfferPage),
         is_active: prod.isActive,
       }))
     );

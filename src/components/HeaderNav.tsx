@@ -115,6 +115,7 @@ export function HeaderNav({
                 subline="New Digital Point"
                 surface="paper"
                 size="sm"
+                logoTypography={cms.typographyConfig?.logo}
               />
             </button>
 
@@ -127,7 +128,7 @@ export function HeaderNav({
                     key={item.path}
                     type="button"
                     onClick={() => handleLinkClick(item.path)}
-                    className={`relative text-[13px] font-sans-ui tracking-[0.06em] uppercase transition-colors py-1 whitespace-nowrap ${
+                    className={`dp-nav-link relative text-[13px] font-sans-ui tracking-[0.06em] uppercase transition-colors py-1 whitespace-nowrap ${
                       active
                         ? 'text-dp-ink font-semibold'
                         : 'text-dp-ink-soft hover:text-dp-ink font-medium'
@@ -231,6 +232,7 @@ export function HeaderNav({
               subline="New Digital Point"
               surface="ink"
               size="sm"
+              logoTypography={cms.typographyConfig?.logo}
             />
             <button
               type="button"
@@ -251,7 +253,7 @@ export function HeaderNav({
                     key={item.path}
                     type="button"
                     onClick={() => handleLinkClick(item.path)}
-                    className={`text-left py-2.5 text-2xl font-display tracking-tight flex items-center justify-between border-b border-dp-on-dark/10 ${
+                    className={`dp-nav-link text-left py-2.5 text-2xl font-display tracking-tight flex items-center justify-between border-b border-dp-on-dark/10 ${
                       active ? 'text-dp-accent-dark' : 'text-dp-on-dark hover:text-dp-accent-dark'
                     }`}
                   >

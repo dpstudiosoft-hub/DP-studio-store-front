@@ -295,7 +295,7 @@ export function DraftReviewModal({
                   {lang === 'bn' ? 'স্টোরফ্রন্ট প্রিভিউ' : 'Storefront Card Preview'}
                 </div>
                 <div className="rounded-xl border border-dp-ink/12 bg-white overflow-hidden shadow-sm">
-                  <div className="aspect-[3/4] w-full bg-dp-paper-muted overflow-hidden relative">
+                  <div className="aspect-[4/5] w-full bg-dp-paper-muted overflow-hidden relative">
                     {primaryImage ? (
                       <img
                         src={primaryImage}

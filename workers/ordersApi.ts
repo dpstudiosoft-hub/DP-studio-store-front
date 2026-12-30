@@ -3,6 +3,8 @@ import { BD_PHONE_ERROR_EN, normalizeBdPhone, normalizeBdPhoneDigits } from '../
 import { purgeStorefrontCaches } from './cacheHelper';
 import { checkDistributedRateLimit, rateLimitExceededResponse } from './rateLimit';
 import { dispatchTransactionalEmail } from './emailService';
+import { dispatchNewOrderAlerts } from './orderNotifications';
+import { getSmsConfigStatus } from './smsService';
 import {
   decodeAndValidateBase64Image,
   detectImageSignatureAndDimensions,
@@ -883,6 +885,21 @@ export async function handleOrderPlace(
     }).catch(() => undefined);
     if (ctx?.waitUntil) ctx.waitUntil(emailTask);
     else await emailTask;
+  }
+
+  if (!rpcRes.data.duplicate) {
+    const smsReady = getSmsConfigStatus(env).configured;
+    const tgReady = Boolean(env.TELEGRAM_BOT_TOKEN?.trim() && env.TELEGRAM_CHAT_ID?.trim());
+    const waReady = Boolean(env.WHATSAPP_WEBHOOK_URL?.trim());
+    if (smsReady || tgReady || waReady) {
+      const alertTask = dispatchNewOrderAlerts({
+        order: placedOrder,
+        env,
+        notifyCustomerSms: smsReady,
+      }).catch(() => undefined);
+      if (ctx?.waitUntil) ctx.waitUntil(alertTask);
+      else await alertTask;
+    }
   }
 
   logWorkerEvent('info', 'checkout_order_placed', {

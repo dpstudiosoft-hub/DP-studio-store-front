@@ -1,3 +1,5 @@
+import type { TypographyConfig } from './typography';
+
 export type Language = 'bn' | 'en';
 
 export type PaymentMethod = 'cod' | 'bkash' | 'nagad' | 'rocket' | 'card';
@@ -352,6 +354,7 @@ export interface SiteCMSConfig {
     bodyFontUrl?: string;
     bodyFontFamily?: string;
   };
+  typographyConfig?: TypographyConfig;
   dhakaDeliveryFee: number;
   subDhakaDeliveryFee?: number;
   outsideDhakaDeliveryFee: number;

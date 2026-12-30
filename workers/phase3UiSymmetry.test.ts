@@ -6,9 +6,9 @@ import path from 'node:path';
 const read = (relPath: string) => fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
 
 describe('Phase 3: Storefront UI Symmetry, Spacing, Zero-Numbering & Single-Category Adaptation', () => {
-  it('StorefrontProductCard uses uniform aspect-[3/4] with object-top and removes legacy isCosmeticsCategory gating', () => {
+  it('StorefrontProductCard uses uniform aspect-[4/5] with object-top and removes legacy isCosmeticsCategory gating', () => {
     const src = read('src/components/StorefrontProductCard.tsx');
-    assert.match(src, /aspectClass="aspect-\[3\/4\]"/);
+    assert.match(src, /aspectClass="aspect-\[4\/5\]"/);
     assert.match(src, /imgClassName="object-top"/);
     assert.doesNotMatch(src, /isCosmeticsCategory/);
     assert.match(src, /h-6 sm:h-7/);
@@ -20,7 +20,7 @@ describe('Phase 3: Storefront UI Symmetry, Spacing, Zero-Numbering & Single-Cate
     const app = read('src/App.tsx');
     assert.doesNotMatch(modal, /isCosmeticsCategory/);
     assert.doesNotMatch(app, /isCosmeticsCategory/);
-    assert.match(modal, /aspectClass="aspect-\[3\/4\]"/);
+    assert.match(modal, /aspectClass="aspect-\[4\/5\]"/);
     assert.match(modal, /imgClassName="object-top"/);
   });
 

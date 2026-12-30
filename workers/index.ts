@@ -9,7 +9,17 @@ import {
   handlePromoValidate,
   validatePaymentSubmission,
 } from './ordersApi';
-import { getPaymentAdaptersHealth } from './payments';
+import {
+  getBkashConfigStatus,
+  getNagadConfigStatus,
+  getPaymentAdaptersHealth,
+  getRocketConfigStatus,
+  handleBkashCallback,
+  handleNagadCallback,
+  handleRocketCallback,
+} from './payments';
+import { getSmsConfigStatus } from './smsService';
+import { resolveWorkerEnvWithSupabase } from './configResolver';
 import {
   buildSupabaseKeyHeaders,
   fetchWithTimeout,
@@ -1462,11 +1472,13 @@ export async function handleWorkerRequest(
 async function handleWorkerRequestInner(
   request: Request,
   url: URL,
-  env: WorkerEnv,
+  rawEnv: WorkerEnv,
   cors: Record<string, string>,
   ctx?: { waitUntil?: (p: Promise<unknown>) => void }
 ): Promise<Response> {
-  void shouldSkipDbConfigResolve(request.method, url.pathname);
+  const env = shouldSkipDbConfigResolve(request.method, url.pathname)
+    ? rawEnv
+    : await resolveWorkerEnvWithSupabase(rawEnv, request);
   const ip =
     request.headers.get('CF-Connecting-IP') ||
     request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
@@ -1555,6 +1567,12 @@ async function handleWorkerRequestInner(
         workersAiBinding: Boolean(env.AI && typeof env.AI.run === 'function'),
         sslcommerz: getSslCommerzConfigStatus(env),
         paymentAdapters: getPaymentAdaptersHealth(env),
+        directGateways: {
+          bkash: getBkashConfigStatus(env),
+          nagad: getNagadConfigStatus(env),
+          rocket: getRocketConfigStatus(env),
+        },
+        sms: getSmsConfigStatus(env),
         emailConfigured: Boolean(
           resolveConfiguredSenderEmail(env.EMAIL_FROM) &&
             ((env.RESEND_API_KEY || '').trim() ||
@@ -1586,6 +1604,27 @@ async function handleWorkerRequestInner(
     ) {
       return attachCors(await handleSslCommerzCallback(request, action, env), cors);
     }
+  }
+
+  if (
+    url.pathname === '/api/payments/bkash/callback' &&
+    (request.method === 'GET' || request.method === 'POST')
+  ) {
+    return attachCors(await handleBkashCallback(request, env), cors);
+  }
+
+  if (
+    url.pathname === '/api/payments/nagad/callback' &&
+    (request.method === 'GET' || request.method === 'POST')
+  ) {
+    return attachCors(await handleNagadCallback(request, env), cors);
+  }
+
+  if (
+    url.pathname === '/api/payments/rocket/callback' &&
+    (request.method === 'GET' || request.method === 'POST')
+  ) {
+    return attachCors(await handleRocketCallback(request, env), cors);
   }
 
   if (url.pathname === '/api/orders/place' && request.method === 'POST') {

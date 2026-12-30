@@ -24,6 +24,8 @@ import { MediaImage } from './components/MediaImage';
 import { StorefrontProductCard } from './components/StorefrontProductCard';
 import { OverscrollEdgeGlow } from './components/OverscrollEdgeGlow';
 import { GlobalErrorBanner } from './components/GlobalErrorBanner';
+import { CategoryIcon } from './components/CategoryIcon';
+import { buildTypographyRuntimeCss } from './lib/typography';
 import dpCrestLogo from './assets/images/dp_fashion_crest_logo.jpg';
 import {
   formatBDT,
@@ -1191,20 +1193,7 @@ export default function App() {
 
   const shownShopProducts = filteredProducts.slice(0, visibleShopCount);
 
-  const headingFontUrl = activeCms.typography?.headingFontUrl?.trim() || '';
-  const headingFontFamily = activeCms.typography?.headingFontFamily?.trim() || '';
-  const bodyFontUrl = activeCms.typography?.bodyFontUrl?.trim() || '';
-  const bodyFontFamily = activeCms.typography?.bodyFontFamily?.trim() || '';
-  const customFontCss = [
-    headingFontUrl && headingFontFamily
-      ? `@font-face { font-family: '${headingFontFamily.replace(/'/g, '')}'; src: url('${headingFontUrl.replace(/'/g, '')}'); font-display: swap; } .font-display { font-family: '${headingFontFamily.replace(/'/g, '')}', var(--font-display, serif); }`
-      : '',
-    bodyFontUrl && bodyFontFamily
-      ? `@font-face { font-family: '${bodyFontFamily.replace(/'/g, '')}'; src: url('${bodyFontUrl.replace(/'/g, '')}'); font-display: swap; } body, .font-sans-ui { font-family: '${bodyFontFamily.replace(/'/g, '')}', var(--font-sans, sans-serif); }`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const customFontCss = buildTypographyRuntimeCss(activeCms.typographyConfig, activeCms.typography);
 
   return (
     <div className="min-h-screen flex flex-col bg-dp-paper text-dp-ink">
@@ -1326,11 +1315,12 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Right Editorial Hero Portrait Frame with Slow Ken Burns + Rotating Atelier Stamp */}
+                {/* Right Editorial Hero Portrait Frame with Slow Ken Burns + Lower-Left Rotating DP Ball */}
                 <div className="lg:col-span-6 relative">
                   <HeroMediaFrame
                     lang={lang}
                     cms={activeCms}
+                    hasBottomLeftBall={activeCms.heroShowLogoBadge !== false}
                     onNavigateCollections={() => navigateTo('collections')}
                     onNavigateHref={(href) => {
                       if (href.startsWith('http')) window.location.assign(href);
@@ -1340,13 +1330,13 @@ export default function App() {
                     }}
                   />
 
-                  {/* Rotating Circular Atelier Ball positioned strictly inside hero margin (no clipping or headline overlap) */}
-                  {activeCms.heroShowLogoBadge !== false && !activeCms.heroOfferBadge?.enabled && (
+                  {/* Always-Rotating Circular DP Ball at Lower-Left of Hero Picture */}
+                  {activeCms.heroShowLogoBadge !== false && (
                     <div
-                      className="hidden sm:flex absolute top-4 right-4 z-10 w-24 h-24 rounded-full items-center justify-center shadow-xl border border-dp-accent/40 dp-seal-ball pointer-events-none"
+                      className="flex absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-20 w-20 h-20 sm:w-24 sm:h-24 rounded-full items-center justify-center shadow-xl border border-dp-accent/40 dp-seal-ball pointer-events-none"
                       aria-hidden="true"
                     >
-                      {/* Rotating Outer Ball Ring & Circular Text */}
+                      {/* Always-Rotating Outer Ball Ring & Circular Text */}
                       <svg
                         viewBox="0 0 116 116"
                         className="absolute inset-0 w-full h-full dp-badge-spin pointer-events-none"
@@ -1548,8 +1538,9 @@ export default function App() {
                                 className="group atelier-panel overflow-hidden text-left hover:border-dp-accent transition-colors p-5 flex items-center justify-between gap-3"
                               >
                                 <div className="min-w-0">
-                                  <h4 className="font-display text-lg font-semibold text-dp-ink truncate group-hover:text-dp-accent-deep transition-colors">
-                                    {lang === 'bn' ? sub.nameBn : sub.nameEn}
+                                  <h4 className="font-display text-lg font-semibold text-dp-ink truncate group-hover:text-dp-accent-deep transition-colors flex items-center gap-2">
+                                    <CategoryIcon category={sub} className="w-4 h-4 text-dp-accent-deep shrink-0" />
+                                    <span className="truncate">{lang === 'bn' ? sub.nameBn : sub.nameEn}</span>
                                   </h4>
                                   <p className="text-xs text-dp-ink-soft truncate mt-0.5">
                                     {lang === 'bn' ? sub.descriptionBn : sub.descriptionEn}
@@ -1997,8 +1988,9 @@ export default function App() {
                     </button>
                     <div className="p-6 flex-1 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
-                        <h2 className="font-display text-2xl font-semibold text-dp-ink">
-                          {lang === 'bn' ? cat.nameBn : cat.nameEn}
+                        <h2 className="font-display text-2xl font-semibold text-dp-ink flex items-center gap-2">
+                          <CategoryIcon category={cat} className="w-5 h-5 text-dp-accent-deep shrink-0" />
+                          <span>{lang === 'bn' ? cat.nameBn : cat.nameEn}</span>
                         </h2>
                         <p className="text-xs text-dp-ink-soft leading-relaxed">
                           {lang === 'bn' ? cat.descriptionBn : cat.descriptionEn}

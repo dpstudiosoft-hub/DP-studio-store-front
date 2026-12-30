@@ -23,6 +23,7 @@ import {
   Upload,
   UserCheck,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -30,6 +31,7 @@ import {
   getDescendantCategoryIds,
   getTotalProductStock,
   isOrderRealizedPaidAndDelivered,
+  isSafeMediaUrl,
   type AdminAccountRecord,
   type AdminOrderAnalyticsReport,
   type AdminRole,
@@ -103,7 +105,12 @@ import {
   setMockSessionRole,
   type AgentACommandPlan,
 } from '../lib/mockStore';
-import { uploadMediaWithStats, type CompressionRole } from '../lib/supabaseStorage';
+import {
+  uploadMediaWithStats,
+  uploadVideoToStorage,
+  type CompressionRole,
+} from '../lib/supabaseStorage';
+import { assessVideoCompressionAdvice } from '../lib/mediaCompression';
 import { trackStoreEvent } from '../lib/metaTracking';
 import { toReadableErrorMessage } from '../lib/readableError';
 import {
@@ -118,9 +125,9 @@ import {
   type GeneratedSeoPack,
 } from './admin/AdminAgentSection';
 import { AdminAnalyticsSection } from './admin/AdminAnalyticsSection';
+import { AdminCatalogBoxFlow } from './admin/AdminCatalogBoxFlow';
 import { AdminClientsSection } from './admin/AdminClientsSection';
 import { AdminColorPhotoManager } from './admin/AdminColorPhotoManager';
-import { AdminFontImporterCard } from './admin/AdminFontImporterCard';
 import { AdminHeroCmsPanel } from './admin/AdminHeroCmsPanel';
 import { AdminOrdersSection } from './admin/AdminOrdersSection';
 import { AdminPaymentsSection } from './admin/AdminPaymentsSection';
@@ -130,6 +137,7 @@ import { AdminRolesSection } from './admin/AdminRolesSection';
 import { AdminSeoSection } from './admin/AdminSeoSection';
 import { AdminSystemLogsSection } from './admin/AdminSystemLogsSection';
 import { AdminTrackingSection } from './admin/AdminTrackingSection';
+import { AdminTypographyCard } from './admin/AdminTypographyCard';
 import { AdminUploadThumb } from './admin/AdminUploadThumb';
 
 interface AdminPortalProps {
@@ -311,6 +319,9 @@ export function AdminPortal({
   const [prodFeatured, setProdFeatured] = useState(true);
   const [prodIsActive, setProdIsActive] = useState(true);
   const [prodInOfferPage, setProdInOfferPage] = useState(false);
+  const [prodPromoVideoUrl, setProdPromoVideoUrl] = useState('');
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [videoAdvice, setVideoAdvice] = useState<string>('');
 
   // CMS compact page-wise sub-nav (AppX v2.1 Tab 04: All + Boxes 01–07)
   const [cmsSubTab, setCmsSubTab] = useState<
@@ -361,6 +372,9 @@ export function AdminPortal({
   const loadedAdminTabsRef = useRef<Set<string>>(new Set());
   const noticeTimerRef = useRef<number | null>(null);
   const staggerTimerRef = useRef<number | null>(null);
+  const catFormRef = useRef<HTMLFormElement | null>(null);
+  const prodFormRef = useRef<HTMLFormElement | null>(null);
+  const [knownPendingReviewCount, setKnownPendingReviewCount] = useState<number>(0);
 
   async function loadDashboard() {
     if (!authUser || !isAdmin) return;
@@ -444,6 +458,11 @@ export function AdminPortal({
         setStatusCounts(ordersRes.value.statusCounts);
         setHistoryCounts(ordersRes.value.historyCounts);
         setDailySettlement(ordersRes.value.dailySettlement);
+        if (ordersStatusFilter === 'all' || ordersStatusFilter === 'pending') {
+          setKnownPendingReviewCount(
+            ordersRes.value.rows.filter((o) => Boolean(o.reviewRequired) && o.status === 'pending').length
+          );
+        }
       } else {
         collectError(ordersRes.reason);
       }
@@ -500,6 +519,11 @@ export function AdminPortal({
       setStatusCounts(res.statusCounts);
       setHistoryCounts(res.historyCounts);
       setDailySettlement(res.dailySettlement);
+      if (status === 'all' || status === 'pending') {
+        setKnownPendingReviewCount(
+          res.rows.filter((o) => Boolean(o.reviewRequired) && o.status === 'pending').length
+        );
+      }
     } catch (err) {
       setErrorMsg(parseError(err));
     }
@@ -995,6 +1019,8 @@ export function AdminPortal({
     setProdFeatured(true);
     setProdIsActive(true);
     setProdInOfferPage(false);
+    setProdPromoVideoUrl('');
+    setVideoAdvice('');
   }
 
   function startEditProduct(p: Product) {
@@ -1034,11 +1060,45 @@ export function AdminPortal({
     setProdFeatured(p.featured);
     setProdIsActive(p.isActive);
     setProdInOfferPage(Boolean(p.inOfferPage));
+    setProdPromoVideoUrl(p.promoVideoUrl || '');
+    setVideoAdvice('');
+  }
+
+  async function handleUploadProductVideo(file: File) {
+    const advice = assessVideoCompressionAdvice(file);
+    setVideoAdvice(lang === 'bn' ? advice.messageBn : advice.messageEn);
+    if (advice.level === 'error') {
+      setErrorMsg(lang === 'bn' ? advice.messageBn : advice.messageEn);
+      return;
+    }
+    setUploadingVideo(true);
+    try {
+      const stats = await uploadVideoToStorage(file, 'products');
+      setProdPromoVideoUrl(stats.url);
+      showNotice(
+        lang === 'bn'
+          ? 'প্রোডাক্ট শোকেস ভিডিও আপলোড হয়েছে।'
+          : 'Product showcase video uploaded.'
+      );
+    } catch (err) {
+      setErrorMsg(parseError(err));
+    } finally {
+      setUploadingVideo(false);
+    }
   }
 
   async function handleSaveProduct(e: FormEvent) {
     e.preventDefault();
     if (!prodTitleBn.trim() || !prodTitleEn.trim()) return;
+    const trimmedVideoUrl = prodPromoVideoUrl.trim();
+    if (trimmedVideoUrl && !isSafeMediaUrl(trimmedVideoUrl)) {
+      setErrorMsg(
+        lang === 'bn'
+          ? 'সঠিক HTTPS বা আপলোডকৃত MP4/WebM ভিডিও URL দিন।'
+          : 'Please provide a valid HTTPS or uploaded MP4/WebM showcase video URL.'
+      );
+      return;
+    }
     const validVariants = prodVariants.filter((v) => v.labelEn.trim() || v.labelBn.trim());
     if (validVariants.length === 0) {
       setErrorMsg('Product must have at least one variant.');
@@ -1089,6 +1149,7 @@ export function AdminPortal({
         priceBDT: Number(prodPrice),
         compareAtPriceBDT: prodComparePrice ? Number(prodComparePrice) : undefined,
         images: prodImages,
+        promoVideoUrl: trimmedVideoUrl || undefined,
         colorOptions: prodColorOptions.length > 0 ? prodColorOptions : undefined,
         variants: validVariants.map((v) => ({
           ...v,
@@ -2193,6 +2254,12 @@ export function AdminPortal({
 
   const isSuperAdmin = currentAdminRole === 'super_admin';
 
+  const isolatedReviewOrdersCount =
+    ordersStatusFilter === 'all' || ordersStatusFilter === 'pending'
+      ? orders.filter((o) => Boolean(o.reviewRequired) && o.status === 'pending').length
+      : knownPendingReviewCount;
+  const ordersInboxCount = Math.max(0, totalOrdersCount - isolatedReviewOrdersCount);
+
   const tabs: {
     id: AdminTab;
     label: string;
@@ -2205,7 +2272,7 @@ export function AdminPortal({
       id: 'orders',
       label: lang === 'bn' ? 'অর্ডার ও ইনবক্স' : 'Orders & Inbox',
       icon: LayoutDashboard,
-      count: totalOrdersCount,
+      count: ordersInboxCount,
     },
     {
       id: 'review',
@@ -2235,12 +2302,6 @@ export function AdminPortal({
       label: lang === 'bn' ? 'প্রমো ও ফানেল' : 'Promo Codes & Funnels',
       icon: Sparkles,
       count: promoCodes.length + promoPages.length,
-    },
-    {
-      id: 'clients',
-      label: lang === 'bn' ? 'ক্লায়েন্ট ও ক্রয় ইতিহাস' : 'Clients & Purchase History',
-      icon: UserCheck,
-      count: totalCustomersCount || undefined,
     },
     {
       id: 'payments',
@@ -2274,6 +2335,12 @@ export function AdminPortal({
       superAdminOnly: true,
     },
     {
+      id: 'clients',
+      label: lang === 'bn' ? 'ক্লায়েন্ট ও ক্রয় ইতিহাস' : 'Clients & Purchase History',
+      icon: UserCheck,
+      count: totalCustomersCount || undefined,
+    },
+    {
       id: 'logs',
       label: lang === 'bn' ? 'সিস্টেম লগ ও ট্রাফিক' : 'System Logs & Traffic',
       icon: Terminal,
@@ -2283,7 +2350,11 @@ export function AdminPortal({
 
   const visibleTabs = tabs.filter((tab) => !tab.superAdminOnly || isSuperAdmin);
 
-  const pipelinePendingCount = statusCounts.pending;
+  const visiblePendingInQueue =
+    ordersStatusFilter === 'all' || ordersStatusFilter === 'pending'
+      ? orders.filter((o) => o.status === 'pending').length
+      : 0;
+  const pipelinePendingCount = Math.max(Number(statusCounts.pending || 0), visiblePendingInQueue);
   const pipelineConfirmedCount = statusCounts.confirmed;
   const pipelineShippedCount = statusCounts.shipped;
   const pipelineDeliveredCount = statusCounts.delivered;
@@ -2583,7 +2654,7 @@ export function AdminPortal({
             {[
               {
                 key: 'pending',
-                label: lang === 'bn' ? 'অর্ডার (Pending)' : 'Orders',
+                label: lang === 'bn' ? 'অর্ডার (Pending)' : 'Pending Orders',
                 sub: lang === 'bn' ? 'সক্রিয় পেন্ডিং' : 'Active pending',
                 count: pipelinePendingCount,
                 pulse: pipelinePendingCount > 0,
@@ -2616,8 +2687,8 @@ export function AdminPortal({
                   key={card.key}
                   type="button"
                   onClick={() => jumpToOrdersPipeline(card.key)}
-                  className={`atelier-panel dp-tactile-card px-4 py-3 text-left transition-colors border ${
-                    card.pulse ? 'order-alert-card-pulse ' : ''
+                  className={`atelier-panel px-4 py-3 text-left transition-colors border ${
+                    card.pulse ? 'order-alert-card-pulse ' : 'dp-tactile-card '
                   }${
                     selected
                       ? 'border-dp-ink bg-dp-ink text-dp-on-dark'
@@ -2634,7 +2705,7 @@ export function AdminPortal({
                     >
                       {card.label}
                     </span>
-                    {card.pulse && !selected && (
+                    {card.pulse && (
                       <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
                     )}
                   </div>
@@ -2761,49 +2832,69 @@ export function AdminPortal({
               {/* TAB 04: SITE, LOGO & CMS (AppX v2.0 Boxes 01–07) */}
               {activeTab === 'cms' && cms && (
                 <div className="space-y-4">
-                  {/* Sticky Page-Wise Sub-Nav (All + 01–07) */}
-                  <div className="sticky top-[72px] z-20 atelier-panel p-2 flex flex-wrap gap-1.5 bg-dp-paper-elevated/95 backdrop-blur-sm">
-                    {[
-                      { id: 'all', label: 'All Sections' },
-                      { id: 'global', label: 'Global' },
-                      { id: 'home', label: 'Home' },
-                      { id: 'about', label: 'About' },
-                      { id: 'contact', label: 'Contact & Policies' },
-                      { id: 'faq', label: 'FAQ' },
-                      { id: 'layout', label: 'Layout & Colors' },
-                      { id: 'typography', label: 'Typography & Fonts' },
-                    ].map((sub) => {
-                      const active = cmsSubTab === sub.id;
-                      return (
+                  {/* Sticky Page-Wise Sub-Nav + Right-Side Preview & Save Actions */}
+                  <div className="sticky top-[72px] z-20 atelier-panel p-2.5 flex flex-wrap items-center justify-between gap-2 bg-dp-paper-elevated/95 backdrop-blur-sm">
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: 'all', label: 'All' },
+                        { id: 'global', label: 'Global' },
+                        { id: 'home', label: 'Home' },
+                        { id: 'about', label: 'About' },
+                        { id: 'contact', label: 'Contact & Policies' },
+                        { id: 'faq', label: 'FAQ' },
+                        { id: 'typography', label: 'Fonts' },
+                      ].map((sub) => {
+                        const active = cmsSubTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() =>
+                              setCmsSubTab(
+                                sub.id as
+                                  | 'all'
+                                  | 'global'
+                                  | 'home'
+                                  | 'about'
+                                  | 'contact'
+                                  | 'faq'
+                                  | 'layout'
+                                  | 'typography'
+                              )
+                            }
+                            className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                              active
+                                ? 'bg-dp-ink border-dp-ink text-dp-accent-dark font-semibold'
+                                : 'bg-white border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink hover:bg-dp-paper-muted'
+                            }`}
+                          >
+                            {sub.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-2 ml-auto">
+                      {onPreviewCmsDraft && (
                         <button
-                          key={sub.id}
                           type="button"
-                          onClick={() =>
-                            setCmsSubTab(
-                              sub.id as
-                                | 'all'
-                                | 'global'
-                                | 'home'
-                                | 'about'
-                                | 'contact'
-                                | 'faq'
-                                | 'layout'
-                                | 'typography'
-                            )
-                          }
-                          className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
-                            active
-                              ? 'bg-dp-ink border-dp-ink text-dp-accent-dark font-semibold'
-                              : 'bg-white border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink hover:bg-dp-paper-muted'
-                          }`}
+                          onClick={() => onPreviewCmsDraft(cms)}
+                          className="atelier-btn-secondary px-3 py-1.5 text-xs inline-flex items-center gap-1.5"
                         >
-                          {sub.label}
+                          <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
+                          <span>{lang === 'bn' ? 'প্রিভিউ' : 'Preview'}</span>
                         </button>
-                      );
-                    })}
+                      )}
+                      <button
+                        type="submit"
+                        form="admin-cms-editor-form"
+                        className="atelier-btn-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
+                      >
+                        <span>{lang === 'bn' ? 'সেভ ও প্রকাশ' : 'Save & Publish'}</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <form onSubmit={handleSaveCms} className="space-y-5">
+                  <form id="admin-cms-editor-form" onSubmit={handleSaveCms} className="space-y-5">
                     <div
                       className={`atelier-panel p-4 sm:p-5 space-y-4 ${
                         cmsSubTab === 'all' || cmsSubTab === 'global' ? '' : 'hidden'
@@ -3610,24 +3701,18 @@ export function AdminPortal({
                       </div>
                     </div>
 
-                    {/* 04 Contact & Policies (and 05 FAQ inside) */}
+                    {/* 04 Contact & Policies */}
                     <div
                       className={`atelier-panel p-4 sm:p-5 space-y-4 ${
-                        cmsSubTab === 'all' || cmsSubTab === 'contact' || cmsSubTab === 'faq'
-                          ? ''
-                          : 'hidden'
+                        cmsSubTab === 'all' || cmsSubTab === 'contact' ? '' : 'hidden'
                       }`}
                     >
                       <div className="border-b border-dp-ink/10 pb-3 text-center">
                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          {cmsSubTab === 'faq'
-                            ? 'Frequently Asked Questions (FAQ)'
-                            : 'Contact, Policies & Social Links'}
+                          Contact, Policies &amp; Social Links
                         </div>
                         <h2 className="font-display text-xl sm:text-2xl font-semibold text-dp-ink">
-                          {cmsSubTab === 'faq'
-                            ? 'Bilingual FAQ Editor'
-                            : 'Contact Details, Shipping & Return Policies & Social Links'}
+                          Contact Details, Shipping &amp; Return Policies &amp; Social Links
                         </h2>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -3840,8 +3925,23 @@ export function AdminPortal({
                           />
                         </div>
                       </div>
+                    </div>
 
-                      <div className="pt-4 border-t border-dp-ink/10 space-y-3">
+                    {/* 05 Bilingual FAQ Editor */}
+                    <div
+                      className={`atelier-panel p-4 sm:p-5 space-y-4 ${
+                        cmsSubTab === 'all' || cmsSubTab === 'faq' ? '' : 'hidden'
+                      }`}
+                    >
+                      <div className="border-b border-dp-ink/10 pb-3 text-center">
+                        <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
+                          Frequently Asked Questions (FAQ)
+                        </div>
+                        <h2 className="font-display text-xl sm:text-2xl font-semibold text-dp-ink">
+                          Bilingual FAQ Editor
+                        </h2>
+                      </div>
+                      <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           <h3 className="text-sm font-semibold text-dp-accent-deep">
                             FAQ Items ({cms.pages.faqItems.length})
@@ -3942,13 +4042,8 @@ export function AdminPortal({
                     </div>
 
                     {/* 06 Layout & Colors */}
-                    <div
-                      className={`atelier-panel p-4 sm:p-5 space-y-4 ${
-                        cmsSubTab === 'all' || cmsSubTab === 'layout' ? '' : 'hidden'
-                      }`}
-                    >
-                     {/* Layout Version Selection UI hidden per client add-on scope policy — see docs/HIDDEN_FEATURES.md */}
-                     <div className="hidden">
+                    {/* Layout Version Selection UI hidden per client add-on scope policy — see docs/HIDDEN_FEATURES.md */}
+                    <div className="hidden">
                        <div className="border-b border-dp-ink/10 pb-2.5">
                          <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
                            Layout &amp; Semantic Theme Tokens
@@ -4002,9 +4097,8 @@ export function AdminPortal({
                          })}
                        </div>
                      </div>
-                    </div>
 
-                    {/* 07 Typography & Custom Fonts */}
+                    {/* Typography & Fonts */}
                     <div
                       className={`atelier-panel p-4 sm:p-5 space-y-4 ${
                         cmsSubTab === 'all' || cmsSubTab === 'typography' ? '' : 'hidden'
@@ -4012,13 +4106,13 @@ export function AdminPortal({
                     >
                       <div className="border-b border-dp-ink/10 pb-3 text-center">
                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          Typography &amp; Custom Fonts
+                          Typography &amp; Multi-Role Fonts
                         </div>
                         <h2 className="font-display text-xl sm:text-2xl font-semibold text-dp-ink">
-                          Custom Font Importer (.woff2 / .woff / .ttf / .otf, ≤ 2 MB)
+                          Logo, Heading, Body, Nav &amp; Product Typography (.woff2 / .ttf ≤ 2 MB)
                         </h2>
                       </div>
-                      <AdminFontImporterCard
+                      <AdminTypographyCard
                         lang={lang}
                         cms={cms}
                         setCms={setCms}
@@ -4101,9 +4195,56 @@ export function AdminPortal({
                 </div>
               )}
 
-              {/* TAB 05: CATEGORIES & PRODUCTS (AppX v2.0 3-Step Progressive Box Flow) */}
+              {/* TAB 05: CATEGORIES & PRODUCTS (3-Stage Progressive Box Flow) */}
               {activeTab === 'catalog' && (
                 <div className="space-y-5">
+                  <AdminCatalogBoxFlow
+                    lang={lang}
+                    categories={categories}
+                    products={products}
+                    catalogParentFilter={catalogParentFilter}
+                    catalogSubFilter={catalogSubFilter}
+                    onSelectParentFilter={(next) => {
+                      setCatalogParentFilter(next);
+                      if (next && next !== '__new__') {
+                        setProdCatId(next);
+                      }
+                    }}
+                    onSelectSubFilter={(next) => {
+                      setCatalogSubFilter(next);
+                      if (next && next !== '__new__' && next !== '__none__') {
+                        setProdSubcategoryId(next);
+                      } else if (next === '__none__') {
+                        setProdSubcategoryId('');
+                      }
+                    }}
+                    onStartNewCategory={(parentId = '') => {
+                      setEditingCat(null);
+                      setNewCatBn('');
+                      setNewCatEn('');
+                      setNewCatDescBn('');
+                      setNewCatDescEn('');
+                      setNewCatParentId(parentId);
+                      catFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    onStartEditCategory={(cat) => {
+                      setEditingCat(cat);
+                      catFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    onDeleteCategory={(cat) => void handleDeleteCategory(cat)}
+                    onStartNewProduct={(categoryId, subcategoryId) => {
+                      resetProductForm();
+                      if (categoryId) setProdCatId(categoryId);
+                      if (subcategoryId !== undefined) setProdSubcategoryId(subcategoryId);
+                      prodFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    onSelectProduct={(p) => {
+                      startEditProduct(p);
+                      prodFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    editingProdId={editingProdId}
+                  />
+
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <div className="atelier-panel dp-tactile-card p-3.5 space-y-2 border-dp-accent/35">
                       <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
@@ -4111,7 +4252,7 @@ export function AdminPortal({
                       </div>
                       <select
                         aria-label="Filter by main category"
-                        value={catalogParentFilter}
+                        value={catalogParentFilter === '__new__' ? '' : catalogParentFilter}
                         onChange={(e) => {
                           const next = e.target.value;
                           setCatalogParentFilter(next);
@@ -4135,8 +4276,12 @@ export function AdminPortal({
                       <div className="flex items-center gap-1.5">
                         <select
                           aria-label="Filter by subcategory"
-                          value={catalogSubFilter}
-                          disabled={!catalogParentFilter}
+                          value={
+                            catalogSubFilter === '__new__' || catalogSubFilter === '__none__'
+                              ? ''
+                              : catalogSubFilter
+                          }
+                          disabled={!catalogParentFilter || catalogParentFilter === '__new__'}
                           onChange={(e) => {
                             const next = e.target.value;
                             setCatalogSubFilter(next);
@@ -4145,7 +4290,9 @@ export function AdminPortal({
                           className="atelier-input text-xs py-1.5 disabled:opacity-50 flex-1"
                         >
                           <option value="">
-                            {catalogParentFilter ? 'All Subcategories' : 'Select a Main Category First'}
+                            {catalogParentFilter && catalogParentFilter !== '__new__'
+                              ? 'All Subcategories'
+                              : 'Select a Main Category First'}
                           </option>
                           {categories
                             .filter((c) => c.parentId === catalogParentFilter)
@@ -4155,20 +4302,22 @@ export function AdminPortal({
                               </option>
                             ))}
                         </select>
-                        {catalogSubFilter && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const target = categories.find((c) => c.id === catalogSubFilter);
-                              if (target) void handleDeleteCategory(target);
-                            }}
-                            title={lang === 'bn' ? 'সাব মুছুন' : 'Delete Subcategory'}
-                            aria-label="Delete Subcategory"
-                            className="p-2 rounded-md border border-red-200 text-red-600 hover:bg-red-50 shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        {catalogSubFilter &&
+                          catalogSubFilter !== '__new__' &&
+                          catalogSubFilter !== '__none__' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = categories.find((c) => c.id === catalogSubFilter);
+                                if (target) void handleDeleteCategory(target);
+                              }}
+                              title={lang === 'bn' ? 'সাব মুছুন' : 'Delete Subcategory'}
+                              aria-label="Delete Subcategory"
+                              className="p-2 rounded-md border border-red-200 text-red-600 hover:bg-red-50 shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                       </div>
                     </div>
                     <div className="atelier-panel dp-tactile-card p-3.5 space-y-2 border-dp-accent/35">
@@ -4180,8 +4329,18 @@ export function AdminPortal({
                         <span className="font-mono-num font-semibold text-dp-ink">
                           {
                             products.filter((p) => {
-                              if (catalogSubFilter) return p.subcategoryId === catalogSubFilter;
-                              if (catalogParentFilter) return p.categoryId === catalogParentFilter;
+                              const parent = catalogParentFilter === '__new__' ? '' : catalogParentFilter;
+                              if (catalogSubFilter === '__none__' && parent) {
+                                return p.categoryId === parent && !p.subcategoryId;
+                              }
+                              if (
+                                catalogSubFilter &&
+                                catalogSubFilter !== '__new__' &&
+                                catalogSubFilter !== '__none__'
+                              ) {
+                                return p.subcategoryId === catalogSubFilter;
+                              }
+                              if (parent) return p.categoryId === parent;
                               return true;
                             }).length
                           }
@@ -4200,31 +4359,35 @@ export function AdminPortal({
                           </button>
                         )}
                       </div>
-                      {catalogSubFilter && (() => {
-                        const subObj = categories.find((c) => c.id === catalogSubFilter);
-                        if (!subObj) return null;
-                        const subProdCount = products.filter(
-                          (p) => p.subcategoryId === catalogSubFilter
-                        ).length;
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteCategory(subObj)}
-                            className="w-full px-2.5 py-1.5 rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>
-                              {lang === 'bn'
-                                ? `সাব মুছুন (${subProdCount})`
-                                : `Delete Subcategory & All ${subProdCount} Products`}
-                            </span>
-                          </button>
-                        );
-                      })()}
+                      {catalogSubFilter &&
+                        catalogSubFilter !== '__new__' &&
+                        catalogSubFilter !== '__none__' &&
+                        (() => {
+                          const subObj = categories.find((c) => c.id === catalogSubFilter);
+                          if (!subObj) return null;
+                          const subProdCount = products.filter(
+                            (p) => p.subcategoryId === catalogSubFilter
+                          ).length;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteCategory(subObj)}
+                              className="w-full px-2.5 py-1.5 rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>
+                                {lang === 'bn'
+                                  ? `সাব মুছুন (${subProdCount})`
+                                  : `Delete Subcategory & All ${subProdCount} Products`}
+                              </span>
+                            </button>
+                          );
+                        })()}
                     </div>
                   </div>
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                     <form
+                      ref={catFormRef}
                       onSubmit={editingCat ? handleSaveEditedCategory : handleCreateCategory}
                       className="xl:col-span-5 atelier-panel p-4 sm:p-5 space-y-3.5"
                     >
@@ -4448,6 +4611,7 @@ export function AdminPortal({
                   {/* Multi-Variant, Multi-Image & SEO Product Manager */}
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                     <form
+                      ref={prodFormRef}
                       onSubmit={handleSaveProduct}
                       className="xl:col-span-6 atelier-panel p-4 sm:p-5 space-y-3.5"
                     >
@@ -4695,6 +4859,71 @@ export function AdminPortal({
                         onNotify={showNotice}
                       />
 
+                      {/* Product Showcase Video Upload (MP4 / WebM ≤ 15 MB) */}
+                      <div className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/10 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-dp-accent-deep inline-flex items-center gap-1.5">
+                            <Video className="w-3.5 h-3.5" />
+                            <span>
+                              {lang === 'bn'
+                                ? 'প্রোডাক্ট শোকেস ভিডিও (MP4 / WebM ≤ 15 MB)'
+                                : 'Product Showcase Video (MP4 / WebM ≤ 15 MB)'}
+                            </span>
+                          </span>
+                          {prodPromoVideoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProdPromoVideoUrl('');
+                                setVideoAdvice('');
+                              }}
+                              className="text-[11px] text-red-600 hover:underline inline-flex items-center gap-1"
+                            >
+                              <X className="w-3 h-3" />
+                              <span>{lang === 'bn' ? 'ভিডিও সরান' : 'Clear Video'}</span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={prodPromoVideoUrl}
+                            onChange={(e) => setProdPromoVideoUrl(e.target.value)}
+                            placeholder="https://... or uploaded MP4/WebM URL"
+                            className="atelier-input flex-1 text-xs py-2 font-mono-num min-w-[200px]"
+                          />
+                          <label className="atelier-btn-secondary px-3.5 py-2 text-xs cursor-pointer shrink-0 inline-flex items-center gap-1.5">
+                            <Upload className="w-3.5 h-3.5 text-dp-accent-deep" />
+                            <span>{uploadingVideo ? 'Uploading...' : 'Upload Video'}</span>
+                            <input
+                              type="file"
+                              accept="video/mp4,video/webm,.mp4,.webm"
+                              className="hidden"
+                              disabled={uploadingVideo}
+                              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                if (f) void handleUploadProductVideo(f);
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {videoAdvice && (
+                          <p className="text-[11px] text-dp-ink-soft leading-snug">{videoAdvice}</p>
+                        )}
+                        {prodPromoVideoUrl && isSafeMediaUrl(prodPromoVideoUrl) && (
+                          <div className="rounded-lg overflow-hidden border border-dp-ink/15 bg-black/90 aspect-video max-h-48">
+                            <video
+                              src={prodPromoVideoUrl}
+                              controls
+                              muted
+                              playsInline
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                        )}
+                      </div>
+
                       {/* Multi-Variant Editor */}
                       <div className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/10 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4800,8 +5029,18 @@ export function AdminPortal({
                       <div className="space-y-3 max-h-[700px] overflow-y-auto pr-1">
                         {products
                           .filter((p) => {
-                            if (catalogSubFilter) return p.subcategoryId === catalogSubFilter;
-                            if (catalogParentFilter) return p.categoryId === catalogParentFilter;
+                            const parent = catalogParentFilter === '__new__' ? '' : catalogParentFilter;
+                            if (catalogSubFilter === '__none__' && parent) {
+                              return p.categoryId === parent && !p.subcategoryId;
+                            }
+                            if (
+                              catalogSubFilter &&
+                              catalogSubFilter !== '__new__' &&
+                              catalogSubFilter !== '__none__'
+                            ) {
+                              return p.subcategoryId === catalogSubFilter;
+                            }
+                            if (parent) return p.categoryId === parent;
                             return true;
                           })
                           .map((p) => {

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import type { TypographyRoleEntry } from '../lib/typography';
+import { VariableFontLogo } from './VariableFontLogo';
 
 export interface LogoSlotProps {
   logoImageUrl?: string;
@@ -7,6 +9,7 @@ export interface LogoSlotProps {
   surface?: 'paper' | 'ink';
   size?: 'sm' | 'md' | 'lg' | 'xl';
   showSubline?: boolean;
+  logoTypography?: TypographyRoleEntry;
   className?: string;
 }
 
@@ -23,6 +26,7 @@ export function LogoSlot({
   surface = 'paper',
   size = 'md',
   showSubline = true,
+  logoTypography,
   className = '',
 }: LogoSlotProps) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -136,24 +140,14 @@ export function LogoSlot({
         </span>
       )}
 
-      <span className="flex flex-col leading-none text-left min-w-0">
-        <span
-          className={`font-display font-semibold tracking-[0.06em] whitespace-nowrap ${titleClass} ${
-            isInk ? 'text-dp-on-dark' : 'text-dp-ink'
-          }`}
-        >
-          {brandName}
-        </span>
-        {showSubline && subline && (
-          <span
-            className={`font-sans-ui text-[10px] tracking-[0.18em] uppercase mt-0.5 whitespace-nowrap ${
-              isInk ? 'text-dp-accent-dark' : 'text-dp-accent-deep'
-            }`}
-          >
-            {subline}
-          </span>
-        )}
-      </span>
+      <VariableFontLogo
+        brandName={brandName}
+        subline={subline}
+        surface={surface}
+        titleClass={titleClass}
+        showSubline={showSubline}
+        logoTypography={logoTypography}
+      />
     </span>
   );
 }
