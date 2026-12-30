@@ -347,6 +347,7 @@ export interface SiteCMSConfig {
     textColor?: string;
     href?: string;
   };
+  marqueeItems?: Array<{ id: string; text: string }>;
   layoutVersion?: 'editorial' | 'minimal' | 'atelier';
   typography?: {
     headingFontUrl?: string;

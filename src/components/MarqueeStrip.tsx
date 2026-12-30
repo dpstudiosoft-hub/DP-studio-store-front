@@ -1,10 +1,12 @@
 import type { AppLang } from '../lib/i18n';
+import type { SiteCMSConfig } from '../lib/commerce';
 
 interface MarqueeStripProps {
   lang: AppLang;
+  cms?: SiteCMSConfig;
 }
 
-const ITEMS_EN = [
+const DEFAULT_ITEMS_EN = [
   'Pakistani-Inspired Unstitched Three Piece',
   'Georgette Embroidery',
   'Digital Printed Swiss Lawn',
@@ -15,7 +17,7 @@ const ITEMS_EN = [
   'Quality Checked Before Dispatch',
 ];
 
-const ITEMS_BN = [
+const DEFAULT_ITEMS_BN = [
   'পাকিস্তানি অনুপ্রাণিত আনস্টিচড থ্রি-পিস',
   'জর্জেট এমব্রয়ডারি',
   'ডিজিটাল প্রিন্টেড সুইস লন',
@@ -26,11 +28,19 @@ const ITEMS_BN = [
   'ডিসপ্যাচের আগে শতভাগ মান যাচাই',
 ];
 
-export function MarqueeStrip({ lang }: MarqueeStripProps) {
-  const items = lang === 'bn' ? ITEMS_BN : ITEMS_EN;
+export function MarqueeStrip({ lang, cms }: MarqueeStripProps) {
+  const customItems = (cms?.marqueeItems || []).filter(
+    (m): m is { id: string; text: string } => Boolean(m && typeof m.text === 'string' && m.text.trim())
+  );
+  const items =
+    customItems.length > 0
+      ? customItems.map((m) => m.text)
+      : lang === 'bn'
+        ? DEFAULT_ITEMS_BN
+        : DEFAULT_ITEMS_EN;
 
   const renderSequence = (prefix: string) =>
-    items.map((text, idx) => (
+    items.map((text: string, idx: number) => (
       <span
         key={`${prefix}-${idx}`}
         className="inline-flex items-center gap-6 px-5 text-xs font-sans-ui uppercase tracking-[0.2em] text-dp-ink-soft whitespace-nowrap"
