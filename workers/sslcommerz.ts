@@ -262,6 +262,32 @@ export async function handleSslCommerzCallback(
       : redirectToTrack(appOrigin, undefined, 'failed');
   }
 
+  const currentOrderStatus = String(orderRow.status || '');
+  const isTerminalOrderStatus =
+    currentOrderStatus === 'settled' ||
+    currentOrderStatus === 'returned_to_sender' ||
+    currentOrderStatus === 'cancelled';
+
+  if (isTerminalOrderStatus) {
+    logWorkerEvent('warn', 'sslcz_terminal_order_callback_blocked', {
+      tranId,
+      orderNumber,
+      action,
+      orderStatus: currentOrderStatus,
+    });
+    if (isIpn) {
+      return Response.json(
+        { ok: true, blocked: true, terminal: true, orderStatus: currentOrderStatus, orderNumber },
+        { status: 200 }
+      );
+    }
+    return redirectToTrack(
+      appOrigin,
+      orderNumber,
+      currentOrderStatus === 'settled' ? 'success' : 'cancelled'
+    );
+  }
+
   const alreadyVerified =
     String(orderRow.payment_verification_status || '') === 'verified' ||
     String(txRow.status || '') === 'validated';

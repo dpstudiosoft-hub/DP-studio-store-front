@@ -40,6 +40,7 @@ export interface PublicAiSlotSummary {
   authHeaderMode: AiAuthHeaderMode;
   customHeaderName: string;
   hasApiKey: boolean;
+  hasDbKey: boolean;
   maskedApiKey: string;
   source: 'binding' | 'database' | 'env' | 'none';
   cooldownRemainingSec?: number;
@@ -82,22 +83,91 @@ export interface AiExecutionResult {
   }>;
 }
 
-export const DEFAULT_WORKERS_AI_PRIMARY_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
-export const DEFAULT_WORKERS_AI_FALLBACK_MODEL = '@cf/meta/llama-3.1-8b-instruct-fast';
+export const DEFAULT_WORKERS_AI_PRIMARY_MODEL = '@cf/meta/llama-3.1-8b-instruct-fast';
+export const DEFAULT_WORKERS_AI_FALLBACK_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+export const DEFAULT_WORKERS_AI_8B_MODEL = '@cf/meta/llama-3.1-8b-instruct-fast';
+export const DEFAULT_WORKERS_AI_70B_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 export const DEFAULT_GEMINI_MODEL = 'gemini-helium';
 export const GEMINI_CASCADE_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1/chat/completions';
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 
-export const AI_BUDGET_MS_CUSTOMER_SERVICE = 12_000;
+export const AI_BUDGET_MS_CUSTOMER_SERVICE = 22_000;
 export const AI_BUDGET_MS_STORE_MANAGER = 22_000;
+export const AI_SLOT0_8B_TIMEOUT_MS = 6_000;
+export const AI_SLOT0_8B_PING_TIMEOUT_MS = 6_500;
+export const AI_SLOT1_70B_TIMEOUT_MS = 8_000;
 export const AI_COOLDOWN_429_MS = 5 * 60 * 1000;
 export const AI_COOLDOWN_TRANSIENT_MS = 60 * 1000;
+export const AI_CONFIG_CACHE_TTL_MS = 60 * 1000;
 
 export const SLOT_LABELS = ['Primary', 'Failover 1', 'Failover 2'] as const;
 
 // Independent per-slot cooldown circuit breakers (reset automatically on AI/integrations save)
 const slotCircuitBreakers = new Map<string, { openUntilMs: number; reason: string }>();
+
+// Account-wide Cloudflare Workers AI daily Neuron / 429 quota cooldown for 0ms bypass inside failover loop
+let workersAiQuotaCooldownUntilMs = 0;
+
+// 60s configResolver isolate cache keyed by cache epoch (invalidated on AI / integrations save)
+let aiConfigCacheEpoch = 1;
+let aiConfigCacheEntry: {
+  epoch: number;
+  expiresAtMs: number;
+  data: {
+    customerService: StoredAiProviderConfig | null;
+    storeManager: StoredAiProviderConfig | null;
+    legacy: StoredAiProviderConfig | null;
+  };
+} | null = null;
+
+// Optional dev/preview-only isolate AI config store when Supabase credentials are not configured
+let mockPreviewCustomerServiceConfig: StoredAiProviderConfig | null = null;
+let mockPreviewStoreManagerConfig: StoredAiProviderConfig | null = null;
+
+export function setMockPreviewDualAiConfig(
+  target: AiPipelineTarget,
+  config: StoredAiProviderConfig | null
+): void {
+  if (target === 'store_manager') {
+    mockPreviewStoreManagerConfig = config;
+  } else {
+    mockPreviewCustomerServiceConfig = config;
+  }
+  invalidateAiConfigCache();
+}
+
+export function resetMockPreviewDualAiConfigs(): void {
+  mockPreviewCustomerServiceConfig = null;
+  mockPreviewStoreManagerConfig = null;
+  invalidateAiConfigCache();
+}
+
+export function invalidateAiConfigCache(): void {
+  aiConfigCacheEpoch += 1;
+  aiConfigCacheEntry = null;
+}
+
+export function getAiConfigCacheEpoch(): number {
+  return aiConfigCacheEpoch;
+}
+
+export function isWorkersAiQuotaCooldownActive(nowMs = Date.now()): boolean {
+  if (workersAiQuotaCooldownUntilMs <= 0) return false;
+  if (nowMs >= workersAiQuotaCooldownUntilMs) {
+    workersAiQuotaCooldownUntilMs = 0;
+    return false;
+  }
+  return true;
+}
+
+export function recordWorkersAiQuotaExhausted(durationMs = AI_COOLDOWN_429_MS): void {
+  workersAiQuotaCooldownUntilMs = Date.now() + Math.max(1000, durationMs);
+}
+
+export function resetWorkersAiQuotaCooldown(): void {
+  workersAiQuotaCooldownUntilMs = 0;
+}
 
 function circuitKey(target: AiPipelineTarget, slotIndex: number): string {
   return `${target}:${slotIndex}`;
@@ -114,14 +184,24 @@ export function getSlotCooldownRemainingMs(target: AiPipelineTarget, slotIndex: 
   return rem;
 }
 
+export function isQuotaOrRateLimitError(status?: number, errorText?: string): boolean {
+  return (
+    status === 429 ||
+    /\b429\b|quota|neuron|RESOURCE_EXHAUSTED|rate.?limit|daily limit/i.test(errorText || '')
+  );
+}
+
 export function recordSlotFailure(
   target: AiPipelineTarget,
   slotIndex: number,
   status?: number,
-  errorText?: string
+  errorText?: string,
+  provider?: AiProviderType
 ): void {
-  const isQuota429 =
-    status === 429 || /\b429\b|quota|RESOURCE_EXHAUSTED|rate.?limit/i.test(errorText || '');
+  const isQuota429 = isQuotaOrRateLimitError(status, errorText);
+  if (isQuota429 && provider === 'workers_ai') {
+    recordWorkersAiQuotaExhausted(AI_COOLDOWN_429_MS);
+  }
   const isTransient =
     isQuota429 ||
     (typeof status === 'number' && (status >= 500 || status === 404 || status === 408)) ||
@@ -139,9 +219,14 @@ export function clearSlotCooldown(target: AiPipelineTarget, slotIndex: number): 
 }
 
 export function resetAiCircuitBreakers(target?: AiPipelineTarget): void {
+  invalidateAiConfigCache();
   if (!target) {
     slotCircuitBreakers.clear();
+    resetWorkersAiQuotaCooldown();
     return;
+  }
+  if (target === 'customer_service') {
+    resetWorkersAiQuotaCooldown();
   }
   for (const key of Array.from(slotCircuitBreakers.keys())) {
     if (key.startsWith(`${target}:`)) {
@@ -197,10 +282,26 @@ function isPrivateOrBlockedIpv6(host: string): boolean {
   if (stripped.startsWith('fc') || stripped.startsWith('fd')) return true;
   if (stripped.startsWith('fe80:')) return true;
   if (stripped.startsWith('::ffff:')) {
-    const v4 = stripped.slice('::ffff:'.length);
-    return isPrivateOrBlockedIpv4(v4);
+    const rest = stripped.slice('::ffff:'.length);
+    if (rest.includes('.')) {
+      return isPrivateOrBlockedIpv4(rest);
+    }
+    const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1], 16);
+      const lo = parseInt(hexMatch[2], 16);
+      const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      return isPrivateOrBlockedIpv4(dotted);
+    }
+    return true;
   }
   return false;
+}
+
+export function validateWorkersAiModelId(model: string): boolean {
+  const clean = (model || '').trim();
+  if (!clean || clean.includes('..') || clean.length > 160) return false;
+  return /^[@a-zA-Z0-9._\-\/:]+$/.test(clean);
 }
 
 /**
@@ -313,7 +414,9 @@ export function createDefaultSlot(
     return {
       enabled: true,
       provider: allowWorkersAi ? 'workers_ai' : 'gemini',
-      model: defaultModelForProvider(allowWorkersAi ? 'workers_ai' : 'gemini', env),
+      model: allowWorkersAi
+        ? DEFAULT_WORKERS_AI_8B_MODEL
+        : defaultModelForProvider('gemini', env),
       baseUrl: '',
       authHeaderMode: 'bearer',
       customHeaderName: 'X-API-Key',
@@ -321,11 +424,35 @@ export function createDefaultSlot(
     };
   }
   if (index === 1) {
+    if (target === 'customer_service') {
+      return {
+        enabled: allowWorkersAi,
+        provider: allowWorkersAi ? 'workers_ai' : 'gemini',
+        model: allowWorkersAi
+          ? DEFAULT_WORKERS_AI_70B_MODEL
+          : defaultModelForProvider('gemini', env),
+        baseUrl: '',
+        authHeaderMode: 'bearer',
+        customHeaderName: 'X-API-Key',
+        apiKey: '',
+      };
+    }
     return {
       enabled: false,
-      provider: target === 'store_manager' ? 'openai_compatible' : 'gemini',
-      model: target === 'store_manager' ? DEFAULT_OPENAI_MODEL : defaultModelForProvider('gemini', env),
-      baseUrl: target === 'store_manager' ? DEFAULT_OPENAI_BASE_URL : '',
+      provider: 'openai_compatible',
+      model: DEFAULT_OPENAI_MODEL,
+      baseUrl: DEFAULT_OPENAI_BASE_URL,
+      authHeaderMode: 'bearer',
+      customHeaderName: 'X-API-Key',
+      apiKey: '',
+    };
+  }
+  if (target === 'customer_service') {
+    return {
+      enabled: allowWorkersAi || Boolean((env?.GEMINI_API_KEY || '').trim()),
+      provider: 'gemini',
+      model: defaultModelForProvider('gemini', env),
+      baseUrl: '',
       authHeaderMode: 'bearer',
       customHeaderName: 'X-API-Key',
       apiKey: '',
@@ -398,6 +525,9 @@ export function buildStoreManagerPresetConfig(
   };
 }
 
+/**
+ * Customer Service Fastest Preset: 8B -> 70B -> Gemini visibly across all 3 slots!
+ */
 export function buildFastestPresetConfig(
   existingSlots?: AiSlotConfig[],
   env?: WorkerEnv
@@ -405,32 +535,40 @@ export function buildFastestPresetConfig(
   const prev0 = existingSlots?.[0];
   const prev1 = existingSlots?.[1];
   const prev2 = existingSlots?.[2];
+  const carriedGeminiKey =
+    prev2?.provider === 'gemini' && prev2.apiKey
+      ? prev2.apiKey
+      : prev1?.provider === 'gemini' && prev1.apiKey
+        ? prev1.apiKey
+        : prev0?.provider === 'gemini' && prev0.apiKey
+          ? prev0.apiKey
+          : '';
   const slot0: AiSlotConfig = {
     enabled: true,
     provider: 'workers_ai',
-    model: DEFAULT_WORKERS_AI_PRIMARY_MODEL,
+    model: DEFAULT_WORKERS_AI_8B_MODEL,
     baseUrl: '',
     authHeaderMode: 'bearer',
     customHeaderName: 'X-API-Key',
-    apiKey: prev0?.provider === 'workers_ai' ? '' : prev0?.apiKey || '',
+    apiKey: '',
   };
   const slot1: AiSlotConfig = {
     enabled: true,
-    provider: 'gemini',
-    model: (env?.GEMINI_MODEL || '').trim() || 'gemini-helium',
+    provider: 'workers_ai',
+    model: DEFAULT_WORKERS_AI_70B_MODEL,
     baseUrl: '',
     authHeaderMode: 'bearer',
     customHeaderName: 'X-API-Key',
-    apiKey: prev1?.provider === 'gemini' ? prev1.apiKey : prev0?.provider === 'gemini' ? prev0.apiKey : '',
+    apiKey: '',
   };
   const slot2: AiSlotConfig = {
-    enabled: Boolean(prev2?.enabled && prev2?.apiKey && prev2?.baseUrl),
-    provider: prev2?.provider || 'openai_compatible',
-    model: prev2?.model || DEFAULT_OPENAI_MODEL,
-    baseUrl: prev2?.baseUrl || DEFAULT_OPENAI_BASE_URL,
-    authHeaderMode: prev2?.authHeaderMode || 'bearer',
-    customHeaderName: prev2?.customHeaderName || 'X-API-Key',
-    apiKey: prev2?.apiKey || '',
+    enabled: true,
+    provider: 'gemini',
+    model: (env?.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL,
+    baseUrl: '',
+    authHeaderMode: 'bearer',
+    customHeaderName: 'X-API-Key',
+    apiKey: carriedGeminiKey,
   };
   return {
     provider: slot0.provider,
@@ -542,6 +680,7 @@ function summarizeSingleSlot(
     authHeaderMode: slot.authHeaderMode,
     customHeaderName: slot.customHeaderName,
     hasApiKey: slot.provider === 'workers_ai' ? bindingAvailable : activeKey.length > 0,
+    hasDbKey: slot.provider !== 'workers_ai' && typeof slot.apiKey === 'string' && dbKey.length > 0,
     maskedApiKey: slot.provider === 'workers_ai' ? (bindingAvailable ? 'Edge Binding' : '') : maskSecretKey(activeKey),
     source,
     ...(cooldownRemainingMs > 0 ? { cooldownRemainingSec: Math.ceil(cooldownRemainingMs / 1000) } : {}),
@@ -629,15 +768,38 @@ function parseRawStoredAiConfig(
 }
 
 /**
- * Loads independent Customer Service and Store Manager AI configs with zero-key-loss
- * migration fallback from legacy flat `aiConfig`.
+ * Loads independent Customer Service and Store Manager AI configs with 60s epoch-keyed
+ * isolate caching. Legacy flat `aiConfig` NEVER hijacks dual-pipeline configs once
+ * `aiConfigCustomerService` or `aiConfigStoreManager` is configured.
  */
-export async function loadStoredDualAiConfigs(env: WorkerEnv): Promise<{
+export async function loadStoredDualAiConfigs(
+  env: WorkerEnv,
+  options?: { bypassCache?: boolean }
+): Promise<{
   customerService: StoredAiProviderConfig | null;
   storeManager: StoredAiProviderConfig | null;
   legacy: StoredAiProviderConfig | null;
 }> {
+  const nowMs = Date.now();
+  if (
+    !options?.bypassCache &&
+    aiConfigCacheEntry &&
+    aiConfigCacheEntry.epoch === aiConfigCacheEpoch &&
+    nowMs < aiConfigCacheEntry.expiresAtMs
+  ) {
+    return aiConfigCacheEntry.data;
+  }
+
+  if (!(env.SUPABASE_URL || '').trim() || !(env.SUPABASE_SERVICE_ROLE_KEY || '').trim()) {
+    return {
+      customerService: mockPreviewCustomerServiceConfig,
+      storeManager: mockPreviewStoreManagerConfig,
+      legacy: null,
+    };
+  }
+
   try {
+    const requestEpoch = aiConfigCacheEpoch;
     const row = await supabaseRestGetOne('site_settings', 'key=eq.admin_integrations', env);
     const val = row?.value as Record<string, unknown> | undefined;
     const legacyRaw = val?.aiConfig;
@@ -645,13 +807,22 @@ export async function loadStoredDualAiConfigs(env: WorkerEnv): Promise<{
     const smRaw = val?.aiConfigStoreManager;
 
     const legacy = parseRawStoredAiConfig(legacyRaw, env, 'customer_service');
+    const hasDualConfigs = Boolean(csRaw && typeof csRaw === 'object') || Boolean(smRaw && typeof smRaw === 'object');
     const customerService =
-      parseRawStoredAiConfig(csRaw, env, 'customer_service') || legacy;
+      parseRawStoredAiConfig(csRaw, env, 'customer_service') || (hasDualConfigs ? null : legacy);
     const storeManager =
       parseRawStoredAiConfig(smRaw, env, 'store_manager') ||
-      parseRawStoredAiConfig(legacyRaw, env, 'store_manager');
+      (hasDualConfigs ? null : parseRawStoredAiConfig(legacyRaw, env, 'store_manager'));
 
-    return { customerService, storeManager, legacy };
+    const resolved = { customerService, storeManager, legacy };
+    if (requestEpoch === aiConfigCacheEpoch) {
+      aiConfigCacheEntry = {
+        epoch: requestEpoch,
+        expiresAtMs: Date.now() + AI_CONFIG_CACHE_TTL_MS,
+        data: resolved,
+      };
+    }
+    return resolved;
   } catch {
     return { customerService: null, storeManager: null, legacy: null };
   }
@@ -662,11 +833,161 @@ export async function loadStoredAiConfig(env: WorkerEnv): Promise<StoredAiProvid
   return dual.customerService;
 }
 
+export function extractGeminiFinishReason(data: Record<string, unknown> | null): string | undefined {
+  if (!data || !Array.isArray(data.candidates) || data.candidates.length === 0) return undefined;
+  const first = data.candidates[0] as Record<string, unknown> | undefined;
+  if (!first || typeof first !== 'object') return undefined;
+  const reason = first.finishReason ?? first.finish_reason;
+  return typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
+}
+
+export function extractGeminiResponseText(data: Record<string, unknown> | null): string {
+  if (!data || !Array.isArray(data.candidates)) return '';
+  for (const cand of data.candidates) {
+    if (!cand || typeof cand !== 'object') continue;
+    const candObj = cand as {
+      content?: { parts?: Array<{ text?: unknown; thought?: unknown }> };
+      text?: unknown;
+    };
+    const parts = Array.isArray(candObj.content?.parts) ? candObj.content!.parts : [];
+    const nonThought = parts
+      .filter((p) => p && !p.thought && typeof p.text === 'string')
+      .map((p) => String(p.text || ''))
+      .join('')
+      .trim();
+    if (nonThought) return nonThought;
+
+    const anyPartText = parts
+      .filter((p) => p && typeof p.text === 'string')
+      .map((p) => String(p.text || ''))
+      .join('')
+      .trim();
+    if (anyPartText) return anyPartText;
+
+    if (typeof candObj.text === 'string' && candObj.text.trim()) {
+      return candObj.text.trim();
+    }
+  }
+  return '';
+}
+
+/**
+ * Deterministically repairs truncated LLM JSON outputs (closed & unclosed ```json fences,
+ * dangling trailing escape characters, unclosed strings, dangling keys/commas, and LIFO brackets).
+ */
+export function repairTruncatedJson(raw: string): string {
+  let text = (raw || '').trim();
+  if (!text) return '';
+
+  // Strip closed or unclosed markdown code fences
+  const closedFence = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  if (closedFence) {
+    text = closedFence[1].trim();
+  } else {
+    text = text.replace(/^```(?:json)?\s*/i, '').replace(/```+$/g, '').trim();
+  }
+
+  const startIdx = text.search(/[{[]/);
+  if (startIdx === -1) return '';
+  text = text.slice(startIdx);
+
+  // Fast check if already valid
+  try {
+    JSON.parse(text);
+    return text;
+  } catch {
+    // Continue surgical repair
+  }
+
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      stack.push('}');
+    } else if (ch === '[') {
+      stack.push(']');
+    } else if (ch === '}' || ch === ']') {
+      if (stack.length > 0 && stack[stack.length - 1] === ch) {
+        stack.pop();
+      }
+    }
+  }
+
+  // Strip odd trailing backslash inside unclosed string before closing quote
+  if (inString) {
+    if (escaped && text.endsWith('\\')) {
+      text = text.slice(0, -1);
+    }
+    text += '"';
+  }
+
+  // Strip incomplete trailing JSON primitives (e.g., `tru`, `fals`, `nul`, `45.`, `1e+`, `-`) without touching valid `true`/`false`/`null`
+  text = text
+    .replace(/(:\s*)(-?(?:\d+\.\d*|\d+))[eE][+-]?\s*$/s, '$1$2')
+    .replace(/(:\s*-?\d+)\.\s*$/s, '$1')
+    .replace(/:\s*(?:tru|tr|t|fals|fal|fa|f|nul|nu|n|-)\s*$/s, ': null')
+    .replace(/([\[,]\s*)(-?(?:\d+\.\d*|\d+))[eE][+-]?\s*$/s, '$1$2')
+    .replace(/([\[,]\s*-?\d+)\.\s*$/s, '$1')
+    .replace(/([\[,]\s*)(?:tru|tr|t|fals|fal|fa|f|nul|nu|n|-)\s*$/s, '$1');
+
+  // Strip dangling colon-only keys or trailing commas inside objects/arrays
+  text = text
+    .replace(/,\s*"[^"]*"\s*:\s*$/s, '')
+    .replace(/{\s*"[^"]*"\s*:\s*$/s, '{')
+    .replace(/,\s*"[^"]*"\s*$/s, '')
+    .replace(/:\s*$/s, ': null')
+    .replace(/,\s*$/s, '');
+
+  // Recount unclosed brackets cleanly after stripping trailing tokens
+  const cleanStack: string[] = [];
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') cleanStack.push('}');
+    else if (ch === '[') cleanStack.push(']');
+    else if (ch === '}' || ch === ']') {
+      if (cleanStack.length > 0 && cleanStack[cleanStack.length - 1] === ch) {
+        cleanStack.pop();
+      }
+    }
+  }
+
+  while (cleanStack.length > 0) {
+    text = text.replace(/,\s*$/s, '') + cleanStack.pop()!;
+  }
+
+  return text;
+}
+
 export function extractJsonObject(raw: string): Record<string, unknown> | null {
   const trimmed = (raw || '').trim();
   if (!trimmed) return null;
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const candidate = fenced ? fenced[1].trim() : trimmed.replace(/^```(?:json)?\s*/i, '').trim();
   try {
     const parsed = JSON.parse(candidate);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -686,6 +1007,22 @@ export function extractJsonObject(raw: string): Record<string, unknown> | null {
     } catch {
       return null;
     }
+  }
+  return null;
+}
+
+export function parseAgentJsonPayload(raw: string): Record<string, unknown> | null {
+  const direct = extractJsonObject(raw);
+  if (direct) return direct;
+  const repaired = repairTruncatedJson(raw);
+  if (!repaired) return null;
+  try {
+    const parsed = JSON.parse(repaired);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return extractJsonObject(repaired);
   }
   return null;
 }
@@ -731,19 +1068,42 @@ function isGeminiRetryableStatus(status?: number, errText?: string): boolean {
   );
 }
 
+function runPromiseWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
  * Native Cloudflare Workers AI binding execution (10k free Neurons/day).
- * Automatically falls back from llama-3.3-70b-instruct-fp8-fast to llama-3.1-8b-instruct-fast.
- * Skips immediately (<1ms) for vision/image prompts so failover jumps straight to Gemini.
+ * - Disables slow FSM JSON grammar (`useJsonMode: false`)
+ * - Passes `disableInternalFallback: true` when multi-slot Workers AI is configured (zero duplicate 70B)
+ * - Enforces slot timeout caps and detects 429 daily Neuron quota exhaustion cleanly
  */
-async function callWorkersAi(params: {
+export async function callWorkersAi(params: {
   prompt: string;
   systemInstruction?: string;
   model?: string;
   env: WorkerEnv;
   hasImage?: boolean;
   maxTokens?: number;
-}): Promise<{ ok: boolean; text?: string; error?: string; model: string; skipped?: boolean }> {
+  timeoutMs?: number;
+  disableInternalFallback?: boolean;
+  useJsonMode?: boolean;
+}): Promise<{ ok: boolean; status?: number; text?: string; error?: string; model: string; skipped?: boolean }> {
   const primaryModel = (params.model || '').trim() || DEFAULT_WORKERS_AI_PRIMARY_MODEL;
   if (params.hasImage) {
     return {
@@ -762,10 +1122,15 @@ async function callWorkersAi(params: {
     };
   }
 
-  const modelsToTry =
+  const useJsonMode = params.useJsonMode ?? false;
+  const fallbackSibling =
     primaryModel === DEFAULT_WORKERS_AI_FALLBACK_MODEL
+      ? DEFAULT_WORKERS_AI_PRIMARY_MODEL
+      : DEFAULT_WORKERS_AI_FALLBACK_MODEL;
+  const modelsToTry =
+    params.disableInternalFallback || primaryModel === fallbackSibling
       ? [primaryModel]
-      : [primaryModel, DEFAULT_WORKERS_AI_FALLBACK_MODEL];
+      : [primaryModel, fallbackSibling];
 
   const messages = [
     ...(params.systemInstruction ? [{ role: 'system', content: params.systemInstruction }] : []),
@@ -773,13 +1138,23 @@ async function callWorkersAi(params: {
   ];
 
   let lastError = 'Workers AI failed.';
+  let lastStatus: number | undefined;
   for (const m of modelsToTry) {
     try {
-      const output = (await params.env.AI!.run(m, {
+      const payload: Record<string, unknown> = {
         messages,
         max_tokens: params.maxTokens ?? 700,
         temperature: 0.2,
-      })) as { response?: unknown; text?: unknown; choices?: Array<{ message?: { content?: unknown } }> } | null;
+      };
+      if (useJsonMode) {
+        payload.response_format = { type: 'json_object' };
+      }
+      const aiPromise = params.env.AI!.run(m, payload);
+      const output = (await runPromiseWithTimeout(
+        aiPromise,
+        params.timeoutMs ?? 8000,
+        `Workers AI (${m})`
+      )) as { response?: unknown; text?: unknown; choices?: Array<{ message?: { content?: unknown } }> } | null;
 
       const text =
         (typeof output?.response === 'string' && output.response.trim()) ||
@@ -792,11 +1167,21 @@ async function callWorkersAi(params: {
       }
       lastError = `Workers AI model ${m} returned an empty reply.`;
     } catch (err) {
-      lastError = toReadableErrorMessage(err, `Workers AI model ${m} failed.`);
+      const errStatus =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? ((err as { status: number }).status)
+          : undefined;
+      const errMsg = toReadableErrorMessage(err, `Workers AI model ${m} failed.`);
+      lastStatus = errStatus ?? (isQuotaOrRateLimitError(undefined, errMsg) ? 429 : undefined);
+      lastError = errMsg;
+      if (isQuotaOrRateLimitError(lastStatus, lastError)) {
+        recordWorkersAiQuotaExhausted();
+        return { ok: false, status: 429, model: m, error: lastError };
+      }
     }
   }
 
-  return { ok: false, model: primaryModel, error: lastError };
+  return { ok: false, ...(lastStatus ? { status: lastStatus } : {}), model: primaryModel, error: lastError };
 }
 
 export async function callConfiguredAiText(params: {
@@ -811,6 +1196,8 @@ export async function callConfiguredAiText(params: {
   maxOutputTokens?: number;
   imageInline?: { mimeType: string; data: string };
   hasImage?: boolean;
+  disableInternalFallback?: boolean;
+  isConnectivityTest?: boolean;
 }): Promise<{
   ok: boolean;
   text?: string;
@@ -818,6 +1205,7 @@ export async function callConfiguredAiText(params: {
   error?: string;
   provider: AiProviderType;
   model: string;
+  finishReason?: string;
   skipped?: boolean;
 }> {
   const provider = params.config.provider;
@@ -831,6 +1219,9 @@ export async function callConfiguredAiText(params: {
       env: params.env,
       hasImage,
       maxTokens: params.maxOutputTokens,
+      timeoutMs: params.timeoutMs ?? params.externalTimeoutMs ?? 8000,
+      disableInternalFallback: params.disableInternalFallback,
+      useJsonMode: false,
     });
     return { ...res, provider: 'workers_ai' };
   }
@@ -878,6 +1269,12 @@ export async function callConfiguredAiText(params: {
         const generationConfig: Record<string, unknown> = {};
         if (params.maxOutputTokens) generationConfig.maxOutputTokens = params.maxOutputTokens;
         if (params.responseFormatJson) generationConfig.responseMimeType = 'application/json';
+        // Drop thinkingConfig on connectivity ping tests & gemini-3.5-flash-lite
+        const omitThinking =
+          Boolean(params.isConnectivityTest) || /gemini-3\.5-flash-lite/i.test(candidateModel);
+        if (!omitThinking && /gemini-2\.5|gemini-3/i.test(candidateModel)) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
 
         const bodyPayload: Record<string, unknown> = {
           contents: [{ role: 'user', parts }],
@@ -907,16 +1304,20 @@ export async function callConfiguredAiText(params: {
             if (isGeminiRetryableStatus(res.status, lastErr)) continue;
             return { ok: false, status: res.status, provider, model: candidateModel, error: lastErr };
           }
-          const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
-          const first = (candidates[0] || {}) as {
-            content?: { parts?: Array<{ text?: string }> };
-          };
-          const text = first?.content?.parts?.map((p) => p.text || '').join('').trim() || '';
+          const finishReason = extractGeminiFinishReason(data);
+          const text = extractGeminiResponseText(data);
           if (!text) {
             lastErr = `Gemini model ${candidateModel} returned an empty reply.`;
             continue;
           }
-          return { ok: true, status: res.status, provider, model: candidateModel, text };
+          return {
+            ok: true,
+            status: res.status,
+            provider,
+            model: candidateModel,
+            text,
+            ...(finishReason ? { finishReason } : {}),
+          };
         } catch (err) {
           lastErr = isAbortTimeoutError(err)
             ? `AI request timed out after ${Math.round(timeoutMs / 1000)}s.`
@@ -1059,8 +1460,9 @@ export async function callConfiguredAiText(params: {
 
 /**
  * Executes an AI request strictly across Slot 0 (Primary) -> Slot 1 (Failover 1) -> Slot 2 (Failover 2).
- * Enforces independent per-slot cooldown circuit breakers (5m 429 / 60s transient),
- * Store Manager workers_ai exclusion, and hard wall-clock budgets (12s CS / 22s Store Manager).
+ * - Evaluates `isWorkersAiQuotaCooldownActive()` inside the loop for 0ms 429 bypass across Workers AI slots
+ * - Disables duplicate internal 70B fallback when multiple Workers AI slots are enabled
+ * - Enforces fair 6000ms (8B) / 8000ms (70B) slot caps inside the 22s total wall-clock budget
  */
 export async function executeWithAiFailover(params: {
   prompt: string;
@@ -1077,9 +1479,12 @@ export async function executeWithAiFailover(params: {
   imageInline?: { mimeType: string; data: string };
   hasImage?: boolean;
   requireJsonObject?: boolean;
+  isConnectivityTest?: boolean;
 }): Promise<AiExecutionResult> {
   const target: AiPipelineTarget = params.target || 'customer_service';
   const slots = normalizeAiConfigSlots(params.config || null, params.env, target);
+  const enabledSlots = slots.filter((s) => s.enabled && isProviderAllowedForTarget(s.provider, target));
+  const workersAiSlotCount = enabledSlots.filter((s) => s.provider === 'workers_ai').length;
   const attempts: AiExecutionResult['attempts'] = [];
   let firstAttemptedNonSkipped = -1;
 
@@ -1123,6 +1528,19 @@ export async function executeWithAiFailover(params: {
     }
 
     if (!params.bypassCircuitBreaker) {
+      if (slot.provider === 'workers_ai' && isWorkersAiQuotaCooldownActive()) {
+        attempts.push({
+          slotIndex: i,
+          slotLabel,
+          provider: slot.provider,
+          model: slot.model,
+          ok: false,
+          latencyMs: 0,
+          skipped: true,
+          error: 'Workers AI daily quota cooldown active (0ms bypass).',
+        });
+        continue;
+      }
       const remCooldownMs = getSlotCooldownRemainingMs(target, i);
       if (remCooldownMs > 0) {
         attempts.push({
@@ -1141,6 +1559,17 @@ export async function executeWithAiFailover(params: {
 
     let slotGeminiTimeout = params.geminiTimeoutMs;
     let slotExternalTimeout = params.externalTimeoutMs;
+    let slotSpecificTimeout: number | undefined;
+    if (enabledSlots.length >= 3 && slot.provider === 'workers_ai') {
+      if (i === 0) {
+        slotSpecificTimeout = params.isConnectivityTest
+          ? AI_SLOT0_8B_PING_TIMEOUT_MS
+          : AI_SLOT0_8B_TIMEOUT_MS;
+      } else if (i === 1) {
+        slotSpecificTimeout = AI_SLOT1_70B_TIMEOUT_MS;
+      }
+    }
+
     if (deadlineMs !== undefined) {
       const remainingMs = deadlineMs - Date.now();
       if (remainingMs <= 400) {
@@ -1159,6 +1588,7 @@ export async function executeWithAiFailover(params: {
       const capped = Math.max(1000, remainingMs);
       slotGeminiTimeout = slotGeminiTimeout ? Math.min(slotGeminiTimeout, capped) : capped;
       slotExternalTimeout = slotExternalTimeout ? Math.min(slotExternalTimeout, capped) : capped;
+      slotSpecificTimeout = slotSpecificTimeout ? Math.min(slotSpecificTimeout, capped) : capped;
     }
 
     const started = Date.now();
@@ -1167,12 +1597,15 @@ export async function executeWithAiFailover(params: {
       systemInstruction: params.systemInstruction,
       config: slot,
       env: params.env,
+      timeoutMs: slot.provider === 'workers_ai' ? slotSpecificTimeout : undefined,
       geminiTimeoutMs: slotGeminiTimeout,
       externalTimeoutMs: slotExternalTimeout,
       responseFormatJson: params.responseFormatJson,
       maxOutputTokens: params.maxOutputTokens,
       imageInline: params.imageInline,
       hasImage: params.hasImage,
+      disableInternalFallback: workersAiSlotCount > 1,
+      isConnectivityTest: params.isConnectivityTest,
     });
     const latencyMs = Date.now() - started;
 
@@ -1181,7 +1614,7 @@ export async function executeWithAiFailover(params: {
     }
 
     if (res.ok && res.text) {
-      if (params.requireJsonObject && !extractJsonObject(res.text)) {
+      if (params.requireJsonObject && !parseAgentJsonPayload(res.text)) {
         const parseErr = `${slotLabel} (${res.provider}) returned non-JSON output.`;
         attempts.push({
           slotIndex: i,
@@ -1218,7 +1651,7 @@ export async function executeWithAiFailover(params: {
     }
 
     if (!res.skipped) {
-      recordSlotFailure(target, i, res.status, res.error);
+      recordSlotFailure(target, i, res.status, res.error, slot.provider);
     }
 
     attempts.push({
@@ -1270,8 +1703,10 @@ export async function testAiProviderConnection(
     prompt: 'Reply with exactly: OK',
     config,
     env,
-    timeoutMs: 25000,
+    timeoutMs: config.provider === 'workers_ai' ? AI_SLOT0_8B_PING_TIMEOUT_MS : 25000,
     maxOutputTokens: 80,
+    isConnectivityTest: true,
+    disableInternalFallback: true,
   });
   const latencyMs = Date.now() - started;
   if (!result.ok) {

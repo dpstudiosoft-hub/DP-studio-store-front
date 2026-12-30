@@ -1,19 +1,29 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  ArrowUpRight,
   Check,
   ChevronDown,
   Download,
   Mail,
   MapPin,
+  Minus,
   PackageCheck,
   Phone,
+  Plus,
   RotateCcw,
   Search,
   Truck,
 } from 'lucide-react';
 import {
+  findBestVariantForColor,
   formatBDT,
+  getImagesForProductColor,
+  getProductColorOptions,
+  getVariantsForColor,
+  isColorInStock,
+  isValidPublicHttpUrl,
   resolveColorHex,
+  type Category,
   type Language,
   type OrderTrackingSummary,
   type Product,
@@ -32,6 +42,7 @@ import { MediaImage } from './MediaImage';
 import { SectionReveal } from './MotionPrimitives';
 import { OrderStatusTimeline } from './OrderStatusTimeline';
 import { AboutShowcasePage } from './AboutShowcasePage';
+import { OfferCarousel25D } from './OfferCarousel25D';
 import { getBdPhoneErrorMessage, normalizeBdPhone } from '../lib/phone';
 import {
   getTurnstileClientConfig,
@@ -42,33 +53,348 @@ import {
 interface PromoLandingViewProps {
   promoPages: PromoPage[];
   products: Product[];
+  categories?: Category[];
+  wishlistIds?: string[];
+  onToggleWishlist?: (productId: string) => void;
   lang: Language;
-  onOrderPromoProduct: (product: Product, promoPageId?: string) => void;
+  onOrderPromoProduct: (
+    product: Product,
+    promoPageId?: string,
+    variantId?: string,
+    quantity?: number,
+    selectedColor?: string
+  ) => void;
+  onAddOfferToCart?: (
+    product: Product,
+    variantId: string,
+    quantity: number,
+    buyNow?: boolean,
+    selectedColor?: string
+  ) => void;
+  onOpenPromoDetails?: (product: Product, offerPriceBDT: number, selectedColor?: string) => void;
+}
+
+function PromoCampaignCard({
+  promo,
+  linkedProduct,
+  lang,
+  onOrderPromoProduct,
+  onOpenPromoDetails,
+}: {
+  promo: PromoPage;
+  linkedProduct?: Product;
+  lang: Language;
+  onOrderPromoProduct: PromoLandingViewProps['onOrderPromoProduct'];
+  onOpenPromoDetails?: PromoLandingViewProps['onOpenPromoDetails'];
+}) {
+  const colorOptions = linkedProduct ? getProductColorOptions(linkedProduct) : [];
+  const [selectedColor, setSelectedColor] = useState<string>(() => {
+    if (!linkedProduct || colorOptions.length === 0) return '';
+    const firstInStock = colorOptions.find((opt) => isColorInStock(linkedProduct, opt.name));
+    return firstInStock?.name || colorOptions[0].name;
+  });
+
+  const visibleVariants = linkedProduct
+    ? selectedColor
+      ? getVariantsForColor(linkedProduct, selectedColor)
+      : linkedProduct.variants
+    : [];
+
+  const [selectedVariantId, setSelectedVariantId] = useState<string>(() => {
+    if (!linkedProduct) return '';
+    const best = selectedColor
+      ? findBestVariantForColor(linkedProduct, selectedColor)
+      : linkedProduct.variants.find((v) => v.stock > 0) || linkedProduct.variants[0];
+    return best?.id || '';
+  });
+
+  const [quantity, setQuantity] = useState<number>(1);
+
+  const activeVariant =
+    visibleVariants.find((v) => v.id === selectedVariantId) ||
+    visibleVariants.find((v) => v.stock > 0) ||
+    visibleVariants[0] ||
+    linkedProduct?.variants[0];
+
+  const stockCount = activeVariant?.stock ?? 0;
+  const variantDelta = activeVariant?.priceDeltaBDT || 0;
+  const effectiveOfferPrice = promo.offerPriceBDT + variantDelta;
+  const regularPrice = linkedProduct ? linkedProduct.priceBDT + variantDelta : 0;
+  const discountPercent =
+    regularPrice > effectiveOfferPrice
+      ? Math.round(((regularPrice - effectiveOfferPrice) / regularPrice) * 100)
+      : 0;
+
+  const colorImages =
+    linkedProduct && selectedColor ? getImagesForProductColor(linkedProduct, selectedColor) : [];
+  const heroSrc = colorImages[0] || promo.heroImageUrl || linkedProduct?.images[0] || '';
+  const benefits = lang === 'bn' ? promo.benefitsBn : promo.benefitsEn;
+
+  const handleSelectColor = (colorName: string) => {
+    setSelectedColor(colorName);
+    setQuantity(1);
+    if (linkedProduct) {
+      const next = findBestVariantForColor(linkedProduct, colorName);
+      setSelectedVariantId(next?.id || '');
+    }
+  };
+
+  return (
+    <SectionReveal>
+      <section className="grid grid-cols-1 lg:grid-cols-12 items-stretch atelier-panel overflow-hidden atelier-card-shadow">
+        <div className="lg:col-span-6 relative">
+          <MediaImage
+            key={heroSrc}
+            src={heroSrc}
+            alt={lang === 'bn' ? promo.titleBn : promo.titleEn}
+            aspectClass="aspect-[4/5] lg:aspect-auto lg:h-full"
+            surface="ivory"
+            zoomOnHover
+          />
+        </div>
+        <div className="lg:col-span-6 p-6 sm:p-9 lg:p-11 flex flex-col justify-between gap-7">
+          <div className="space-y-5">
+            <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
+              <span>{lang === 'bn' ? promo.eyebrowBn : promo.eyebrowEn}</span>
+              <span className="h-px w-8 bg-dp-accent" aria-hidden="true" />
+            </div>
+
+            <h2 className="font-display text-2xl sm:text-3xl md:text-4xl font-semibold text-dp-ink leading-[1.18]">
+              {lang === 'bn' ? promo.titleBn : promo.titleEn}
+            </h2>
+
+            <p className="text-sm text-dp-ink-soft leading-relaxed">
+              {lang === 'bn' ? promo.subtitleBn : promo.subtitleEn}
+            </p>
+
+            <div className="flex flex-wrap items-baseline gap-3 pt-1">
+              <span className="font-mono-num text-2xl sm:text-3xl font-semibold text-dp-ink">
+                {formatBDT(effectiveOfferPrice, lang)}
+              </span>
+              {regularPrice > effectiveOfferPrice && (
+                <>
+                  <span className="font-mono-num text-sm text-dp-ink-soft line-through">
+                    {formatBDT(regularPrice, lang)}
+                  </span>
+                  {discountPercent > 0 && (
+                    <span className="font-mono-num text-xs font-semibold px-2 py-0.5 rounded bg-dp-accent/16 text-dp-accent-deep">
+                      -{discountPercent}%
+                    </span>
+                  )}
+                </>
+              )}
+              {linkedProduct && (
+                <span
+                  className={`ml-auto text-xs font-semibold whitespace-nowrap ${
+                    stockCount > 0 ? 'text-dp-accent-deep' : 'text-red-700'
+                  }`}
+                >
+                  {stockCount > 0
+                    ? lang === 'bn'
+                      ? `স্টক: ${stockCount}`
+                      : `${stockCount} in stock`
+                    : t(lang, 'outOfStock')}
+                </span>
+              )}
+            </div>
+
+            {linkedProduct && colorOptions.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-dp-ink/10">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-dp-ink-soft">{t(lang, 'selectColor')}</span>
+                  <span className="text-dp-ink font-medium">{selectedColor}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {colorOptions.map((opt) => {
+                    const active = opt.name.toLowerCase() === selectedColor.toLowerCase();
+                    const inStock = isColorInStock(linkedProduct, opt.name);
+                    return (
+                      <button
+                        key={opt.name}
+                        type="button"
+                        onClick={() => handleSelectColor(opt.name)}
+                        aria-label={`Select color ${opt.name}`}
+                        aria-pressed={active}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-colors ${
+                          active
+                            ? 'border-dp-accent bg-dp-accent/12 text-dp-ink font-semibold'
+                            : 'border-dp-ink/15 bg-dp-paper-elevated text-dp-ink-soft hover:border-dp-accent'
+                        } ${!inStock ? 'opacity-50' : ''}`}
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-dp-ink/25 shrink-0"
+                          style={{ backgroundColor: opt.hex }}
+                        />
+                        <span>{lang === 'bn' && opt.nameBn ? opt.nameBn : opt.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {linkedProduct && visibleVariants.length > 0 && (
+              <div className="space-y-2">
+                <span className="block text-xs font-medium text-dp-ink-soft">
+                  {lang === 'bn' ? 'ভ্যারিয়েন্ট নির্বাচন করুন' : 'Select Variant'}
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {visibleVariants.map((variant) => {
+                    const active = activeVariant?.id === variant.id;
+                    const disabled = variant.stock <= 0;
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          setSelectedVariantId(variant.id);
+                          setQuantity(1);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                          active
+                            ? 'border-dp-ink bg-dp-ink text-dp-on-dark'
+                            : 'border-dp-ink/15 bg-dp-paper-elevated text-dp-ink hover:border-dp-accent'
+                        }`}
+                      >
+                        {lang === 'bn' ? variant.labelBn : variant.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {benefits.length > 0 && (
+              <ul className="space-y-2.5 pt-2 border-t border-dp-ink/10">
+                {benefits.map((b, i) => (
+                  <li key={i} className="flex items-start gap-2.5 text-sm text-dp-ink">
+                    <Check className="w-4 h-4 text-dp-accent-deep shrink-0 mt-0.5" />
+                    <span>{b}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {linkedProduct && (
+            <div className="pt-5 border-t border-dp-ink/10 space-y-3">
+              {(promo.promoVideoCaptionBn || promo.promoVideoCaptionEn) && (
+                <p className="text-xs text-dp-ink-soft">
+                  {lang === 'bn' ? promo.promoVideoCaptionBn : promo.promoVideoCaptionEn}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center rounded-lg border border-dp-ink/18 bg-dp-paper-elevated">
+                  <button
+                    type="button"
+                    aria-label="Decrease quantity"
+                    disabled={quantity <= 1}
+                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                    className="w-9 h-9 inline-flex items-center justify-center text-dp-ink disabled:opacity-40"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="w-8 text-center font-mono-num text-xs font-semibold text-dp-ink">
+                    {quantity}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    disabled={stockCount > 0 ? quantity >= stockCount : true}
+                    onClick={() => setQuantity((q) => Math.min(Math.max(1, stockCount), q + 1))}
+                    className="w-9 h-9 inline-flex items-center justify-center text-dp-ink disabled:opacity-40"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={stockCount <= 0 || !activeVariant}
+                  onClick={() =>
+                    onOrderPromoProduct(
+                      {
+                        ...linkedProduct,
+                        priceBDT: promo.offerPriceBDT,
+                      },
+                      promo.id,
+                      activeVariant?.id,
+                      quantity,
+                      selectedColor || undefined
+                    )
+                  }
+                  className="atelier-btn-primary flex-1 min-w-[140px] h-10 px-5 text-xs font-semibold whitespace-nowrap disabled:opacity-45"
+                >
+                  {t(lang, 'buyNow')}
+                </button>
+
+                {onOpenPromoDetails && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenPromoDetails(linkedProduct, promo.offerPriceBDT, selectedColor || undefined)
+                    }
+                    className="atelier-btn-secondary h-10 px-4 text-xs font-semibold whitespace-nowrap"
+                  >
+                    {lang === 'bn' ? 'বিস্তারিত দেখুন' : 'View Details'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </SectionReveal>
+  );
 }
 
 export function PromoLandingView({
   promoPages,
   products,
+  categories = [],
+  wishlistIds = [],
+  onToggleWishlist,
   lang,
   onOrderPromoProduct,
+  onAddOfferToCart,
+  onOpenPromoDetails,
 }: PromoLandingViewProps) {
-  if (promoPages.length === 0) {
+  const offerProducts = products.filter((p) => p.isActive !== false && p.inOfferPage);
+  const categoryMap = new Map(categories.map((c) => [c.id, c]));
+
+  // Group inOfferPage products by subcategory/collection (single-category DP Fashion adaptation)
+  const groupedOffers = new Map<string, { labelEn: string; labelBn: string; items: Product[] }>();
+  for (const prod of offerProducts) {
+    const groupCat =
+      (prod.subcategoryId && categoryMap.get(prod.subcategoryId)) ||
+      categoryMap.get(prod.categoryId);
+    const key = groupCat?.id || 'featured-offers';
+    const labelEn = groupCat?.nameEn || 'Featured Three-Piece Offers';
+    const labelBn = groupCat?.nameBn || 'বিশেষ থ্রি-পিস অফার';
+    const existing = groupedOffers.get(key);
+    if (existing) existing.items.push(prod);
+    else groupedOffers.set(key, { labelEn, labelBn, items: [prod] });
+  }
+  const offerGroups = Array.from(groupedOffers.entries());
+
+  if (promoPages.length === 0 && offerProducts.length === 0) {
     return (
-      <div className="max-w-4xl mx-auto px-6 py-24 text-center space-y-3">
+      <div className="max-w-4xl mx-auto px-6 py-24 pb-28 sm:pb-24 text-center space-y-3">
         <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
           {lang === 'bn' ? 'প্রমোশনাল কালেকশন' : 'Curated Campaigns'}
         </div>
         <p className="text-sm text-dp-ink-soft">
           {lang === 'bn'
-            ? 'বর্তমানে কোনো সক্রিয় প্রমোশনাল ক্যাম্পেইন নেই।'
-            : 'No active promotional landing pages published right now.'}
+            ? 'বর্তমানে কোনো সক্রিয় প্রমোশনাল ক্যাম্পেইন বা অফার নেই।'
+            : 'No active promotional landing pages or offer items published right now.'}
         </p>
       </div>
     );
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-6 py-14 space-y-12">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-12 sm:pt-14 pb-28 sm:pb-16 space-y-12">
       <SectionReveal className="space-y-3 border-b border-dp-ink/12 pb-6">
         <div className="text-[11px] uppercase tracking-[0.22em] text-dp-accent-deep font-sans-ui font-semibold">
           {lang === 'bn' ? 'বিশেষ রিটেইল অফার' : 'Seasonal Spotlight'}
@@ -78,102 +404,56 @@ export function PromoLandingView({
         </h1>
       </SectionReveal>
 
-      <div className="space-y-12">
-        {promoPages.map((promo) => {
-          const linkedProduct = products.find((p) => p.id === promo.productId) || products[0];
-          const benefits = lang === 'bn' ? promo.benefitsBn : promo.benefitsEn;
-          const discountPercent =
-            linkedProduct && linkedProduct.priceBDT > promo.offerPriceBDT
-              ? Math.round(
-                  ((linkedProduct.priceBDT - promo.offerPriceBDT) / linkedProduct.priceBDT) * 100
-                )
-              : 0;
+      {/* Active Funnel Campaigns First */}
+      {promoPages.length > 0 && (
+        <div className="space-y-12">
+          {promoPages.map((promo) => (
+            <PromoCampaignCard
+              key={promo.id}
+              promo={promo}
+              linkedProduct={products.find((p) => p.id === promo.productId) || products[0]}
+              lang={lang}
+              onOrderPromoProduct={onOrderPromoProduct}
+              onOpenPromoDetails={onOpenPromoDetails}
+            />
+          ))}
+        </div>
+      )}
 
-          return (
-            <SectionReveal key={promo.id}>
-              <section className="grid grid-cols-1 lg:grid-cols-12 items-stretch atelier-panel overflow-hidden atelier-card-shadow">
-                <div className="lg:col-span-6 relative">
-                  <MediaImage
-                    src={promo.heroImageUrl}
-                    alt={lang === 'bn' ? promo.titleBn : promo.titleEn}
-                    aspectClass="aspect-[4/3] lg:h-full"
-                    surface="ivory"
-                    zoomOnHover
-                  />
-                </div>
-                <div className="lg:col-span-6 p-7 sm:p-10 lg:p-12 flex flex-col justify-between gap-8">
-                  <div className="space-y-5">
-                    <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
-                      <span>{lang === 'bn' ? promo.eyebrowBn : promo.eyebrowEn}</span>
-                      <span className="h-px w-8 bg-dp-accent" aria-hidden="true" />
-                    </div>
-
-                    <h2 className="font-display text-3xl md:text-4xl font-semibold text-dp-ink leading-[1.15]">
-                      {lang === 'bn' ? promo.titleBn : promo.titleEn}
-                    </h2>
-
-                    <p className="text-sm text-dp-ink-soft leading-relaxed">
-                      {lang === 'bn' ? promo.subtitleBn : promo.subtitleEn}
-                    </p>
-
-                    <div className="flex flex-wrap items-baseline gap-3 pt-1">
-                      <span className="font-mono-num text-2xl sm:text-3xl font-semibold text-dp-ink">
-                        {formatBDT(promo.offerPriceBDT, lang)}
-                      </span>
-                      {linkedProduct && linkedProduct.priceBDT > promo.offerPriceBDT && (
-                        <>
-                          <span className="font-mono-num text-sm text-dp-ink-soft line-through">
-                            {formatBDT(linkedProduct.priceBDT, lang)}
-                          </span>
-                          {discountPercent > 0 && (
-                            <span className="font-mono-num text-xs font-semibold text-dp-accent-deep">
-                              -{discountPercent}%
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    {benefits.length > 0 && (
-                      <ul className="space-y-3 pt-2 border-t border-dp-ink/10">
-                        {benefits.map((b, i) => (
-                          <li key={i} className="flex items-start gap-3 text-sm text-dp-ink">
-                            <Check className="w-4 h-4 text-dp-accent-deep shrink-0 mt-0.5" />
-                            <span>{b}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-
-                  {linkedProduct && (
-                    <div className="pt-5 border-t border-dp-ink/10 flex flex-wrap items-center justify-between gap-4">
-                      <div className="text-xs text-dp-ink-soft max-w-xs">
-                        {lang === 'bn' ? promo.promoVideoCaptionBn : promo.promoVideoCaptionEn}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOrderPromoProduct(
-                            {
-                              ...linkedProduct,
-                              priceBDT: promo.offerPriceBDT,
-                            },
-                            promo.id
-                          )
-                        }
-                        className="atelier-btn-primary px-7 py-3 text-sm whitespace-nowrap"
-                      >
-                        {t(lang, 'buyNow')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </section>
-            </SectionReveal>
-          );
-        })}
-      </div>
+      {/* Offer Page Products Grouped by Subcategory / Collection in 2.5D Carousels */}
+      {offerGroups.length > 0 && (
+        <div className="space-y-10 pt-2">
+          {offerGroups.map(([groupKey, group]) => (
+            <section key={groupKey} className="space-y-4">
+              <div className="flex items-end justify-between gap-4 border-b border-dp-ink/10 pb-3">
+                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-dp-ink">
+                  {lang === 'bn' ? group.labelBn : group.labelEn}
+                </h2>
+              </div>
+              <OfferCarousel25D
+                products={group.items}
+                categories={categories}
+                lang={lang}
+                wishlistIds={wishlistIds}
+                onToggleWishlist={onToggleWishlist}
+                onOpenDetail={(prod, selectedColor) => {
+                  if (onOpenPromoDetails) {
+                    onOpenPromoDetails(prod, prod.priceBDT, selectedColor);
+                  }
+                }}
+                onAddToCart={(prod, variantId, qty, buyNow, selectedColor) => {
+                  if (onAddOfferToCart) {
+                    onAddOfferToCart(prod, variantId, qty, buyNow, selectedColor);
+                  } else {
+                    onOrderPromoProduct(prod, undefined, variantId, qty, selectedColor);
+                  }
+                }}
+                label={lang === 'bn' ? group.labelBn : group.labelEn}
+              />
+            </section>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -419,6 +699,67 @@ export function StaticInfoPages({ section, cms, lang, customerUid }: StaticInfoP
                     </span>
                   </div>
                 </div>
+                {(() => {
+                  const safeFacebook = isValidPublicHttpUrl(cms.socialLinks?.facebookUrl)
+                    ? cms.socialLinks.facebookUrl.trim()
+                    : '';
+                  const safeInstagram = isValidPublicHttpUrl(cms.socialLinks?.instagramUrl)
+                    ? cms.socialLinks.instagramUrl.trim()
+                    : '';
+                  const safeTiktok = isValidPublicHttpUrl(cms.socialLinks?.tiktokUrl || '')
+                    ? (cms.socialLinks.tiktokUrl || '').trim()
+                    : '';
+                  const waDigits = (cms.socialLinks?.whatsappNumber || '').replace(/[^\d]/g, '');
+                  if (!safeFacebook && !safeInstagram && !safeTiktok && !waDigits) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-dp-ink/10 text-xs font-medium text-dp-ink-soft">
+                      {waDigits && (
+                        <a
+                          href={`https://wa.me/${waDigits}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 hover:text-dp-accent-deep transition-colors"
+                        >
+                          <span>WhatsApp</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      )}
+                      {safeFacebook && (
+                        <a
+                          href={safeFacebook}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 hover:text-dp-accent-deep transition-colors"
+                        >
+                          <span>Facebook</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      )}
+                      {safeInstagram && (
+                        <a
+                          href={safeInstagram}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 hover:text-dp-accent-deep transition-colors"
+                        >
+                          <span>Instagram</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      )}
+                      {safeTiktok && (
+                        <a
+                          href={safeTiktok}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 hover:text-dp-accent-deep transition-colors"
+                        >
+                          <span>TikTok</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <form

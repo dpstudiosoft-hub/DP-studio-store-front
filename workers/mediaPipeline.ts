@@ -9,13 +9,19 @@ import {
 } from './supabaseAuth';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 const MAX_FONT_BYTES = 2 * 1024 * 1024;
 const ALLOWED_FOLDERS = new Set(['products', 'categories', 'site', 'promos', 'fonts']);
 
 export interface ParsedImageSignature {
-  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/avif' | 'image/gif';
   width: number;
   height: number;
+}
+
+export interface ParsedVideoSignature {
+  mimeType: 'video/mp4' | 'video/webm';
+  ext: 'mp4' | 'webm';
 }
 
 export interface ParsedFontSignature {
@@ -63,10 +69,43 @@ export function detectFontSignature(bytes: Uint8Array): ParsedFontSignature | nu
   return null;
 }
 
+export function detectVideoSignature(bytes: Uint8Array): ParsedVideoSignature | null {
+  if (!bytes || bytes.length < 12 || bytes.length > MAX_VIDEO_BYTES) return null;
+  const headText = new TextDecoder('utf-8', { fatal: false })
+    .decode(bytes.subarray(0, Math.min(128, bytes.length)))
+    .trimStart()
+    .toLowerCase();
+  if (
+    headText.startsWith('<svg') ||
+    headText.startsWith('<?xml') ||
+    headText.startsWith('<html') ||
+    headText.includes('<script')
+  ) {
+    return null;
+  }
+  // WebM / EBML: 1A 45 DF A3
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return { mimeType: 'video/webm', ext: 'webm' };
+  }
+  // MP4 / ISO BMFF: 'ftyp' at offset 4
+  if (
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]).toLowerCase();
+    if (!brand.startsWith('avif') && !brand.startsWith('avis')) {
+      return { mimeType: 'video/mp4', ext: 'mp4' };
+    }
+  }
+  return null;
+}
+
 async function ensureStorageBucketExists(
   bucketId: string,
-  isPublic: boolean,
-  env: WorkerEnv
+  env: WorkerEnv,
+  isPublic = false
 ): Promise<boolean> {
   const supabaseBase = (env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -219,6 +258,38 @@ export function detectImageSignatureAndDimensions(
     return null;
   }
 
+  // GIF signature: GIF87a or GIF89a
+  if (
+    bytes.length >= 10 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    const width = bytes[6] | (bytes[7] << 8);
+    const height = bytes[8] | (bytes[9] << 8);
+    if (width > 0 && height > 0) {
+      return { mimeType: 'image/gif', width, height };
+    }
+    return null;
+  }
+
+  // AVIF signature: 'ftyp' + avif/avis brand
+  if (
+    bytes.length >= 12 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]).toLowerCase();
+    if (brand === 'avif' || brand === 'avis') {
+      return { mimeType: 'image/avif', width: 1, height: 1 };
+    }
+  }
+
   return null;
 }
 
@@ -246,7 +317,17 @@ export async function handleAdminMediaUpload(
 
   const rawFolder = String(form.get('folder') || 'products').trim().toLowerCase();
   const folder = ALLOWED_FOLDERS.has(rawFolder) ? rawFolder : 'products';
-  const maxBytes = folder === 'fonts' ? MAX_FONT_BYTES : MAX_IMAGE_BYTES;
+  const fileMimeHint = (fileVal.type || '').toLowerCase();
+  const fileNameLower = (fileVal.name || '').toLowerCase();
+  const isVideoCandidate =
+    folder !== 'fonts' &&
+    (fileMimeHint.startsWith('video/') || fileNameLower.endsWith('.mp4') || fileNameLower.endsWith('.webm'));
+  const maxBytes =
+    folder === 'fonts'
+      ? MAX_FONT_BYTES
+      : isVideoCandidate
+        ? MAX_VIDEO_BYTES
+        : MAX_IMAGE_BYTES;
 
   if (fileVal.size <= 0 || fileVal.size > maxBytes) {
     return Response.json(
@@ -254,7 +335,9 @@ export async function handleAdminMediaUpload(
         error:
           folder === 'fonts'
             ? 'Font file must be between 1 byte and 2 MB.'
-            : 'File must be between 1 byte and 5 MB.',
+            : isVideoCandidate
+              ? 'Video file must be between 1 byte and 15 MB.'
+              : 'File must be between 1 byte and 5 MB.',
       },
       { status: 400 }
     );
@@ -279,19 +362,41 @@ export async function handleAdminMediaUpload(
     }
     mimeType = fontSig.mimeType;
     ext = fontSig.ext;
+  } else if (isVideoCandidate) {
+    const videoSig = detectVideoSignature(bytes);
+    if (!videoSig) {
+      return Response.json(
+        {
+          error:
+            'Invalid or unsupported video file. Only verified MP4 and WebM videos (max 15 MB) are accepted.',
+        },
+        { status: 400 }
+      );
+    }
+    mimeType = videoSig.mimeType;
+    ext = videoSig.ext;
   } else {
     const sig = detectImageSignatureAndDimensions(bytes);
     if (!sig) {
       return Response.json(
         {
           error:
-            'Invalid or spoofed image file. Only verified PNG, JPEG, and WebP images are accepted.',
+            'Invalid or spoofed image file. Only verified PNG, JPEG, WebP, AVIF, and GIF images are accepted.',
         },
         { status: 400 }
       );
     }
     mimeType = sig.mimeType;
-    ext = sig.mimeType === 'image/png' ? 'png' : sig.mimeType === 'image/webp' ? 'webp' : 'jpg';
+    ext =
+      sig.mimeType === 'image/png'
+        ? 'png'
+        : sig.mimeType === 'image/webp'
+          ? 'webp'
+          : sig.mimeType === 'image/avif'
+            ? 'avif'
+            : sig.mimeType === 'image/gif'
+              ? 'gif'
+              : 'jpg';
     width = sig.width;
     height = sig.height;
   }
@@ -326,7 +431,7 @@ export async function handleAdminMediaUpload(
   if (!uploadRes.ok) {
     errText = await uploadRes.text().catch(() => '');
     if (isBucketMissingError(uploadRes.status, errText)) {
-      const created = await ensureStorageBucketExists('fuglu-media', true, env);
+      const created = await ensureStorageBucketExists('fuglu-media', env, true);
       if (created) {
         uploadRes = await attemptUpload();
         if (!uploadRes.ok) {
@@ -509,7 +614,7 @@ export async function uploadPrivatePaymentProof(params: {
   if (!uploadRes.ok) {
     errText = await uploadRes.text().catch(() => '');
     if (isBucketMissingError(uploadRes.status, errText)) {
-      const created = await ensureStorageBucketExists(PAYMENT_PROOF_BUCKET, false, params.env);
+      const created = await ensureStorageBucketExists(PAYMENT_PROOF_BUCKET, params.env, false);
       if (created) {
         uploadRes = await attemptProofUpload();
         if (!uploadRes.ok) {

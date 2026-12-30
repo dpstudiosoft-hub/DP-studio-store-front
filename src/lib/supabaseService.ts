@@ -1,5 +1,6 @@
 import {
-  isCosmeticsCategory,
+  isColorNotApplicable,
+  isOrderRealizedPaidAndDelivered,
   type AdminAccountRecord,
   type AdminOrderAnalyticsReport,
   type AdminRole,
@@ -8,9 +9,12 @@ import {
   type Category,
   type CmsVersionEntry,
   type CustomerPublic,
+  type DailySettlementSummary,
   type EmailLogRecord,
   type Order,
+  type OrderHistoryCounts,
   type OrderStatus,
+  type OrderStatusCounts,
   type OrderTrackingSummary,
   type PagedResult,
   type PaymentMethod,
@@ -137,9 +141,16 @@ function normalizePhoneDigits(raw: string): string {
 }
 
 export async function getActiveBearerToken(): Promise<string | undefined> {
-  if (!supabase?.auth?.getSession) return undefined;
-  const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-  return data.session?.access_token || undefined;
+  if (supabase?.auth?.getSession) {
+    const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    if (data.session?.access_token) return data.session.access_token;
+  }
+  if (shouldUseMockMode()) {
+    const role = getMockSessionRole();
+    if (role === 'admin') return 'mock-admin-token';
+    if (role === 'customer') return 'mock-customer-token';
+  }
+  return undefined;
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -169,7 +180,7 @@ export function reportClientError(message: string, context = 'spa'): void {
         context,
       }),
       keepalive: true,
-    });
+    }).catch(() => undefined);
   } catch {
     // Non-blocking error telemetry
   }
@@ -284,6 +295,11 @@ interface DbOrderRow {
   paid_at?: string | null;
   status: OrderStatus;
   notes?: string | null;
+  delivered_at?: string | null;
+  settled_at?: string | null;
+  returned_at?: string | null;
+  archived_at?: string | null;
+  stock_restored_at?: string | null;
   created_at?: string | null;
 }
 
@@ -306,7 +322,12 @@ function mapCategoryFromRow(row: DbCategoryRow): Category {
 
 function mapProductFromRow(row: DbProductRow, stockMap?: Map<string, number>): Product {
   const variants = Array.isArray(row.variants) ? row.variants : [];
-  const isCosmetics = isCosmeticsCategory(row.category_id);
+  const filteredColors = Array.isArray(row.colors)
+    ? row.colors.filter((c) => !isColorNotApplicable(c))
+    : [];
+  const filteredColorOpts = Array.isArray(row.color_options)
+    ? row.color_options.filter((c) => !isColorNotApplicable(c?.name))
+    : [];
   return {
     id: row.id,
     categoryId: row.category_id,
@@ -322,11 +343,8 @@ function mapProductFromRow(row: DbProductRow, stockMap?: Map<string, number>): P
     seoDescription: row.seo_description || '',
     tags: Array.isArray(row.tags) ? row.tags : [],
     sizes: Array.isArray(row.sizes) ? row.sizes : undefined,
-    colors: !isCosmetics && Array.isArray(row.colors) ? row.colors : undefined,
-    colorOptions:
-      !isCosmetics && Array.isArray(row.color_options) && row.color_options.length > 0
-        ? row.color_options
-        : undefined,
+    colors: filteredColors.length > 0 ? filteredColors : undefined,
+    colorOptions: filteredColorOpts.length > 0 ? filteredColorOpts : undefined,
     sku: row.sku,
     priceBDT: Number(row.price_bdt),
     compareAtPriceBDT:
@@ -417,6 +435,11 @@ function mapOrderFromRow(row: DbOrderRow): Order {
     paidAt: row.paid_at || undefined,
     status: row.status,
     notes: row.notes || undefined,
+    deliveredAt: row.delivered_at || undefined,
+    settledAt: row.settled_at || undefined,
+    returnedAt: row.returned_at || undefined,
+    archivedAt: row.archived_at || undefined,
+    stockRestoredAt: row.stock_restored_at || undefined,
     createdAt: row.created_at || new Date().toISOString(),
   };
 }
@@ -531,7 +554,7 @@ async function fetchAdminRowsViaRest(
       headers: buildSupabaseClientHeaders(anonKey, bearerToken, {
         Accept: 'application/json',
       }),
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(4500),
     });
     const text = await res.text();
     let parsed: unknown = null;
@@ -592,8 +615,46 @@ export async function checkAdminAccessDetailed(
   let clientSawZeroUidRows = false;
   let clientEmailMismatch = false;
 
-  // Step 1: Supabase JS client lookup strictly by uid = user.uid
-  if (supabase) {
+  const token = await resolveFreshAccessToken(user);
+
+  // Step 1: Lock-free direct PostgREST lookup FIRST (avoids Supabase JS v2 Web Lock stalls)
+  let restHandled = false;
+  if (token) {
+    const restUid = await fetchAdminRowsViaRest(
+      `select=uid,email,role&uid=eq.${encodeURIComponent(user.uid)}&limit=2`,
+      token
+    );
+    if (restUid) {
+      restHandled = true;
+      if (restUid.error) {
+        clientDbError = restUid.error;
+        clientPgCode = restUid.pgCode;
+      } else if (restUid.rows.length === 1) {
+        const r = parseAdminRoleValue(restUid.rows[0]?.role);
+        if (r) {
+          return { isAdmin: true, role: r, reason: 'ok' };
+        }
+        return {
+          isAdmin: false,
+          role: null,
+          reason: 'invalid_role',
+          error: 'Account record contains an unrecognized admin role.',
+        };
+      } else if (restUid.rows.length > 1) {
+        return {
+          isAdmin: false,
+          role: null,
+          reason: 'duplicate_rows',
+          error: 'Ambiguous duplicate administrator records detected.',
+        };
+      } else {
+        clientSawZeroUidRows = true;
+      }
+    }
+  }
+
+  // Step 2: Supabase JS client fallback when direct REST was unavailable or returned an error
+  if (supabase && (!restHandled || clientDbError)) {
     try {
       const { data: uidData, error: uidError } = await supabase
         .from('admins')
@@ -601,8 +662,8 @@ export async function checkAdminAccessDetailed(
         .eq('uid', user.uid);
 
       if (uidError) {
-        clientDbError = uidError.message || 'admins_uid_query_failed';
-        clientPgCode = extractClientPgCode(uidError);
+        clientDbError = clientDbError || uidError.message || 'admins_uid_query_failed';
+        clientPgCode = clientPgCode || extractClientPgCode(uidError);
       } else if (uidData) {
         if (uidData.length === 1) {
           const r = parseAdminRoleValue((uidData[0] as { role?: unknown }).role);
@@ -638,42 +699,16 @@ export async function checkAdminAccessDetailed(
         }
       }
     } catch (err) {
-      clientDbError = err instanceof Error ? err.message : 'admins_client_query_exception';
+      clientDbError = clientDbError || (err instanceof Error ? err.message : 'admins_client_query_exception');
     }
-  }
-
-  // Step 2: Direct PostgREST fallback with Bearer token (supports sb_publishable_* keys)
-  const token = await resolveFreshAccessToken(user);
-  if (token && (!supabase || clientDbError)) {
-    const restUid = await fetchAdminRowsViaRest(
-      `select=uid,email,role&uid=eq.${encodeURIComponent(user.uid)}&limit=2`,
+  } else if (clientSawZeroUidRows && user.email && user.emailVerified && token) {
+    // Diagnostic-only check for UID_MISMATCH (never grants access)
+    const restEmail = await fetchAdminRowsViaRest(
+      `select=uid,email,role&email=eq.${encodeURIComponent(user.email.trim().toLowerCase())}&limit=2`,
       token
     );
-    if (restUid) {
-      if (restUid.error) {
-        clientDbError = clientDbError || restUid.error;
-        clientPgCode = clientPgCode || restUid.pgCode;
-      } else if (restUid.rows.length === 1) {
-        const r = parseAdminRoleValue(restUid.rows[0]?.role);
-        if (r) {
-          return { isAdmin: true, role: r, reason: 'ok' };
-        }
-        return {
-          isAdmin: false,
-          role: null,
-          reason: 'invalid_role',
-          error: 'Account record contains an unrecognized admin role.',
-        };
-      } else if (restUid.rows.length > 1) {
-        return {
-          isAdmin: false,
-          role: null,
-          reason: 'duplicate_rows',
-          error: 'Ambiguous duplicate administrator records detected.',
-        };
-      } else {
-        clientSawZeroUidRows = true;
-      }
+    if (restEmail && !restEmail.error && restEmail.rows.length > 0) {
+      clientEmailMismatch = true;
     }
   }
 
@@ -759,9 +794,13 @@ export async function checkIsAdmin(user: AppAuthUser | null): Promise<boolean> {
   return result.isAdmin;
 }
 
+const checkedAdminSeedUids = new Set<string>();
+
 export async function ensureAdminRecordAndSeed(user: AppAuthUser): Promise<void> {
   if (!user || !user.emailVerified) return;
   if (isMockUserObject(user) || MOCK_UID_BLOCKLIST.has(user.uid) || !supabase) return;
+  if (checkedAdminSeedUids.has(user.uid)) return;
+  checkedAdminSeedUids.add(user.uid);
 
   try {
     const { data: existingAdmin } = await supabase
@@ -773,6 +812,7 @@ export async function ensureAdminRecordAndSeed(user: AppAuthUser): Promise<void>
     if (!existingAdmin?.uid) return;
     await bootstrapSupabaseIfEmpty();
   } catch (error) {
+    checkedAdminSeedUids.delete(user.uid);
     reportClientError(
       error instanceof Error ? error.message : 'ensureAdminRecordAndSeed failed',
       'admin_seed'
@@ -967,9 +1007,7 @@ export function subscribePublicStorefront(callbacks: {
     if (payload.products.length > 0) {
       callbacks.onProducts(payload.products.map((p) => mapProductFromRow(p, stockMap)));
     }
-    if (payload.promoPages.length > 0) {
-      callbacks.onPromoPages(payload.promoPages.map(mapPromoFromRow));
-    }
+    callbacks.onPromoPages(payload.promoPages.map(mapPromoFromRow));
     if (payload.siteValue && typeof payload.siteValue.cms === 'object' && payload.siteValue.cms) {
       callbacks.onCms(
         mergePublicCms(payload.siteValue.cms as Partial<SiteCMSConfig>),
@@ -989,7 +1027,7 @@ export function subscribePublicStorefront(callbacks: {
         productStock?: Array<{ product_id?: string; variant_id?: string; stock?: number }>;
         promoPages?: DbPromoRow[];
         siteSettings?: Record<string, unknown> | null;
-      }>('/api/storefront', {}, 8000).catch(() => null);
+      }>('/api/storefront', { cache: 'no-store' }, 8000).catch(() => null);
 
       if (edgeRes && edgeRes.ok && edgeRes.data.configured) {
         applyStorefrontRows({
@@ -1581,22 +1619,60 @@ export async function fetchAdminBootstrapData(): Promise<{
   };
 }
 
+export interface AdminOrdersPageResult extends PagedResult<Order> {
+  statusCounts: OrderStatusCounts;
+  historyCounts: OrderHistoryCounts;
+  dailySettlement: DailySettlementSummary;
+}
+
 export async function fetchAdminOrdersPage(params: {
   page: number;
   limit: number;
   status?: string;
   search?: string;
   authToken?: string;
-}): Promise<PagedResult<Order>> {
+}): Promise<AdminOrdersPageResult> {
   const page = Math.max(1, params.page);
   const limit = Math.max(1, Math.min(100, params.limit));
 
   if (shouldUseMockMode()) {
     const all = getMockState().orders;
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    const statusCounts: OrderStatusCounts = {
+      pending: 0,
+      confirmed: 0,
+      shipped: 0,
+      delivered: 0,
+      cancelled: 0,
+    };
+    const historyCounts: OrderHistoryCounts = {
+      settled: 0,
+      returned_to_sender: 0,
+    };
+    let settledCountToday = 0;
+    let settledAmountBDTToday = 0;
+    let returnedTodayCount = 0;
+
+    for (const o of all) {
+      if (o.status === 'settled') historyCounts.settled += 1;
+      else if (o.status === 'returned_to_sender') historyCounts.returned_to_sender += 1;
+      else statusCounts[o.status] = (statusCounts[o.status] || 0) + 1;
+
+      if (o.settledAt && o.settledAt.slice(0, 10) === todayUtc) {
+        settledCountToday += 1;
+        settledAmountBDTToday += Number(o.totalBDT || 0);
+      }
+      if (o.returnedAt && o.returnedAt.slice(0, 10) === todayUtc) {
+        returnedTodayCount += 1;
+      }
+    }
+
     const statusFiltered =
-      params.status && params.status !== 'all'
-        ? all.filter((o) => o.status === params.status)
-        : all;
+      params.status === 'history'
+        ? all.filter((o) => o.status === 'settled' || o.status === 'returned_to_sender')
+        : params.status && params.status !== 'all'
+          ? all.filter((o) => o.status === params.status)
+          : all.filter((o) => o.status !== 'settled' && o.status !== 'returned_to_sender');
     const q = (params.search || '').trim().toLowerCase();
     const filtered = q
       ? statusFiltered.filter(
@@ -1612,6 +1688,14 @@ export async function fetchAdminOrdersPage(params: {
       total: filtered.length,
       page,
       limit,
+      statusCounts,
+      historyCounts,
+      dailySettlement: {
+        day: todayUtc,
+        settledCount: settledCountToday,
+        settledAmountBDT: settledAmountBDTToday,
+        returnedTodayCount,
+      },
     };
   }
 
@@ -1631,6 +1715,9 @@ export async function fetchAdminOrdersPage(params: {
     total?: number;
     page?: number;
     limit?: number;
+    statusCounts?: Partial<OrderStatusCounts>;
+    historyCounts?: Partial<OrderHistoryCounts>;
+    dailySettlement?: Partial<DailySettlementSummary>;
     error?: string;
   }>(
     `/api/admin/orders?${qs.toString()}`,
@@ -1639,11 +1726,32 @@ export async function fetchAdminOrdersPage(params: {
   );
 
   if (!res.ok) throw new Error(res.data.error || 'Failed to load orders page.');
+  const mappedRows = (res.data.rows || []).map(mapOrderFromRow);
+  const statusCounts: OrderStatusCounts = {
+    pending: Number(res.data.statusCounts?.pending ?? 0),
+    confirmed: Number(res.data.statusCounts?.confirmed ?? 0),
+    shipped: Number(res.data.statusCounts?.shipped ?? 0),
+    delivered: Number(res.data.statusCounts?.delivered ?? 0),
+    cancelled: Number(res.data.statusCounts?.cancelled ?? 0),
+  };
+  const historyCounts: OrderHistoryCounts = {
+    settled: Number(res.data.historyCounts?.settled ?? 0),
+    returned_to_sender: Number(res.data.historyCounts?.returned_to_sender ?? 0),
+  };
+  const dailySettlement: DailySettlementSummary = {
+    day: res.data.dailySettlement?.day || new Date().toISOString().slice(0, 10),
+    settledCount: Number(res.data.dailySettlement?.settledCount ?? 0),
+    settledAmountBDT: Number(res.data.dailySettlement?.settledAmountBDT ?? 0),
+    returnedTodayCount: Number(res.data.dailySettlement?.returnedTodayCount ?? 0),
+  };
   return {
-    rows: (res.data.rows || []).map(mapOrderFromRow),
+    rows: mappedRows,
     total: Number(res.data.total || 0),
     page: Number(res.data.page || page),
     limit: Number(res.data.limit || limit),
+    statusCounts,
+    historyCounts,
+    dailySettlement,
   };
 }
 
@@ -1775,6 +1883,8 @@ export async function fetchAdminAnalyticsReport(params: {
       confirmed: 0,
       shipped: 0,
       delivered: 0,
+      settled: 0,
+      returned_to_sender: 0,
       cancelled: 0,
     };
 
@@ -1800,29 +1910,33 @@ export async function fetchAdminAnalyticsReport(params: {
     let rangeDiscounts = 0;
 
     for (const o of m.orders) {
-      if (o.status !== 'cancelled') totalRevenue += o.totalBDT;
+      const countsAsRevenue = o.status !== 'cancelled' && o.status !== 'returned_to_sender';
+      const isRealized = isOrderRealizedPaidAndDelivered(o);
+      if (isRealized) totalRevenue += o.totalBDT;
       if (o.status === 'confirmed' || o.status === 'shipped') inTransitCount += 1;
       if (o.createdAt.slice(0, 10) === todayKey) {
         todayOrders += 1;
         if (o.status === 'pending') todayPending += 1;
         if (o.status === 'confirmed') todayConfirmed += 1;
-        if (o.status !== 'cancelled') todayRevenue += o.totalBDT;
+        if (isRealized) todayRevenue += o.totalBDT;
       }
       if (o.createdAt.slice(0, 7) === monthKey) {
         monthlyOrders += 1;
         if (o.status === 'pending') monthlyPending += 1;
-        if (o.status === 'delivered') monthlyDelivered += 1;
-        if (o.status !== 'cancelled') monthlyRevenue += o.totalBDT;
+        if (o.status === 'delivered' || o.status === 'settled') monthlyDelivered += 1;
+        if (isRealized) monthlyRevenue += o.totalBDT;
       }
 
       const ms = Date.parse(o.createdAt);
       if (ms >= fromMs && ms <= toMs) {
         rangeTotalOrders += 1;
-        statusBreakdown[o.status] += 1;
-        if (o.status !== 'cancelled') {
+        statusBreakdown[o.status] = (statusBreakdown[o.status] || 0) + 1;
+        if (countsAsRevenue) {
           rangeNonCancelledOrders += 1;
-          rangeRevenue += o.totalBDT;
           rangeDiscounts += o.discountBDT || 0;
+        }
+        if (isRealized) {
+          rangeRevenue += o.totalBDT;
 
           const day = o.createdAt.slice(0, 10);
           const dEntry = dailyMap.get(day) || { day, orders: 0, revenue: 0 };

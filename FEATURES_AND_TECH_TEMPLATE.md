@@ -1,12 +1,12 @@
 # Features & Tech Template — Brandless Commerce Blueprint (AppX v2.3)
 
-Last Updated: 2026-12-25
+Last Updated: 2026-12-27
 Purpose: Brand-neutral capability and stack reference for cloning or client deployments.
 
 ## 1. Tech Stack
 - **Frontend SPA:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide Icons
 - **Edge Backend:** Cloudflare Workers + Static Assets (`wrangler.jsonc`), `RATE_LIMITER` binding, native `AI` binding
-- **Database / Auth / Storage:** Supabase PostgreSQL (RLS + SECURITY DEFINER RPCs), GoTrue Email/Google Auth, Public Media Bucket (15 MB) + Private Payment Proofs Bucket (5 MB)
+- **Database / Auth / Storage:** Supabase PostgreSQL (20 canonical tables, 1 view, 18 SQL functions/RPCs, 4 core triggers, 22 idempotent migrations, 7-state order settlement/return lifecycle), GoTrue Email/Google Auth, Public Media Bucket (15 MB) + Private Payment Proofs Bucket (5 MB; auto-creation defaults to `public: false`)
 - **Payments:** Manual MFS (COD / bKash / Nagad / Rocket) + SSLCommerz Bank/Card adapter
 - **Alerts & Tracking:** Resend/Postmark/Webhook Email, SSLWireless/BulkSMSBD/Webhook SMS, Telegram & WhatsApp alerts, Meta Pixel + CAPI dedup, GA4, GTM/Stape, TikTok Pixel
 

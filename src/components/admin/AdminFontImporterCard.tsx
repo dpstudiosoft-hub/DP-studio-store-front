@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent } from 'react';
 import { Check, Type, Upload, X } from 'lucide-react';
 import type { Language, SiteCMSConfig } from '../../lib/commerce';
+import { toReadableErrorMessage } from '../../lib/readableError';
 import { uploadMediaWithStats, validateFontUploadFile } from '../../lib/supabaseStorage';
 
 interface AdminFontImporterCardProps {
@@ -58,7 +59,7 @@ export function AdminFontImporterCard({
           : 'Font uploaded. Review the live preview below and click Confirm or Cancel.'
       );
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Font upload failed.');
+      onError(toReadableErrorMessage(err, 'Font upload failed.'));
     } finally {
       setUploading(null);
     }

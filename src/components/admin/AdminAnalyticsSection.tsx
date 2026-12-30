@@ -136,6 +136,8 @@ export function AdminAnalyticsSection({
     confirmed: 0,
     shipped: 0,
     delivered: 0,
+    settled: 0,
+    returned_to_sender: 0,
     cancelled: 0,
   };
   const dailySeries = a?.dailySeries || [];
@@ -391,35 +393,51 @@ export function AdminAnalyticsSection({
             </p>
           </div>
           <div className="space-y-3">
-            {(['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as OrderStatus[]).map(
-              (st) => {
-                const count = statusBreakdown[st] || 0;
-                const pct =
-                  rangeTotalOrders > 0 ? Math.round((count / rangeTotalOrders) * 100) : 0;
-                return (
-                  <div key={st} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="capitalize font-medium text-dp-ink">{st}</span>
-                      <span className="font-mono-num text-dp-ink-soft">
-                        {count} ({pct}%)
-                      </span>
-                    </div>
-                    <div className="w-full h-2 rounded-full bg-dp-paper-muted overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${
-                          st === 'cancelled'
-                            ? 'bg-red-500/70'
-                            : st === 'delivered'
-                              ? 'bg-dp-ink'
-                              : 'bg-dp-accent'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+            {(
+              [
+                'pending',
+                'confirmed',
+                'shipped',
+                'delivered',
+                'settled',
+                'returned_to_sender',
+                'cancelled',
+              ] as OrderStatus[]
+            ).map((st) => {
+              const count = statusBreakdown[st] || 0;
+              const pct =
+                rangeTotalOrders > 0 ? Math.round((count / rangeTotalOrders) * 100) : 0;
+              const label =
+                st === 'returned_to_sender'
+                  ? 'Returned to Sender'
+                  : st.replace(/_/g, ' ');
+              const barColor =
+                st === 'cancelled'
+                  ? 'bg-red-500/75'
+                  : st === 'returned_to_sender'
+                    ? 'bg-amber-500/80'
+                    : st === 'settled'
+                      ? 'bg-emerald-600'
+                      : st === 'delivered'
+                        ? 'bg-dp-ink'
+                        : 'bg-dp-accent';
+              return (
+                <div key={st} className="space-y-1 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="capitalize font-medium text-dp-ink">{label}</span>
+                    <span className="font-mono-num text-dp-ink-soft">
+                      {count} ({pct}%)
+                    </span>
                   </div>
-                );
-              }
-            )}
+                  <div className="w-full h-2 rounded-full bg-dp-paper-muted overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${barColor}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -436,28 +454,28 @@ export function AdminAnalyticsSection({
           <table className="w-full text-sm">
             <thead className="bg-dp-paper-muted text-[11px] uppercase tracking-wider text-dp-ink-soft">
               <tr>
-                <th className="text-left px-6 py-3">Product</th>
-                <th className="text-right px-6 py-3">Units Sold</th>
-                <th className="text-right px-6 py-3">Gross Revenue</th>
+                <th className="text-left px-3 sm:px-4 py-2.5 sm:py-3 align-middle">Product</th>
+                <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap">Units Sold</th>
+                <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap">Gross Revenue</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-dp-ink/8">
               {topProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="px-6 py-8 text-center text-xs text-dp-ink-soft">
+                  <td colSpan={3} className="px-3 sm:px-4 py-8 text-center text-xs text-dp-ink-soft">
                     No product sales recorded in this date range.
                   </td>
                 </tr>
               ) : (
                 topProducts.map((tp) => (
                   <tr key={tp.productId} className="hover:bg-dp-paper-muted/60">
-                    <td className="px-6 py-3 font-medium text-dp-ink">
+                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-medium text-dp-ink">
                       {lang === 'bn' ? tp.titleBn || tp.titleEn : tp.titleEn || tp.titleBn}
                     </td>
-                    <td className="px-6 py-3 text-right font-mono-num text-dp-ink">
+                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap text-dp-ink">
                       {tp.units}
                     </td>
-                    <td className="px-6 py-3 text-right font-mono-num font-semibold text-dp-accent-deep">
+                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap font-semibold text-dp-accent-deep">
                       {formatBDT(tp.revenue, lang)}
                     </td>
                   </tr>

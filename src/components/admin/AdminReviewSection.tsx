@@ -47,6 +47,7 @@ interface AdminReviewSectionProps {
   ) => Promise<void>;
   onTicketStatus: (ticketId: string, status: SupportTicket['status']) => Promise<void>;
   onOpenOrderInspector: (order: Order) => void;
+  onRestockProduct?: (product: Product) => void;
   onError: (msg: string) => void;
 }
 
@@ -58,6 +59,7 @@ export function AdminReviewSection({
   onOrderUpdate,
   onTicketStatus,
   onOpenOrderInspector,
+  onRestockProduct,
   onError,
 }: AdminReviewSectionProps) {
   const [riskFlags, setRiskFlags] = useState<CustomerRiskFlagEntry[]>([]);
@@ -473,7 +475,7 @@ export function AdminReviewSection({
             disabled={savingFlag}
             className="atelier-btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
           >
-            {savingFlag ? '...' : lang === 'bn' ? 'সেভ' : 'Save Flag'}
+            {savingFlag ? (lang === 'bn' ? 'সেভ হচ্ছে...' : 'Saving...') : lang === 'bn' ? 'সেভ' : 'Save Flag'}
           </button>
         </form>
 
@@ -521,16 +523,27 @@ export function AdminReviewSection({
             <ul className="divide-y divide-dp-ink/10 text-xs max-h-60 overflow-y-auto">
               {lowStockProducts.map(({ product, stock }) => (
                 <li key={product.id} className="py-2 flex items-center justify-between gap-2">
-                  <span className="truncate font-medium text-dp-ink">
+                  <span className="truncate font-medium text-dp-ink flex-1 min-w-0">
                     {lang === 'bn' ? product.titleBn : product.titleEn}
                   </span>
-                  <span
-                    className={`font-mono-num font-semibold shrink-0 ${
-                      stock === 0 ? 'text-red-600' : 'text-amber-700'
-                    }`}
-                  >
-                    {stock} left
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`font-mono-num font-semibold ${
+                        stock === 0 ? 'text-red-600' : 'text-amber-700'
+                      }`}
+                    >
+                      {stock} left
+                    </span>
+                    {onRestockProduct && (
+                      <button
+                        type="button"
+                        onClick={() => onRestockProduct(product)}
+                        className="text-[11px] px-2 py-0.5 rounded border border-dp-accent-deep/40 bg-dp-paper-muted text-dp-accent-deep font-medium hover:bg-dp-accent/15"
+                      >
+                        {lang === 'bn' ? 'রিস্টক' : 'Restock'}
+                      </button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>

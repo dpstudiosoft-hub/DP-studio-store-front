@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Expand,
@@ -13,7 +15,56 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import type { Language, SiteCMSConfig } from '../lib/commerce';
+import { isValidPublicHttpUrl, type Language, type SiteCMSConfig } from '../lib/commerce';
+
+const EMOJI_STRIP_RE = /[\p{Extended_Pictographic}\uFE0F]/gu;
+
+export interface ParsedAboutSection {
+  title: string;
+  paragraphs: string[];
+  bullets: string[];
+}
+
+export function stripAboutEmojis(text: string): string {
+  return text.replace(EMOJI_STRIP_RE, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+export function parseAboutCopy(raw: string): ParsedAboutSection[] {
+  const cleaned = (raw || '')
+    .split(/\r?\n/)
+    .map((line) => stripAboutEmojis(line))
+    .join('\n')
+    .trim();
+  if (!cleaned) return [];
+
+  const blocks = cleaned
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  return blocks.map((block) => {
+    const lines = block
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const paragraphs: string[] = [];
+    const bullets: string[] = [];
+    let title = '';
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^[-•*✓✔▪▸]\s+/.test(line)) {
+        bullets.push(line.replace(/^[-•*✓✔▪▸]\s+/, '').trim());
+      } else if (i === 0 && lines.length > 1 && line.length <= 68 && !/[.।!?]$/.test(line)) {
+        title = line.replace(/:$/, '').trim();
+      } else {
+        paragraphs.push(line);
+      }
+    }
+
+    return { title, paragraphs, bullets };
+  });
+}
 
 interface AboutShowcasePageProps {
   cms: SiteCMSConfig;
@@ -119,6 +170,7 @@ export function AboutShowcasePage({ cms, lang, onNavigate }: AboutShowcasePagePr
 
   const brandName = lang === 'bn' ? cms.brandNameBn || cms.brandNameEn : cms.brandNameEn;
   const introText = (lang === 'bn' ? pages.aboutBn : pages.aboutEn) || '';
+  const parsedIntroSections = useMemo(() => parseAboutCopy(introText), [introText]);
 
   const visionTitle =
     (lang === 'bn' ? pages.aboutVisionTitleBn : pages.aboutVisionTitleEn) ||
@@ -155,6 +207,15 @@ export function AboutShowcasePage({ cms, lang, onNavigate }: AboutShowcasePagePr
 
   const address = lang === 'bn' ? pages.contactAddressBn : pages.contactAddressEn;
   const whatsappClean = (cms.socialLinks.whatsappNumber || '').replace(/[^\d]/g, '');
+  const safeFacebookUrl = isValidPublicHttpUrl(cms.socialLinks.facebookUrl)
+    ? cms.socialLinks.facebookUrl.trim()
+    : '';
+  const safeInstagramUrl = isValidPublicHttpUrl(cms.socialLinks.instagramUrl)
+    ? cms.socialLinks.instagramUrl.trim()
+    : '';
+  const safeTiktokUrl = isValidPublicHttpUrl(cms.socialLinks.tiktokUrl || '')
+    ? (cms.socialLinks.tiktokUrl || '').trim()
+    : '';
 
   const handleGoCollections = () => {
     if (onNavigate) onNavigate('collections');
@@ -179,12 +240,49 @@ export function AboutShowcasePage({ cms, lang, onNavigate }: AboutShowcasePagePr
         <h1 className="font-display font-semibold text-dp-ink text-[clamp(2.25rem,4.6vw,3.85rem)] leading-[1.12]">
           {lang === 'bn' ? 'আমাদের গল্প' : 'Our Story'}
         </h1>
-        {introText && (
-          <p className="text-[15px] sm:text-base text-dp-ink-soft leading-[1.75] max-w-[62ch] mx-auto whitespace-pre-line">
-            {introText}
-          </p>
-        )}
       </header>
+
+      {/* Upper Structured Narrative & Checklist Cards (harmonized with lower 3-column grid) */}
+      {parsedIntroSections.length > 0 && (
+        <section
+          className={`grid grid-cols-1 gap-[clamp(1.25rem,2.4vw,2rem)] items-stretch ${
+            parsedIntroSections.length >= 3
+              ? 'md:grid-cols-2 lg:grid-cols-3'
+              : parsedIntroSections.length === 2
+                ? 'md:grid-cols-2 max-w-5xl mx-auto'
+                : 'max-w-3xl mx-auto'
+          }`}
+        >
+          {parsedIntroSections.map((sec, idx) => (
+            <article
+              key={`${sec.title || 'story'}-${idx}`}
+              className="atelier-panel p-[clamp(1.35rem,2.2vw,1.9rem)] space-y-3"
+            >
+              {sec.title && (
+                <h2 className="font-display text-xl font-semibold text-dp-ink">{sec.title}</h2>
+              )}
+              {sec.paragraphs.map((p, pIdx) => (
+                <p
+                  key={pIdx}
+                  className="text-[15px] text-dp-ink-soft leading-[1.75]"
+                >
+                  {p}
+                </p>
+              ))}
+              {sec.bullets.length > 0 && (
+                <ul className="space-y-2 pt-1">
+                  {sec.bullets.map((item, bIdx) => (
+                    <li key={bIdx} className="flex items-start gap-2.5 text-sm text-dp-ink">
+                      <CheckCircle2 className="w-4 h-4 text-dp-accent-deep shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
 
       {/* Row 1: Fluid 3-Column Editorial Showcase (Mobile focal-photo-first) */}
       <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-[minmax(240px,1fr)_minmax(0,2.15fr)_minmax(240px,1fr)] gap-[clamp(1.25rem,2.4vw,2rem)] items-stretch">
@@ -454,6 +552,43 @@ export function AboutShowcasePage({ cms, lang, onNavigate }: AboutShowcasePagePr
                 <MessageCircle className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'হোয়াটসঅ্যাপে কথা বলুন' : 'Chat on WhatsApp'}</span>
               </a>
+            )}
+            {(safeFacebookUrl || safeInstagramUrl || safeTiktokUrl) && (
+              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-2 text-xs text-dp-ink-soft">
+                {safeFacebookUrl && (
+                  <a
+                    href={safeFacebookUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-dp-accent-deep transition-colors font-medium"
+                  >
+                    <span>Facebook</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </a>
+                )}
+                {safeInstagramUrl && (
+                  <a
+                    href={safeInstagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-dp-accent-deep transition-colors font-medium"
+                  >
+                    <span>Instagram</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </a>
+                )}
+                {safeTiktokUrl && (
+                  <a
+                    href={safeTiktokUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-dp-accent-deep transition-colors font-medium"
+                  >
+                    <span>TikTok</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
             )}
           </div>
         </article>

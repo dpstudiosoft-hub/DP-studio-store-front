@@ -94,10 +94,16 @@ function findBestMatchingProduct(
 
 export function buildMockAgentAResponse(
   body: {
-    action?: 'generate_seo' | 'cms_command' | 'test_connection' | 'analyze_product_image';
+    action?: 'generate_seo' | 'cms_command' | 'test_connection' | 'analyze_product_image' | 'cs_daily_stats';
     topic?: string;
     categoryName?: string;
     instruction?: string;
+    priceHint?: number;
+    categoryHint?: string;
+    saveDraft?: boolean;
+    confirmHighRisk?: boolean;
+    requireApprovalForHighRisk?: boolean;
+    permissions?: Record<string, boolean>;
     lang?: 'bn' | 'en';
     mockContext?: {
       products?: CatalogLikeProduct[];
@@ -105,9 +111,25 @@ export function buildMockAgentAResponse(
     };
   },
   guardCtx?: { env: WorkerEnv; requestHost?: string }
-) {
+): { ok: boolean; mock?: boolean; [key: string]: unknown } {
   assertWorkerMockFallbackAllowed(guardCtx);
   const model = 'gemini-4-hydrogen (mock-mode)';
+  const perms = body.permissions || {};
+
+  if (body.action === 'cs_daily_stats') {
+    const todayDhaka = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
+    return {
+      ok: true,
+      mock: true,
+      csDailyStats: {
+        used: 12,
+        errors: 0,
+        uniqueSessions: 7,
+        limit: 500,
+        dateDhaka: todayDhaka,
+      },
+    };
+  }
 
   if (body.action === 'test_connection') {
     return {
@@ -119,11 +141,23 @@ export function buildMockAgentAResponse(
   }
 
   if (body.action === 'analyze_product_image') {
+    if (perms.read_only === true || perms.product_image_management === false || perms.product_management === false) {
+      return {
+        ok: false,
+        httpStatus: 403,
+        executed: false,
+        error: 'Store Manager mutation blocked: Read-Only mode or Product Image permission is disabled.',
+      };
+    }
+    const resolvedCategory = (body.categoryHint || '').trim() || 'Georgette & Festive Wear';
+    const resolvedPrice =
+      typeof body.priceHint === 'number' && Number.isFinite(body.priceHint) && body.priceHint > 0
+        ? Math.round(body.priceHint)
+        : 4650;
     return {
       ok: true,
       mock: true,
-      savedAsDraft: true,
-      productId: 'prod-draft-mock',
+      ...(body.saveDraft ? { savedAsDraft: true, productId: 'prod-draft-mock' } : {}),
       analyzedProduct: {
         titleEn: 'Zayra Embroidered Georgette Three-Piece',
         titleBn: 'জায়রা এমব্রয়ডার্ড জর্জেট থ্রি-পিস',
@@ -131,18 +165,26 @@ export function buildMockAgentAResponse(
         shortDescriptionBn: 'অ্যান্টিক গোল্ড জারি এমব্রয়ডারিসহ আনস্টিচড জর্জেট থ্রি-পিস।',
         longDescriptionEn: 'Factory-direct Pakistani-inspired unstitched three-piece ensemble woven for festive occasions.',
         longDescriptionBn: 'নিজস্ব কারখানায় তৈরি উৎসবমুখর পাকিস্তানি-অনুপ্রাণিত আনস্টিচড থ্রি-পিস।',
-        category: 'Georgette & Festive Wear',
+        category: resolvedCategory,
         color: 'Ink Charcoal',
         pattern: 'Floral Embroidery',
         material: 'Georgette',
         style: 'Pakistani Unstitched 3-Piece',
         seoTags: ['georgette', 'three piece', 'dp fashion', 'unstitched'],
-        suggestedPriceBDT: 4650,
+        suggestedPriceBDT: resolvedPrice,
       },
     };
   }
 
   if (body.action === 'generate_seo') {
+    if (perms.read_only === true || perms.content_editing === false) {
+      return {
+        ok: false,
+        httpStatus: 403,
+        executed: false,
+        error: 'Store Manager mutation blocked: Read-Only mode or SEO Content permission is disabled.',
+      };
+    }
     const topic = (body.topic || 'Signature Three-Piece').trim();
     const catName = (body.categoryName || 'Unstitched Three-Piece').trim();
     const cleanSlugWords = topic
@@ -183,13 +225,88 @@ export function buildMockAgentAResponse(
   const target = findBestMatchingProduct(instruction, products);
   const numberMatch = /(\d{2,6})/.exec(instruction.replace(/,/g, ''));
   const parsedNumber = numberMatch ? Number(numberMatch[1]) : undefined;
+  const requireApproval = body.requireApprovalForHighRisk !== false;
+
+  const wrapMutation = (
+    commandType: string,
+    summary: string,
+    plan: Record<string, unknown>,
+    extra: { targetEntity: 'product' | 'category' | 'cms' | 'order'; targetId?: string | null; computedSlug?: string | null }
+  ) => {
+    if (perms.read_only === true) {
+      return {
+        ok: false,
+        httpStatus: 403,
+        executed: false,
+        commandType,
+        error: 'Store Manager is in Read-Only mode. Disable Read-Only to apply mutations.',
+      };
+    }
+    if (requireApproval && !body.confirmHighRisk) {
+      return {
+        ok: true,
+        mock: true,
+        executed: false,
+        requiresApproval: true,
+        commandType,
+        pending_action: {
+          actionType: commandType,
+          targetEntity: extra.targetEntity,
+          targetId: extra.targetId || null,
+          computedSlug: extra.computedSlug || null,
+          fields: plan,
+        },
+        ...(extra.targetId ? { lastAffectedProductId: extra.targetId } : {}),
+        message: summary,
+      };
+    }
+    return {
+      ok: true,
+      mock: true,
+      executed: true,
+      commandType,
+      message: summary,
+      ...(extra.targetId ? { affectedProductId: extra.targetId, lastAffectedProductId: extra.targetId } : {}),
+      mockPlan: plan,
+    };
+  };
+
+  if (q.includes('create category') || q.includes('add category')) {
+    if (perms.category_management === false) {
+      return { ok: false, httpStatus: 403, executed: false, commandType: 'create_category', error: 'Category management permission is disabled.' };
+    }
+    const catMatch = /(?:create|add)\s+category\s+["']?([^"'\n]+?)["']?$/i.exec(instruction);
+    const nameEn = catMatch?.[1]?.trim() || 'Festive Three-Piece Collection';
+    const computedSlug = nameEn.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const summary = `Create category "${nameEn}" (${computedSlug}).`;
+    return wrapMutation(
+      'create_category',
+      summary,
+      { commandType: 'create_category', nameEn, nameBn: nameEn, summary },
+      { targetEntity: 'category', computedSlug }
+    );
+  }
+
+  if (q.includes('analytics') || q.includes('summary') || q.includes('revenue')) {
+    return {
+      ok: true,
+      mock: true,
+      executed: false,
+      commandType: 'store_analytics_summary',
+      message: `Preview Store Summary: ${products.length} products across ${categories.length} categories ready in catalog.`,
+    };
+  }
 
   if ((q.includes('create') || q.includes('add product')) && parsedNumber) {
+    if (perms.product_management === false) {
+      return { ok: false, httpStatus: 403, executed: false, commandType: 'create_product', error: 'Product management permission is disabled.' };
+    }
     const titleMatch = /(?:create|add)\s+(?:product\s+)?["']?([^"'\d]+?)["']?(?:\s+at|\s+price|\s+for|\s+\d|$)/i.exec(
       instruction
     );
     const titleEn = titleMatch?.[1]?.trim() || 'Factory-Direct Three-Piece Edition';
-    const summary = `Created "${titleEn}" at BDT ${parsedNumber} in mock store.`;
+    const computedSlug = titleEn.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const summary = `Create draft product "${titleEn}" at BDT ${parsedNumber}.`;
     const plan = {
       commandType: 'create_product',
       summary,
@@ -200,36 +317,27 @@ export function buildMockAgentAResponse(
       stock: 10,
       featured: true,
     };
-    return {
-      ok: true,
-      mock: true,
-      executed: true,
-      commandType: plan.commandType,
-      message: summary,
-      mockPlan: plan,
-    };
+    return wrapMutation('create_product', summary, plan, { targetEntity: 'product', computedSlug });
   }
 
   if (target && (q.includes('price') || q.includes('দাম')) && parsedNumber && parsedNumber > 0) {
-    const summary = `Updated price of "${target.titleEn}" to BDT ${parsedNumber}.`;
+    if (perms.product_management === false) {
+      return { ok: false, httpStatus: 403, executed: false, commandType: 'update_price', error: 'Product management permission is disabled.' };
+    }
+    const summary = `Update price of "${target.titleEn}" to BDT ${parsedNumber}.`;
     const plan = {
       commandType: 'update_price',
       summary,
       targetProductId: target.id,
       priceBDT: parsedNumber,
     };
-    return {
-      ok: true,
-      mock: true,
-      executed: true,
-      commandType: plan.commandType,
-      message: summary,
-      affectedProductId: target.id,
-      mockPlan: plan,
-    };
+    return wrapMutation('update_price', summary, plan, { targetEntity: 'product', targetId: target.id });
   }
 
   if (target && (q.includes('stock') || q.includes('qty') || q.includes('স্টক')) && parsedNumber !== undefined) {
+    if (perms.inventory_management === false) {
+      return { ok: false, httpStatus: 403, executed: false, commandType: 'update_stock', error: 'Inventory management permission is disabled.' };
+    }
     const firstVarId = target.variants?.[0]?.id;
     const summary = `Set stock of "${target.titleEn}" to ${parsedNumber} units.`;
     const plan = {
@@ -239,35 +347,22 @@ export function buildMockAgentAResponse(
       targetVariantId: firstVarId,
       stock: parsedNumber,
     };
-    return {
-      ok: true,
-      mock: true,
-      executed: true,
-      commandType: plan.commandType,
-      message: summary,
-      affectedProductId: target.id,
-      mockPlan: plan,
-    };
+    return wrapMutation('update_stock', summary, plan, { targetEntity: 'product', targetId: target.id });
   }
 
   if (target && q.includes('feature')) {
+    if (perms.product_management === false) {
+      return { ok: false, httpStatus: 403, executed: false, commandType: 'toggle_featured', error: 'Product management permission is disabled.' };
+    }
     const featured = !q.includes('unfeature') && !q.includes('remove');
-    const summary = `${featured ? 'Featured' : 'Unfeatured'} "${target.titleEn}" on storefront.`;
+    const summary = `${featured ? 'Feature' : 'Unfeature'} "${target.titleEn}" on storefront.`;
     const plan = {
       commandType: 'toggle_featured',
       summary,
       targetProductId: target.id,
       featured,
     };
-    return {
-      ok: true,
-      mock: true,
-      executed: true,
-      commandType: plan.commandType,
-      message: summary,
-      affectedProductId: target.id,
-      mockPlan: plan,
-    };
+    return wrapMutation('toggle_featured', summary, plan, { targetEntity: 'product', targetId: target.id });
   }
 
   if (
@@ -276,21 +371,16 @@ export function buildMockAgentAResponse(
       (q.includes('delete') && !q.includes('feature')) ||
       q.includes('মুছে'))
   ) {
-    const summary = `Deleted "${target.titleEn}" from mock catalog.`;
+    if (perms.product_management === false) {
+      return { ok: false, httpStatus: 403, executed: false, commandType: 'delete_product', error: 'Product management permission is disabled.' };
+    }
+    const summary = `Delete "${target.titleEn}" from catalog.`;
     const plan = {
       commandType: 'delete_product',
       summary,
       targetProductId: target.id,
     };
-    return {
-      ok: true,
-      mock: true,
-      executed: true,
-      commandType: plan.commandType,
-      message: summary,
-      affectedProductId: target.id,
-      mockPlan: plan,
-    };
+    return wrapMutation('delete_product', summary, plan, { targetEntity: 'product', targetId: target.id });
   }
 
   return {

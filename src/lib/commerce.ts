@@ -2,7 +2,49 @@ export type Language = 'bn' | 'en';
 
 export type PaymentMethod = 'cod' | 'bkash' | 'nagad' | 'rocket' | 'card';
 export type ShippingZone = 'dhaka' | 'sub_dhaka' | 'outside_dhaka';
-export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+export type OrderStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'shipped'
+  | 'delivered'
+  | 'settled'
+  | 'returned_to_sender'
+  | 'cancelled';
+
+export const ALLOWED_ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
+  pending: ['pending', 'confirmed', 'shipped', 'cancelled'],
+  confirmed: ['confirmed', 'shipped', 'delivered', 'returned_to_sender', 'cancelled'],
+  shipped: ['shipped', 'delivered', 'returned_to_sender', 'cancelled'],
+  delivered: ['delivered', 'settled', 'returned_to_sender'],
+  settled: ['settled'],
+  returned_to_sender: ['returned_to_sender'],
+  cancelled: ['cancelled'],
+};
+
+export function canTransitionOrderStatus(from: OrderStatus, to: OrderStatus): boolean {
+  const allowed = ALLOWED_ORDER_TRANSITIONS[from];
+  return Array.isArray(allowed) && allowed.includes(to);
+}
+
+export interface OrderStatusCounts {
+  pending: number;
+  confirmed: number;
+  shipped: number;
+  delivered: number;
+  cancelled: number;
+}
+
+export interface OrderHistoryCounts {
+  settled: number;
+  returned_to_sender: number;
+}
+
+export interface DailySettlementSummary {
+  day?: string;
+  settledCount: number;
+  settledAmountBDT: number;
+  returnedTodayCount: number;
+}
 export type PaymentVerificationStatus =
   | 'pending_cod'
   | 'manual_unverified'
@@ -82,6 +124,7 @@ export interface Product {
   variants: ProductVariant[];
   featured: boolean;
   isActive: boolean;
+  inOfferPage?: boolean;
   createdAt?: string;
 }
 
@@ -152,6 +195,68 @@ export interface PromoValidationResult {
   discountBDT: number;
   messageBn: string;
   messageEn: string;
+}
+
+export type DiscountStackingMode = 'stack' | 'best_only' | 'category_only' | 'promo_only';
+
+export interface DiscountRule {
+  id: string;
+  categoryId: string;
+  subcategoryId?: string | null;
+  labelEn?: string;
+  labelBn?: string;
+  type: 'percent' | 'fixed';
+  value: number;
+  minItemSubtotalBDT?: number;
+  maxDiscountBDT?: number;
+  startsAt?: string;
+  expiresAt?: string;
+  isActive: boolean;
+}
+
+export interface DiscountSettings {
+  enabled?: boolean;
+  stackingMode: DiscountStackingMode;
+  maxTotalDiscountBDT: number; // 0 = uncapped
+  applyCategoryToOfferItems?: boolean;
+  allowPromoOnOfferItems?: boolean;
+  rules: DiscountRule[];
+}
+
+export interface LoyaltyTier {
+  id?: string;
+  nameEn: string;
+  nameBn?: string;
+  minSpendBDT: number;
+  discountPercent: number;
+}
+
+export interface LoyaltyProgramSettings {
+  enabled: boolean;
+  tiers: LoyaltyTier[];
+}
+
+export interface OrderDiscountItemInput {
+  productId: string;
+  categoryId: string;
+  subcategoryId?: string | null;
+  unitPriceBDT: number;
+  quantity: number;
+  isOfferItem?: boolean;
+}
+
+export interface OrderDiscountBreakdown {
+  subtotalBDT: number;
+  categoryDiscountBDT: number;
+  promoDiscountBDT: number;
+  baseTotalDiscountBDT: number;
+  loyaltyDiscountPercent: number;
+  loyaltyDiscountBDT: number;
+  totalDiscountBDT: number;
+  discountCapApplied: boolean;
+  stackingMode: DiscountStackingMode;
+  netSubtotalAfterDiscountBDT: number;
+  appliedRuleIds: string[];
 }
 
 export interface PaymentMethodSetting {
@@ -251,9 +356,12 @@ export interface SiteCMSConfig {
   subDhakaDeliveryFee?: number;
   outsideDhakaDeliveryFee: number;
   freeShippingThreshold: number;
+  discountSettings?: DiscountSettings;
+  loyaltySettings?: LoyaltyProgramSettings;
   socialLinks: {
     facebookUrl: string;
     instagramUrl: string;
+    tiktokUrl?: string;
     whatsappNumber: string;
     messengerUsername: string;
   };
@@ -333,6 +441,11 @@ export interface Order {
   items: OrderItem[];
   subtotalBDT: number;
   discountBDT?: number;
+  categoryDiscountBDT?: number;
+  promoDiscountBDT?: number;
+  loyaltyDiscountBDT?: number;
+  loyaltyDiscountPercent?: number;
+  discountCapApplied?: boolean;
   promoCode?: string;
   deliveryFeeBDT: number;
   totalBDT: number;
@@ -351,6 +464,11 @@ export interface Order {
   reviewReason?: string;
   reviewAction?: string;
   notes?: string;
+  deliveredAt?: string;
+  settledAt?: string;
+  returnedAt?: string;
+  archivedAt?: string;
+  stockRestoredAt?: string;
   createdAt: string;
 }
 
@@ -386,6 +504,9 @@ export interface CustomerPublic {
   phone: string;
   defaultAddress: string;
   defaultCity: string;
+  activeLoyaltyDiscountPercent?: number;
+  activeLoyaltyTierName?: string;
+  loyaltyResetAt?: string | null;
   createdAt: string;
 }
 
@@ -572,6 +693,7 @@ export interface AgentPlatformConfig {
     allowProductCatalogLookup: boolean;
     allowOrderLookupWithVerification: boolean;
     allowPolicyFaqLookup: boolean;
+    dailyChatLimit?: number;
   };
   subscription: {
     planStatus: 'manual_mode' | 'self_hosted_pending' | 'active_rental' | 'suspended';
@@ -609,6 +731,14 @@ export interface AgentPendingApproval {
   createdAt: string;
   status: 'pending' | 'approved' | 'rejected';
   resolvedAt?: string;
+}
+
+export interface PendingAgentAction {
+  actionType: string;
+  targetEntity: 'product' | 'category' | 'cms' | 'order';
+  targetId: string | null;
+  computedSlug: string | null;
+  fields: Record<string, unknown>;
 }
 
 export function calculateShippingFee(
@@ -745,6 +875,218 @@ export function evaluatePromoCode(
   };
 }
 
+function isRuleWindowActive(rule: DiscountRule, nowMs: number): boolean {
+  if (!rule.isActive) return false;
+  const startsMs = rule.startsAt ? Date.parse(rule.startsAt) : NaN;
+  if (!Number.isNaN(startsMs) && nowMs < startsMs) return false;
+  const expiresMs = rule.expiresAt ? Date.parse(rule.expiresAt) : NaN;
+  if (!Number.isNaN(expiresMs) && nowMs > expiresMs) return false;
+  return true;
+}
+
+/**
+ * Shared server-and-client authoritative discount engine.
+ * Supports all 4 stackingMode values:
+ * - 'stack': sequential compounding (category first, then promo on remaining net subtotal)
+ * - 'best_only': whichever single discount saves more
+ * - 'category_only': ignore promo when category discount applies
+ * - 'promo_only': override category discount when promo is valid
+ * Enforces maxTotalDiscountBDT (0 = uncapped) with proportional split and applies
+ * single-use loyaltyDiscountPercent on the net remaining subtotal after base discounts.
+ */
+export function computeOrderDiscounts(params: {
+  items: OrderDiscountItemInput[];
+  discountSettings?: DiscountSettings | null;
+  promo?: PromoCode | null;
+  promoDiscountOverrideBDT?: number;
+  loyaltyDiscountPercent?: number;
+  nowMs?: number;
+}): OrderDiscountBreakdown {
+  const nowMs = params.nowMs ?? Date.now();
+  const settings = params.discountSettings;
+  const stackingMode: DiscountStackingMode =
+    settings?.stackingMode === 'best_only' ||
+    settings?.stackingMode === 'category_only' ||
+    settings?.stackingMode === 'promo_only' ||
+    settings?.stackingMode === 'stack'
+      ? settings.stackingMode
+      : 'stack';
+
+  const maxCap = Math.max(0, Math.round(Number(settings?.maxTotalDiscountBDT ?? 0)));
+  const applyCategoryToOfferItems = Boolean(settings?.applyCategoryToOfferItems);
+  const allowPromoOnOfferItems = Boolean(settings?.allowPromoOnOfferItems);
+  const rulesEnabled = settings ? settings.enabled !== false : false;
+  const activeRules =
+    rulesEnabled && Array.isArray(settings?.rules)
+      ? settings.rules.filter((r) => isRuleWindowActive(r, nowMs) && Number(r.value) > 0)
+      : [];
+
+  let subtotalBDT = 0;
+  let eligiblePromoSubtotalBDT = 0;
+  let rawCategoryDiscount = 0;
+  const appliedRuleIds = new Set<string>();
+
+  for (const item of params.items) {
+    const qty = Math.max(0, Number(item.quantity) || 0);
+    const unit = Math.max(0, Number(item.unitPriceBDT) || 0);
+    const lineTotal = Math.round(unit * qty);
+    if (lineTotal <= 0) continue;
+    subtotalBDT += lineTotal;
+
+    const isOffer = Boolean(item.isOfferItem);
+    if (!isOffer || allowPromoOnOfferItems) {
+      eligiblePromoSubtotalBDT += lineTotal;
+    }
+
+    if (activeRules.length === 0 || (isOffer && !applyCategoryToOfferItems)) {
+      continue;
+    }
+
+    let bestLineDiscount = 0;
+    let bestRuleId: string | null = null;
+    for (const rule of activeRules) {
+      const catMatches =
+        !rule.categoryId ||
+        rule.categoryId === '*' ||
+        rule.categoryId === item.categoryId;
+      const subMatches =
+        !rule.subcategoryId ||
+        rule.subcategoryId === item.subcategoryId;
+      if (!catMatches || !subMatches) continue;
+      const minLine = Math.max(0, Number(rule.minItemSubtotalBDT || 0));
+      if (lineTotal < minLine) continue;
+
+      let candidate =
+        rule.type === 'fixed'
+          ? Math.round(Number(rule.value) * qty)
+          : Math.round((lineTotal * Number(rule.value)) / 100);
+      if (typeof rule.maxDiscountBDT === 'number' && rule.maxDiscountBDT > 0) {
+        candidate = Math.min(candidate, Math.round(rule.maxDiscountBDT));
+      }
+      candidate = Math.min(lineTotal, Math.max(0, candidate));
+      if (candidate > bestLineDiscount) {
+        bestLineDiscount = candidate;
+        bestRuleId = rule.id;
+      }
+    }
+
+    if (bestLineDiscount > 0) {
+      rawCategoryDiscount += bestLineDiscount;
+      if (bestRuleId) appliedRuleIds.add(bestRuleId);
+    }
+  }
+
+  rawCategoryDiscount = Math.min(subtotalBDT, Math.max(0, Math.round(rawCategoryDiscount)));
+
+  const computePromoForBase = (baseAmount: number): number => {
+    const safeBase = Math.max(0, Math.round(baseAmount));
+    if (safeBase <= 0) return 0;
+    if (typeof params.promoDiscountOverrideBDT === 'number') {
+      return Math.min(safeBase, Math.max(0, Math.round(params.promoDiscountOverrideBDT)));
+    }
+    if (!params.promo) return 0;
+    const evalRes = evaluatePromoCode(params.promo, safeBase, nowMs);
+    return evalRes.valid ? evalRes.discountBDT : 0;
+  };
+
+  let categoryDiscountBDT = 0;
+  let promoDiscountBDT = 0;
+
+  if (stackingMode === 'stack') {
+    categoryDiscountBDT = rawCategoryDiscount;
+    // Sequential compounding: promo applies on remaining net promo-eligible subtotal
+    const remainingForPromo = Math.max(0, eligiblePromoSubtotalBDT - categoryDiscountBDT);
+    const nonOfferCatDiscount = Math.min(categoryDiscountBDT, eligiblePromoSubtotalBDT);
+    const promoBase =
+      applyCategoryToOfferItems && !allowPromoOnOfferItems
+        ? Math.max(0, eligiblePromoSubtotalBDT - nonOfferCatDiscount)
+        : remainingForPromo;
+    promoDiscountBDT = computePromoForBase(promoBase);
+  } else if (stackingMode === 'best_only') {
+    const standalonePromo = computePromoForBase(eligiblePromoSubtotalBDT);
+    if (standalonePromo > rawCategoryDiscount) {
+      promoDiscountBDT = standalonePromo;
+    } else {
+      categoryDiscountBDT = rawCategoryDiscount;
+    }
+  } else if (stackingMode === 'category_only') {
+    categoryDiscountBDT = rawCategoryDiscount;
+    if (rawCategoryDiscount === 0) {
+      promoDiscountBDT = computePromoForBase(eligiblePromoSubtotalBDT);
+    }
+  } else if (stackingMode === 'promo_only') {
+    const standalonePromo = computePromoForBase(eligiblePromoSubtotalBDT);
+    if (standalonePromo > 0) {
+      promoDiscountBDT = standalonePromo;
+    } else {
+      categoryDiscountBDT = rawCategoryDiscount;
+    }
+  }
+
+  let baseTotalDiscountBDT = Math.min(subtotalBDT, categoryDiscountBDT + promoDiscountBDT);
+  let discountCapApplied = false;
+
+  if (maxCap > 0 && baseTotalDiscountBDT > maxCap) {
+    discountCapApplied = true;
+    const rawSum = categoryDiscountBDT + promoDiscountBDT;
+    if (rawSum > 0) {
+      const nextCat = Math.round((categoryDiscountBDT / rawSum) * maxCap);
+      const nextPromo = Math.max(0, maxCap - nextCat);
+      categoryDiscountBDT = nextCat;
+      promoDiscountBDT = nextPromo;
+    } else {
+      categoryDiscountBDT = 0;
+      promoDiscountBDT = 0;
+    }
+    baseTotalDiscountBDT = categoryDiscountBDT + promoDiscountBDT;
+  }
+
+  const loyaltyPct = Math.max(0, Math.min(100, Number(params.loyaltyDiscountPercent ?? 0)));
+  const remainingAfterBase = Math.max(0, subtotalBDT - baseTotalDiscountBDT);
+  let loyaltyDiscountBDT =
+    loyaltyPct > 0 ? Math.round((remainingAfterBase * loyaltyPct) / 100) : 0;
+
+  if (maxCap > 0 && baseTotalDiscountBDT + loyaltyDiscountBDT > maxCap) {
+    discountCapApplied = true;
+    loyaltyDiscountBDT = Math.max(0, maxCap - baseTotalDiscountBDT);
+  }
+  loyaltyDiscountBDT = Math.min(remainingAfterBase, Math.max(0, loyaltyDiscountBDT));
+
+  const totalDiscountBDT = Math.min(subtotalBDT, baseTotalDiscountBDT + loyaltyDiscountBDT);
+  return {
+    subtotalBDT,
+    categoryDiscountBDT,
+    promoDiscountBDT,
+    baseTotalDiscountBDT,
+    loyaltyDiscountPercent: loyaltyPct,
+    loyaltyDiscountBDT,
+    totalDiscountBDT,
+    discountCapApplied,
+    stackingMode,
+    netSubtotalAfterDiscountBDT: Math.max(0, subtotalBDT - totalDiscountBDT),
+    appliedRuleIds: Array.from(appliedRuleIds),
+  };
+}
+
+/**
+ * Strict realized paid-and-delivered accounting rule:
+ * Revenue and loyalty spend count ONLY when:
+ *   status === 'settled' || (status === 'delivered' && paymentVerificationStatus === 'verified')
+ */
+export function isOrderRealizedPaidAndDelivered(order: {
+  status?: string | null;
+  paymentVerificationStatus?: string | null;
+  payment_verification_status?: string | null;
+}): boolean {
+  const status = String(order.status || '').trim().toLowerCase();
+  const verification = String(
+    order.paymentVerificationStatus ?? order.payment_verification_status ?? ''
+  )
+    .trim()
+    .toLowerCase();
+  return status === 'settled' || (status === 'delivered' && verification === 'verified');
+}
+
 export function formatCartItemKey(
   productId: string,
   variantId: string,
@@ -772,6 +1114,23 @@ export function getDescendantCategoryIds(
     }
   }
   return Array.from(visited);
+}
+
+const NOT_APPLICABLE_COLOR_TOKENS = new Set([
+  '',
+  'n/a',
+  'na',
+  'none',
+  'প্রযোজ্য নয়',
+  'প্রযোজ্য নয়',
+]);
+
+export function isColorNotApplicable(color?: string | null): boolean {
+  const normalized = String(color ?? '')
+    .normalize('NFC')
+    .trim()
+    .toLowerCase();
+  return NOT_APPLICABLE_COLOR_TOKENS.has(normalized);
 }
 
 export function isCosmeticsCategory(
@@ -837,16 +1196,12 @@ export function resolveColorHex(colorName?: string): string {
 
 export function getProductColorOptions(
   product: Pick<Product, 'categoryId' | 'colors' | 'colorOptions' | 'variants' | 'images'>,
-  categories?: Pick<Category, 'id' | 'parentId'>[]
+  _categories?: Pick<Category, 'id' | 'parentId'>[]
 ): ProductColorOption[] {
-  if (isCosmeticsCategory(product.categoryId, categories)) {
-    return [];
-  }
-
   const byKey = new Map<string, ProductColorOption>();
   const ensureEntry = (name: string, patch?: Partial<ProductColorOption>) => {
-    const clean = name.trim();
-    if (!clean) return;
+    const clean = (name || '').trim();
+    if (isColorNotApplicable(clean)) return;
     const key = clean.toLowerCase();
     const prev = byKey.get(key);
     byKey.set(key, {
@@ -869,7 +1224,7 @@ export function getProductColorOptions(
     ensureEntry(colorName);
   }
   for (const variant of product.variants || []) {
-    if (variant.color) {
+    if (variant.color && !isColorNotApplicable(variant.color)) {
       ensureEntry(variant.color, {
         nameBn: variant.colorBn,
         hex: variant.colorHex,
@@ -883,10 +1238,10 @@ export function getProductColorOptions(
 export function getImagesForProductColor(
   product: Pick<Product, 'categoryId' | 'images' | 'colorOptions' | 'variants'>,
   colorName?: string,
-  categories?: Pick<Category, 'id' | 'parentId'>[]
+  _categories?: Pick<Category, 'id' | 'parentId'>[]
 ): string[] {
   const baseImages = Array.isArray(product.images) ? product.images.filter(Boolean) : [];
-  if (!colorName || isCosmeticsCategory(product.categoryId, categories)) {
+  if (!colorName || isColorNotApplicable(colorName)) {
     return baseImages;
   }
   const clean = colorName.trim().toLowerCase();
@@ -903,13 +1258,13 @@ export function getImagesForProductColor(
 export function getVariantsForColor(
   product: Pick<Product, 'categoryId' | 'variants'>,
   colorName?: string,
-  categories?: Pick<Category, 'id' | 'parentId'>[]
+  _categories?: Pick<Category, 'id' | 'parentId'>[]
 ): ProductVariant[] {
   const all = Array.isArray(product.variants) ? product.variants : [];
-  if (!colorName || isCosmeticsCategory(product.categoryId, categories)) {
+  if (!colorName || isColorNotApplicable(colorName)) {
     return all;
   }
-  const hasAnyVariantColor = all.some((v) => Boolean(v.color?.trim()));
+  const hasAnyVariantColor = all.some((v) => !isColorNotApplicable(v.color));
   if (!hasAnyVariantColor) {
     return all;
   }
@@ -1073,9 +1428,11 @@ export interface ClientHistoryRecord {
   customerUid: string | null;
   orderCount: number;
   cancelledCount?: number;
+  returnedCount?: number;
   autoRiskFlag?: 'green' | 'yellow';
   totalUnits: number;
   totalSpentBDT: number;
+  realizedSpentBDT?: number;
   firstOrderAt: string | null;
   lastOrderAt: string | null;
   orders: ClientHistoryOrder[];

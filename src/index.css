@@ -182,6 +182,7 @@
     background-color: var(--dp-paper);
     color: var(--dp-ink);
     scroll-behavior: smooth;
+    overscroll-behavior-y: none;
     font-family: var(--dp-font-sans);
   }
 
@@ -189,11 +190,19 @@
     font-family: var(--dp-font-sans);
     background-color: var(--dp-paper);
     color: var(--dp-ink);
-    line-height: 1.65;
+    font-size: 15px;
+    line-height: 1.75;
+    overscroll-behavior-y: none;
     overflow-x: hidden;
   }
 
-  h1, h2, h3, .font-display, .font-serif-brand {
+  @media (min-width: 640px) {
+    body {
+      font-size: 16px;
+    }
+  }
+
+  h1, h2, h3, h4, .font-display, .font-serif-brand {
     font-family: var(--dp-font-display);
     text-wrap: balance;
   }
@@ -201,6 +210,7 @@
   html[lang="bn"] h1,
   html[lang="bn"] h2,
   html[lang="bn"] h3,
+  html[lang="bn"] h4,
   html[lang="bn"] .font-display,
   html[lang="bn"] .font-serif-brand {
     font-family: 'Hind Siliguri', 'Noto Serif Bengali', sans-serif;
@@ -210,10 +220,12 @@
     overflow-wrap: break-word;
   }
 
-  /* AppX v2.1 Indic / Bengali Shaping Safeguard: prevent tearing apart conjunct glyphs */
+  /* Indic / Bengali Shaping Safeguard: prevent tearing apart conjunct glyphs */
+  html[lang="bn"] body,
   html[lang="bn"] h1,
   html[lang="bn"] h2,
   html[lang="bn"] h3,
+  html[lang="bn"] h4,
   html[lang="bn"] p,
   html[lang="bn"] a,
   html[lang="bn"] button,
@@ -662,24 +674,77 @@
   animation: dpTactilePulse 260ms var(--dp-ease) 1;
 }
 
-.dp-tactile-panel:hover {
+button.dp-tactile-panel:hover,
+a.dp-tactile-panel:hover {
   transform: translate3d(0, -1.5px, 0);
   border-color: rgba(var(--dp-accent-rgb), 0.36);
   box-shadow: 0 12px 24px -18px rgba(var(--dp-ink-rgb), 0.18);
 }
 
 .dp-tactile-card:focus-visible,
-.dp-tactile-panel:focus-visible {
+button.dp-tactile-panel:focus-visible,
+a.dp-tactile-panel:focus-visible {
   outline: 2px solid var(--dp-accent);
   outline-offset: 2px;
   transform: translate3d(0, -2px, 0);
   border-color: rgba(var(--dp-accent-rgb), 0.55);
 }
 
-.dp-tactile-card:active,
-.dp-tactile-panel:active {
+button.dp-tactile-card:active,
+a.dp-tactile-card:active,
+button.dp-tactile-panel:active,
+a.dp-tactile-panel:active {
   transform: translate3d(0, -0.5px, 0) scale(0.992);
   box-shadow: 0 6px 14px -10px rgba(var(--dp-ink-rgb), 0.2);
+}
+
+/* Scope hover/active tilt so container panels (e.g. System Logs) never shift buttons on click */
+button.atelier-panel:hover,
+a.atelier-panel:hover {
+  border-color: rgba(var(--dp-accent-rgb), 0.42);
+}
+
+button.atelier-panel:active,
+a.atelier-panel:active {
+  transform: scale(0.994);
+}
+
+/* Pending Orders KPI Attention Hop — MUST stay strictly AFTER .atelier-panel / .dp-tactile-card hover rules */
+@keyframes pendingOrderCuteHop {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    box-shadow: 0 6px 18px -10px rgba(245, 158, 11, 0.32);
+  }
+  12% {
+    transform: translate3d(0, -12px, 0) rotate(-2.6deg);
+    box-shadow: 0 18px 28px -12px rgba(245, 158, 11, 0.46);
+  }
+  24% {
+    transform: translate3d(-6px, -4px, 0) rotate(2.1deg);
+  }
+  36% {
+    transform: translate3d(6px, -9px, 0) rotate(-1.8deg);
+  }
+  48% {
+    transform: translate3d(-3px, -2px, 0) rotate(1.1deg);
+  }
+  60% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    box-shadow: 0 6px 18px -10px rgba(245, 158, 11, 0.28);
+  }
+}
+
+.atelier-panel.order-alert-card-pulse,
+.atelier-panel.order-alert-card-pulse:hover {
+  animation: pendingOrderCuteHop 2.6s ease-in-out infinite !important;
+  transform-origin: center bottom !important;
+  border-color: rgba(245, 158, 11, 0.85) !important;
+  will-change: transform;
+}
+
+.atelier-panel.order-alert-card-pulse:focus-visible {
+  animation-play-state: paused;
 }
 
 /* Reduced Motion Guarantee */
@@ -689,6 +754,8 @@
   .dp-marquee-track,
   .dp-hero-first-word,
   .dp-daily-summary-shake,
+  .atelier-panel.order-alert-card-pulse,
+  .atelier-panel.order-alert-card-pulse:hover,
   .dp-tactile-card:hover {
     animation: none !important;
   }
@@ -701,11 +768,22 @@
   .dp-pay-card-25d[data-selected='true'],
   .dp-tactile-card:hover,
   .dp-tactile-card:focus-visible,
-  .dp-tactile-card:active,
-  .dp-tactile-panel:hover,
-  .dp-tactile-panel:focus-visible,
-  .dp-tactile-panel:active {
+  button.dp-tactile-card:active,
+  a.dp-tactile-card:active,
+  button.dp-tactile-panel:hover,
+  a.dp-tactile-panel:hover,
+  button.dp-tactile-panel:focus-visible,
+  a.dp-tactile-panel:focus-visible,
+  button.dp-tactile-panel:active,
+  a.dp-tactile-panel:active,
+  .atelier-panel.order-alert-card-pulse,
+  .atelier-panel.order-alert-card-pulse:hover {
     transform: none !important;
+  }
+
+  .dp-frosted-bar,
+  .frosted-glass-float {
+    animation: none !important;
   }
 
   *,
@@ -716,6 +794,54 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* 2.5D Horizontal Offer Carousel track — hide native scrollbars across browsers */
+.offer-carousel-track {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+  perspective: 1150px;
+}
+
+.offer-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+/* White frosted glass floating bar with gentle 5.5s bob */
+@keyframes frostedFloat55 {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.dp-frosted-bar,
+.frosted-glass-float {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(244, 246, 250, 0.72) 55%,
+    rgba(255, 255, 255, 0.82) 100%
+  );
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(var(--dp-ink-rgb), 0.14);
+  color: var(--dp-ink);
+  box-shadow:
+    0 16px 36px -14px rgba(var(--dp-ink-rgb), 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  animation: frostedFloat55 5.5s ease-in-out infinite;
+}
+
+.dp-frosted-bar:hover,
+.dp-frosted-bar:focus-within,
+.frosted-glass-float:hover,
+.frosted-glass-float:focus-within {
+  animation-play-state: paused;
 }
 
 @media print {

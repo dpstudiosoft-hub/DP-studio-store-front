@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { motion, useScroll, useTransform } from 'motion/react';
 import { LogoSlot } from './LogoSlot';
 
 /**
@@ -41,4 +42,54 @@ export function SectionReveal({
   className?: string;
 }) {
   return <div className={className}>{children}</div>;
+}
+
+function ParallaxAtelierFrameInner({
+  containerRef,
+  offsetPx,
+  children,
+}: {
+  containerRef: RefObject<HTMLDivElement | null>;
+  offsetPx: number;
+  children: ReactNode;
+}) {
+  const { scrollYProgress } = useScroll({
+    target: containerRef,
+    offset: ['start end', 'end start'],
+  });
+  const y = useTransform(scrollYProgress, [0, 1], [-offsetPx, offsetPx]);
+  return <motion.div style={{ y }}>{children}</motion.div>;
+}
+
+/**
+ * Hydration-safe scroll parallax wrapper. Always mounts containerRef first so
+ * motion/react useScroll never throws "Target ref is defined but not hydrated".
+ */
+export function ParallaxAtelierFrame({
+  children,
+  offsetPx = 24,
+  className = '',
+}: {
+  children: ReactNode;
+  offsetPx?: number;
+  className?: string;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  return (
+    <div ref={containerRef} className={`relative overflow-hidden ${className}`}>
+      {hydrated && containerRef.current ? (
+        <ParallaxAtelierFrameInner containerRef={containerRef} offsetPx={offsetPx}>
+          {children}
+        </ParallaxAtelierFrameInner>
+      ) : (
+        children
+      )}
+    </div>
+  );
 }

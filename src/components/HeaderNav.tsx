@@ -59,6 +59,7 @@ export function HeaderNav({
     { path: '/', labelEn: 'Home', labelBn: 'হোম' },
     { path: '/shop', labelEn: 'Shop', labelBn: 'শপ' },
     { path: '/collections', labelEn: 'Collections', labelBn: 'কালেকশন' },
+    { path: '/promo', labelEn: 'Offers', labelBn: 'অফার' },
     { path: '/wholesale', labelEn: 'Wholesale', labelBn: 'হোলসেল' },
     { path: '/track', labelEn: 'Track Order', labelBn: 'ট্র্যাক' },
     { path: '/about', labelEn: 'Factory', labelBn: 'কারখানা' },
@@ -84,7 +85,7 @@ export function HeaderNav({
         <div className="bg-dp-ink text-dp-on-dark border-b border-dp-accent/25 text-xs font-sans-ui relative z-40">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-center gap-3">
             <span className="inline-block w-1.5 h-1.5 rounded-full bg-dp-accent-dark shrink-0" aria-hidden="true" />
-            <p className="text-center tracking-wide truncate">{announcementText}</p>
+            <p className="text-center tracking-wide truncate whitespace-nowrap">{announcementText}</p>
             <button
               type="button"
               onClick={() => setAnnouncementDismissed(true)}
@@ -97,10 +98,10 @@ export function HeaderNav({
         </div>
       )}
 
-      {/* 2. Floating Glass-Morphism Pill Header (glassmorphism used strictly on header pill) */}
-      <header className="sticky top-0 z-40 px-3 sm:px-6 lg:px-8 pt-3 pb-2 pointer-events-none">
-        <div className="max-w-7xl mx-auto pointer-events-auto">
-          <div className="dp-header-pill px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+      {/* 2. Floating Translucent Sticky Header */}
+      <header className="sticky top-2 sm:top-3 z-40 px-2.5 sm:px-6 pointer-events-none">
+        <div className="max-w-[1440px] mx-auto pointer-events-auto">
+          <div className="dp-header-pill rounded-2xl sm:rounded-3xl border border-dp-ink/12 bg-dp-paper/86 backdrop-blur-xl overflow-hidden h-14 md:h-16 px-4 sm:px-6 flex items-center justify-between gap-3">
             {/* Left: Single modular Logo Slot */}
             <button
               type="button"

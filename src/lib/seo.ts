@@ -340,6 +340,7 @@ export function buildJsonLdGraphs(params: {
   const sameAs = [
     params.cms.socialLinks?.facebookUrl,
     params.cms.socialLinks?.instagramUrl,
+    params.cms.socialLinks?.tiktokUrl,
   ].filter((u): u is string => Boolean(u && isValidPublicHttpUrl(u)));
 
   const graphs: Record<string, unknown>[] = [];

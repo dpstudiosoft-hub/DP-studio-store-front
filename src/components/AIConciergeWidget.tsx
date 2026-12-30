@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { MessageCircle, Send, Sparkles, TicketCheck, X } from 'lucide-react';
+import { ArrowRight, MessageCircle, Send, Sparkles, TicketCheck, X } from 'lucide-react';
 import {
+  formatBDT,
   isValidPublicHttpUrl,
   type CustomerPublic,
   type Language,
@@ -9,6 +10,7 @@ import {
 } from '../lib/commerce';
 import type { AppAuthUser } from '../lib/supabaseClient';
 import { isLocalMockModeEnabled } from '../lib/supabaseService';
+import { toReadableErrorMessage } from '../lib/readableError';
 import { t } from '../lib/i18n';
 // TODO: REMOVE BEFORE PRODUCTION
 import { getMockSessionRole, getMockState, mockCreateSupportTicket, mockTrackOrder } from '../lib/mockStore';
@@ -27,6 +29,45 @@ interface ChatMessage {
   text: string;
   recommendedProductIds?: string[];
   ticketId?: string | null;
+}
+
+const CROSS_AGENT_A_MARKERS = ['dpfashion_agent_a_memory_v2', 'agent a', 'store manager'];
+
+/**
+ * Prevents raw JSON / markdown ```json fences or structured tool envelopes from leaking into Customer Service chat bubbles.
+ */
+export function sanitizeAssistantReply(raw: string): string {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+  const withoutFences = cleaned
+    .replace(/```(?:json)?\s*/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  if (withoutFences.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(withoutFences) as Record<string, unknown>;
+      const replyField =
+        typeof parsed.reply === 'string'
+          ? parsed.reply
+          : typeof parsed['/reply'] === 'string'
+            ? parsed['/reply']
+            : '';
+      if (replyField && replyField.trim()) {
+        return replyField.trim();
+      }
+    } catch {
+      const match = withoutFences.match(/"\/?reply"\s*:\s*"((?:\\.|[^"\\])*)"/);
+      if (match && match[1]) {
+        try {
+          return String(JSON.parse(`"${match[1]}"`)).trim();
+        } catch {
+          return match[1].trim();
+        }
+      }
+      return 'Thank you for reaching out to DP Fashion. How can I help you with our unstitched three-piece collections today?';
+    }
+  }
+  return withoutFences;
 }
 
 export function AIConciergeWidget({
@@ -58,6 +99,18 @@ export function AIConciergeWidget({
       const mockState = useMockCtx ? getMockState() : null;
       const mockOrderSummary = useMockCtx && trimmedOrder ? mockTrackOrder(trimmedOrder) : null;
 
+      const boundedHistory = messages
+        .filter((m): m is ChatMessage => m.role === 'user' || m.role === 'assistant')
+        .filter((m) => {
+          const lower = m.text.toLowerCase();
+          return !CROSS_AGENT_A_MARKERS.some((marker) => lower.includes(marker));
+        })
+        .slice(-15)
+        .map((m) => ({
+          role: m.role as 'user' | 'assistant',
+          content: m.text.slice(0, 220),
+        }));
+
       const res = await fetch('/api/agent-b', {
         method: 'POST',
         headers: {
@@ -66,6 +119,7 @@ export function AIConciergeWidget({
         body: JSON.stringify({
           message: trimmed,
           lang,
+          messages: boundedHistory,
           customerName: customer?.name || authUser?.displayName || undefined,
           customerContact:
             customerContact.trim() || customer?.phone || customer?.email || undefined,
@@ -85,10 +139,12 @@ export function AIConciergeWidget({
             : {}),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || 'Agent B could not respond.');
+        throw new Error(toReadableErrorMessage(data, 'Agent B could not respond.'));
       }
+
+      const safeReply = sanitizeAssistantReply(data.reply || '');
 
       if (useMockCtx && data.needsSupportTicket && data.ticketId) {
         mockCreateSupportTicket({
@@ -99,7 +155,7 @@ export function AIConciergeWidget({
           customerContact: customerContact.trim() || customer?.phone || customer?.email || '',
           orderNumber: trimmedOrder || undefined,
           question: trimmed,
-          agentReplySummary: data.reply || '',
+          agentReplySummary: safeReply,
         });
       }
 
@@ -107,7 +163,7 @@ export function AIConciergeWidget({
         ...prev,
         {
           role: 'assistant',
-          text: data.reply || '',
+          text: safeReply,
           recommendedProductIds: Array.isArray(data.recommendedProductIds)
             ? data.recommendedProductIds
             : [],
@@ -119,7 +175,7 @@ export function AIConciergeWidget({
         ...prev,
         {
           role: 'error',
-          text: err instanceof Error ? err.message : 'Unable to reach DP Fashion concierge.',
+          text: toReadableErrorMessage(err, 'Unable to reach DP Fashion concierge.'),
         },
       ]);
     } finally {
@@ -132,9 +188,15 @@ export function AIConciergeWidget({
   const safeFacebookUrl = isValidPublicHttpUrl(cms.socialLinks.facebookUrl)
     ? cms.socialLinks.facebookUrl.trim()
     : '';
+  const safeInstagramUrl = isValidPublicHttpUrl(cms.socialLinks.instagramUrl)
+    ? cms.socialLinks.instagramUrl.trim()
+    : '';
+  const safeTiktokUrl = isValidPublicHttpUrl(cms.socialLinks.tiktokUrl || '')
+    ? (cms.socialLinks.tiktokUrl || '').trim()
+    : '';
 
   return (
-    <div className="no-print fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5">
+    <div className="no-print fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 flex flex-col items-end gap-2.5">
       {open && (
         <div
           className="dp-modal-enter w-[calc(100vw-2rem)] sm:w-80 atelier-panel-dark rounded-xl border border-dp-accent-dark/40 overflow-hidden shadow-2xl"
@@ -181,7 +243,7 @@ export function AIConciergeWidget({
                   {m.text}
                 </div>
                 {m.recommendedProductIds && m.recommendedProductIds.length > 0 && (
-                  <div className="mr-6 flex flex-wrap gap-1">
+                  <div className="mr-6 flex flex-col gap-1.5">
                     {m.recommendedProductIds
                       .map((id) => products.find((p) => p.id === id))
                       .filter((p): p is Product => Boolean(p))
@@ -191,9 +253,20 @@ export function AIConciergeWidget({
                           key={prod.id}
                           type="button"
                           onClick={() => onOpenProduct(prod)}
-                          className="px-2 py-0.5 rounded bg-dp-ink-input border border-dp-accent-dark/40 text-[10px] text-dp-accent-dark hover:bg-dp-accent/20 transition-colors text-left truncate max-w-[200px]"
+                          className="w-full px-2.5 py-2 rounded-lg bg-dp-ink-input border border-dp-accent-dark/40 hover:bg-dp-accent/18 transition-colors flex items-center justify-between gap-2 text-left"
                         >
-                          {lang === 'bn' ? prod.titleBn : prod.titleEn}
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-medium text-dp-on-dark truncate">
+                              {lang === 'bn' ? prod.titleBn : prod.titleEn}
+                            </div>
+                            <div className="text-[10px] font-mono-num text-dp-accent-dark font-semibold">
+                              {formatBDT(prod.priceBDT, lang)}
+                            </div>
+                          </div>
+                          <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-semibold text-dp-accent-dark whitespace-nowrap">
+                            <span>{lang === 'bn' ? 'দেখুন' : 'View'}</span>
+                            <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                          </span>
                         </button>
                       ))}
                   </div>
@@ -233,10 +306,10 @@ export function AIConciergeWidget({
               />
             </div>
 
-            {(hasWhatsapp || hasMessenger || safeFacebookUrl) && (
-              <div className="flex items-center justify-between pt-1 border-t border-dp-on-dark/10">
-                <span className="text-dp-on-dark/50">{lang === 'bn' ? 'সরাসরি:' : 'Chat:'}</span>
-                <div className="flex items-center gap-2.5">
+            {(hasWhatsapp || hasMessenger || safeFacebookUrl || safeInstagramUrl || safeTiktokUrl) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-dp-on-dark/10">
+                <span className="text-dp-on-dark/50">{lang === 'bn' ? 'সরাসরি:' : 'Channels:'}</span>
+                <div className="flex flex-wrap items-center gap-2.5">
                   {hasWhatsapp && (
                     <a
                       href={`https://wa.me/${cms.socialLinks.whatsappNumber.replace(/[^0-9]/g, '')}`}
@@ -255,6 +328,36 @@ export function AIConciergeWidget({
                       className="text-dp-accent-dark hover:underline"
                     >
                       Messenger
+                    </a>
+                  )}
+                  {safeFacebookUrl && (
+                    <a
+                      href={safeFacebookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-dp-accent-dark hover:underline"
+                    >
+                      Facebook
+                    </a>
+                  )}
+                  {safeInstagramUrl && (
+                    <a
+                      href={safeInstagramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-dp-accent-dark hover:underline"
+                    >
+                      Instagram
+                    </a>
+                  )}
+                  {safeTiktokUrl && (
+                    <a
+                      href={safeTiktokUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-dp-accent-dark hover:underline"
+                    >
+                      TikTok
                     </a>
                   )}
                 </div>
@@ -297,7 +400,7 @@ export function AIConciergeWidget({
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-label={t(lang, 'aiConciergeTitle')}
-        className="px-3.5 py-2 rounded-full bg-dp-ink hover:bg-dp-ink-input text-dp-on-dark border border-dp-accent-dark/60 font-semibold text-xs shadow-xl flex items-center gap-2 transition-colors whitespace-nowrap"
+        className="h-11 px-4 rounded-full bg-dp-ink hover:bg-dp-ink-input text-dp-on-dark border border-dp-accent-dark/60 font-semibold text-xs shadow-xl flex items-center gap-2 transition-colors whitespace-nowrap"
       >
         <MessageCircle className="w-4 h-4 text-dp-accent-dark" />
         <span>{lang === 'bn' ? 'ডিপি ফ্যাশন সহায়ক' : 'DP Assistant'}</span>

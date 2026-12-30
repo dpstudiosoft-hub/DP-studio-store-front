@@ -84,7 +84,7 @@ export function HeroMediaFrame({
           muted
           loop
           playsInline
-          className="absolute inset-0 w-full h-full object-cover z-0"
+          className="absolute inset-0 w-full h-full object-cover object-center z-0"
         />
       ) : (
         effectiveSlides.map((slide, idx) => {
@@ -100,7 +100,7 @@ export function HeroMediaFrame({
                   : 'DP Fashion Pakistani-inspired Unstitched Three Piece ensemble')
               }
               aria-hidden={!isCurrent}
-              className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ease-in-out ${
+              className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-700 ease-in-out ${
                 isCurrent ? 'opacity-100 dp-ken-burns z-0' : 'opacity-0 pointer-events-none z-0'
               }`}
             />
@@ -136,7 +136,7 @@ export function HeroMediaFrame({
             backgroundColor: badge.imageUrl ? 'transparent' : badge.bgColor || undefined,
             color: badge.textColor || undefined,
           }}
-          className={`absolute top-4 right-4 z-10 flex flex-col items-center justify-center text-center hover:scale-105 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dp-accent ${
+          className={`absolute top-3 right-3 sm:top-4 sm:right-4 max-w-[38%] max-h-[44%] z-10 flex flex-col items-center justify-center text-center hover:scale-105 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dp-accent ${
             badge.imageUrl
               ? 'p-0 drop-shadow-xl'
               : 'rounded-full shadow-lg border border-dp-accent/55 bg-dp-ink text-dp-accent-dark p-2.5'

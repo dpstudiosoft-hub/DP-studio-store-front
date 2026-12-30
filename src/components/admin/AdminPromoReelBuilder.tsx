@@ -266,7 +266,7 @@ export function AdminPromoReelBuilder({ lang }: AdminPromoReelBuilderProps) {
       <div className="border-b border-dp-ink/10 pb-2.5">
         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold flex items-center gap-1.5">
           <Film className="w-3.5 h-3.5" />
-          <span>05 · Lightweight Promo Reel Builder</span>
+          <span>Lightweight Promo Reel Builder</span>
         </div>
         <h3 className="font-display text-lg font-semibold text-dp-ink">
           {lang === 'bn'

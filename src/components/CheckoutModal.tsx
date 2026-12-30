@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   calculateCartTotals,
+  computeOrderDiscounts,
   formatBDT,
   formatCartItemKey,
   resolveColorHex,
@@ -41,6 +42,7 @@ import { OrderStatusTimeline } from './OrderStatusTimeline';
 import { PaymentMethodGrid } from './PaymentMethodIcons';
 import {
   getTurnstileClientConfig,
+  preloadTurnstileScript,
   TurnstileWidget,
   type TurnstileWidgetStatus,
 } from './TurnstileWidget';
@@ -116,6 +118,7 @@ export function CheckoutModal({
     },
     safeMarginPx: 28,
   });
+  const formOpenedAtRef = useRef<number>(Date.now());
   const idempotencyKeyRef = useRef<string>(
     `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   );
@@ -142,7 +145,10 @@ export function CheckoutModal({
   }, [open, cartSignature, zone, paymentMethod, appliedPromo?.code]);
 
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      formOpenedAtRef.current = Date.now();
+      preloadTurnstileScript();
+    } else {
       setTurnstileToken(undefined);
       setTurnstileResetSignal((n) => n + 1);
       setPaymentProofDataUrl(undefined);
@@ -200,16 +206,18 @@ export function CheckoutModal({
   useEffect(() => {
     if (!appliedPromo?.code) return;
     let cancelled = false;
-    void validatePromoCodeForCheckout(appliedPromo.code, rawSubtotal).then((res) => {
-      if (cancelled) return;
-      if (res.valid) {
-        setAppliedPromo(res);
-        setPromoFeedback({ ok: true, text: lang === 'bn' ? res.messageBn : res.messageEn });
-      } else {
-        setAppliedPromo(null);
-        setPromoFeedback({ ok: false, text: lang === 'bn' ? res.messageBn : res.messageEn });
-      }
-    });
+    void validatePromoCodeForCheckout(appliedPromo.code, rawSubtotal)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.valid) {
+          setAppliedPromo(res);
+          setPromoFeedback({ ok: true, text: lang === 'bn' ? res.messageBn : res.messageEn });
+        } else {
+          setAppliedPromo(null);
+          setPromoFeedback({ ok: false, text: lang === 'bn' ? res.messageBn : res.messageEn });
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -225,13 +233,28 @@ export function CheckoutModal({
   const codEnabled = methods?.cod?.enabled !== false;
 
   const subDhakaFee = cms.subDhakaDeliveryFee ?? 100;
+  const discountBreakdown = computeOrderDiscounts({
+    items: items.map((i) => {
+      const prod = products.find((p) => p.id === i.productId);
+      return {
+        productId: i.productId,
+        categoryId: prod?.categoryId || '',
+        subcategoryId: prod?.subcategoryId || null,
+        unitPriceBDT: i.unitPriceBDT,
+        quantity: i.quantity,
+        isOfferItem: Boolean(i.promoPageId || prod?.inOfferPage),
+      };
+    }),
+    discountSettings: cms.discountSettings,
+    promoDiscountOverrideBDT: appliedPromo?.valid ? appliedPromo.discountBDT : 0,
+  });
   const totals = calculateCartTotals(
     items,
     zone,
     cms.freeShippingThreshold,
     cms.dhakaDeliveryFee,
     cms.outsideDhakaDeliveryFee,
-    appliedPromo?.valid ? appliedPromo.discountBDT : 0,
+    discountBreakdown.totalDiscountBDT,
     subDhakaFee
   );
 
@@ -315,8 +338,17 @@ export function CheckoutModal({
 
     const mockActive = isMockStoreActive();
     const { siteKey, missingSiteKeyInProd } = getTurnstileClientConfig();
+    const elapsedMs = Date.now() - formOpenedAtRef.current;
+    const stalledWhileLoading =
+      (turnstileStatus === 'loading' || turnstileStatus === 'error') &&
+      !turnstileToken &&
+      elapsedMs >= 1500;
     const useTurnstileFallback =
-      !mockActive && (missingSiteKeyInProd || !siteKey || turnstileStatus === 'unavailable');
+      !mockActive &&
+      (missingSiteKeyInProd ||
+        !siteKey ||
+        turnstileStatus === 'unavailable' ||
+        stalledWhileLoading);
 
     if (!mockActive && !useTurnstileFallback && siteKey && !turnstileToken) {
       if (turnstileStatus === 'loading' || turnstileStatus === 'error') {
@@ -498,44 +530,46 @@ export function CheckoutModal({
             </div>
 
             <div className="border border-dp-on-dark/12 rounded-lg overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-dp-ink-input text-[11px] uppercase tracking-wider text-dp-on-dark/65">
-                  <tr>
-                    <th className="text-left px-4 py-3">Item</th>
-                    <th className="text-right px-4 py-3">Qty</th>
-                    <th className="text-right px-4 py-3">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-dp-on-dark/10">
-                  {confirmedOrder.items.map((it, idx) => (
-                    <tr key={idx}>
-                      <td className="px-4 py-3">
-                        <div className="text-dp-on-dark">
-                          {lang === 'bn' ? it.titleBn : it.titleEn}
-                        </div>
-                        <div className="text-xs text-dp-on-dark/65 flex flex-wrap items-center gap-2 mt-0.5">
-                          <span>{it.variantLabel}</span>
-                          {it.color && (
-                            <span className="inline-flex items-center gap-1 text-dp-accent-dark">
-                              <span
-                                className="w-2.5 h-2.5 rounded-full border border-dp-on-dark/35 inline-block"
-                                style={{
-                                  backgroundColor: it.colorHex || resolveColorHex(it.color),
-                                }}
-                              />
-                              <span>{lang === 'bn' && it.colorBn ? it.colorBn : it.color}</span>
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono-num">{it.quantity}</td>
-                      <td className="px-4 py-3 text-right font-mono-num">
-                        {formatBDT(it.unitPriceBDT * it.quantity, lang)}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-dp-ink-input text-[11px] uppercase tracking-wider text-dp-on-dark/65">
+                    <tr>
+                      <th className="text-left px-3 sm:px-4 py-2.5 sm:py-3 align-middle">Item</th>
+                      <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap">Qty</th>
+                      <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap">Amount</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-dp-on-dark/10">
+                    {confirmedOrder.items.map((it, idx) => (
+                      <tr key={idx}>
+                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle">
+                          <div className="text-dp-on-dark">
+                            {lang === 'bn' ? it.titleBn : it.titleEn}
+                          </div>
+                          <div className="text-xs text-dp-on-dark/65 flex flex-wrap items-center gap-2 mt-0.5">
+                            <span>{it.variantLabel}</span>
+                            {it.color && (
+                              <span className="inline-flex items-center gap-1 text-dp-accent-dark">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full border border-dp-on-dark/35 inline-block"
+                                  style={{
+                                    backgroundColor: it.colorHex || resolveColorHex(it.color),
+                                  }}
+                                />
+                                <span>{lang === 'bn' && it.colorBn ? it.colorBn : it.color}</span>
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap">{it.quantity}</td>
+                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap">
+                          {formatBDT(it.unitPriceBDT * it.quantity, lang)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               <div className="bg-dp-ink-input px-4 py-3.5 border-t border-dp-on-dark/12 flex flex-col items-end gap-1 text-sm">
                 <div className="text-dp-on-dark/70 text-xs">
                   {t(lang, 'subtotal')}:{' '}
@@ -728,7 +762,7 @@ export function CheckoutModal({
 
             <div className="space-y-3">
               <div className="text-xs font-medium text-dp-accent-dark">
-                01 · {lang === 'bn' ? 'ডেলিভারি তথ্য' : 'Delivery Details'}
+                {lang === 'bn' ? 'ডেলিভারি তথ্য' : 'Delivery Details'}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
@@ -803,7 +837,7 @@ export function CheckoutModal({
 
             <div className="space-y-2.5">
               <div className="text-xs font-medium text-dp-accent-dark">
-                02 · {t(lang, 'shippingZone')}
+                {t(lang, 'shippingZone')}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <button
@@ -856,7 +890,7 @@ export function CheckoutModal({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-medium text-dp-accent-dark">
-                  03 · {t(lang, 'paymentMethod')}
+                  {t(lang, 'paymentMethod')}
                 </div>
                 <span className="text-[10px] text-dp-on-dark/55">
                   {lang === 'bn' ? 'সক্রিয় মাধ্যম নির্বাচন করুন' : 'Grayed icons are unavailable'}

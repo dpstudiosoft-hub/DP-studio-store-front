@@ -68,6 +68,73 @@ async function logSmsAttempt(params: {
   }
 }
 
+export async function fetchWithBoundedRetry(
+  url: string,
+  init: RequestInit,
+  options?: { timeoutMs?: number; maxRetries?: number }
+): Promise<Response> {
+  const timeoutMs = options?.timeoutMs ?? 8000;
+  const maxRetries = Math.max(0, Math.min(3, options?.maxRetries ?? 2));
+  let lastError: unknown;
+  let lastRes: Response | null = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const res = await fetchWithTimeout(url, init, timeoutMs);
+      if (res.ok || (res.status !== 429 && res.status < 500) || attempt === maxRetries) {
+        return res;
+      }
+      lastRes = res;
+    } catch (err) {
+      lastError = err;
+      if (attempt === maxRetries) throw err;
+    }
+    const backoffMs = Math.min(800, 120 * 2 ** attempt);
+    await new Promise((resolve) => setTimeout(resolve, backoffMs));
+  }
+
+  if (lastRes) return lastRes;
+  throw lastError instanceof Error ? lastError : new Error('Notification request failed.');
+}
+
+async function logOutboxFailureTelemetry(params: {
+  channel: 'sms' | 'telegram' | 'whatsapp' | 'email';
+  provider: string;
+  orderNumber?: string;
+  error: string;
+  env: WorkerEnv;
+}): Promise<void> {
+  logWorkerEvent('warn', 'order_alert.outbox_failed', {
+    channel: params.channel,
+    provider: params.provider,
+    orderNumber: params.orderNumber || null,
+    error: params.error.slice(0, 240),
+  });
+  if (!hasSupabaseServiceRole(params.env)) return;
+  try {
+    await supabaseRestUpsert({
+      table: 'system_logs',
+      row: {
+        category: 'comms',
+        level: 'warn',
+        direction: 'out',
+        event: 'order_alert.outbox_failed',
+        actor: params.orderNumber || params.provider,
+        message: `${params.channel.toUpperCase()} alert exhausted retries: ${params.error.slice(0, 200)}`,
+        meta: {
+          channel: params.channel,
+          provider: params.provider,
+          orderNumber: params.orderNumber || null,
+          maxRetries: 2,
+        },
+      },
+      env: params.env,
+    });
+  } catch {
+    // Non-blocking telemetry write
+  }
+}
+
 export async function dispatchSmsAlert(params: {
   recipient: string;
   message: string;
@@ -112,7 +179,7 @@ export async function dispatchSmsAlert(params: {
         await logSmsAttempt({ orderNumber: params.orderNumber, template, recipient, provider, status: 'skipped', lastError: error, env: params.env });
         return { channel: 'sms', status: 'skipped', provider, recipient, error };
       }
-      const res = await fetchWithTimeout(
+      const res = await fetchWithBoundedRetry(
         'https://smsplus.sslwireless.com/api/v3/send-sms',
         {
           method: 'POST',
@@ -125,7 +192,7 @@ export async function dispatchSmsAlert(params: {
             csms_id: params.orderNumber || `dp-${Date.now()}`,
           }),
         },
-        8000
+        { timeoutMs: 8000, maxRetries: 2 }
       );
       const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       const ok = res.ok && String(data?.status || '').toUpperCase() === 'SUCCESS';
@@ -158,7 +225,7 @@ export async function dispatchSmsAlert(params: {
       url.searchParams.set('senderid', senderId);
       url.searchParams.set('message', params.message);
 
-      const res = await fetchWithTimeout(url.toString(), { method: 'GET' }, 8000);
+      const res = await fetchWithBoundedRetry(url.toString(), { method: 'GET' }, { timeoutMs: 8000, maxRetries: 2 });
       const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       const ok = res.ok && Number(data?.response_code) === 202;
       const errMsg = ok ? undefined : toReadableErrorMessage(data, `BulkSMSBD HTTP ${res.status}`);
@@ -181,7 +248,7 @@ export async function dispatchSmsAlert(params: {
       await logSmsAttempt({ orderNumber: params.orderNumber, template, recipient, provider, status: 'skipped', lastError: error, env: params.env });
       return { channel: 'sms', status: 'skipped', provider, recipient, error };
     }
-    const res = await fetchWithTimeout(
+    const res = await fetchWithBoundedRetry(
       webhookUrl,
       {
         method: 'POST',
@@ -198,7 +265,7 @@ export async function dispatchSmsAlert(params: {
           orderNumber: params.orderNumber,
         }),
       },
-      8000
+      { timeoutMs: 8000, maxRetries: 2 }
     );
     const ok = res.ok;
     const errMsg = ok ? undefined : `SMS webhook returned HTTP ${res.status}`;
@@ -214,6 +281,13 @@ export async function dispatchSmsAlert(params: {
     return { channel: 'sms', status: ok ? 'sent' : 'failed', provider, recipient, error: errMsg };
   } catch (err) {
     const errMsg = toReadableErrorMessage(err, 'SMS dispatch failed.');
+    await logOutboxFailureTelemetry({
+      channel: 'sms',
+      provider,
+      orderNumber: params.orderNumber,
+      error: errMsg,
+      env: params.env,
+    });
     await logSmsAttempt({
       orderNumber: params.orderNumber,
       template,
@@ -244,23 +318,30 @@ export async function dispatchTelegramAlert(params: {
     };
   }
   try {
-    const res = await fetchWithTimeout(
+    const res = await fetchWithBoundedRetry(
       `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: chatId, text: params.text }),
       },
-      8000
+      { timeoutMs: 8000, maxRetries: 2 }
     );
     const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!res.ok || data?.ok === false) {
+      const errMsg = toReadableErrorMessage(data, `Telegram API HTTP ${res.status}`);
+      await logOutboxFailureTelemetry({
+        channel: 'telegram',
+        provider: 'telegram_bot',
+        error: errMsg,
+        env: params.env,
+      });
       return {
         channel: 'telegram',
         status: 'failed',
         provider: 'telegram_bot',
         recipient: chatId,
-        error: toReadableErrorMessage(data, `Telegram API HTTP ${res.status}`),
+        error: errMsg,
       };
     }
     const resultObj = (data?.result || {}) as { message_id?: number };
@@ -272,12 +353,19 @@ export async function dispatchTelegramAlert(params: {
       messageId: resultObj.message_id ? String(resultObj.message_id) : undefined,
     };
   } catch (err) {
+    const errMsg = toReadableErrorMessage(err, 'Telegram dispatch failed.');
+    await logOutboxFailureTelemetry({
+      channel: 'telegram',
+      provider: 'telegram_bot',
+      error: errMsg,
+      env: params.env,
+    });
     return {
       channel: 'telegram',
       status: 'failed',
       provider: 'telegram_bot',
       recipient: chatId,
-      error: toReadableErrorMessage(err, 'Telegram dispatch failed.'),
+      error: errMsg,
     };
   }
 }
@@ -299,7 +387,7 @@ export async function dispatchWhatsAppAlert(params: {
     };
   }
   try {
-    const res = await fetchWithTimeout(
+    const res = await fetchWithBoundedRetry(
       webhookUrl,
       {
         method: 'POST',
@@ -311,15 +399,22 @@ export async function dispatchWhatsAppAlert(params: {
         },
         body: JSON.stringify({ to: recipient, message: params.text }),
       },
-      8000
+      { timeoutMs: 8000, maxRetries: 2 }
     );
     if (!res.ok) {
+      const errMsg = `WhatsApp webhook HTTP ${res.status}`;
+      await logOutboxFailureTelemetry({
+        channel: 'whatsapp',
+        provider: 'whatsapp_webhook',
+        error: errMsg,
+        env: params.env,
+      });
       return {
         channel: 'whatsapp',
         status: 'failed',
         provider: 'whatsapp_webhook',
         recipient,
-        error: `WhatsApp webhook HTTP ${res.status}`,
+        error: errMsg,
       };
     }
     logWorkerEvent('info', 'whatsapp_alert_sent', { recipient });
@@ -330,12 +425,19 @@ export async function dispatchWhatsAppAlert(params: {
       recipient,
     };
   } catch (err) {
+    const errMsg = toReadableErrorMessage(err, 'WhatsApp dispatch failed.');
+    await logOutboxFailureTelemetry({
+      channel: 'whatsapp',
+      provider: 'whatsapp_webhook',
+      error: errMsg,
+      env: params.env,
+    });
     return {
       channel: 'whatsapp',
       status: 'failed',
       provider: 'whatsapp_webhook',
       recipient,
-      error: toReadableErrorMessage(err, 'WhatsApp dispatch failed.'),
+      error: errMsg,
     };
   }
 }

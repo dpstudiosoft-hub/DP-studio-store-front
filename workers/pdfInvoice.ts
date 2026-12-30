@@ -1,4 +1,10 @@
+import { formatDualCalendarTimestamp } from '../src/lib/banglaDate';
 import type { Order } from '../src/lib/commerce';
+import {
+  DP_CREST_LOGO_HEIGHT,
+  DP_CREST_LOGO_WIDTH,
+  getDpCrestLogoJpegBytes,
+} from './dpCrestLogoBytes';
 
 function sanitizePdfAscii(raw: unknown): string {
   const s = String(raw ?? '')
@@ -43,6 +49,17 @@ function estimateTextWidth(text: string, size: number): number {
   return sanitizePdfAscii(text).length * size * 0.48;
 }
 
+function concatUint8Arrays(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, c) => sum + c.length, 0);
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return merged;
+}
+
 const METHOD_DISPLAY: Record<string, string> = {
   cod: 'COD (Cash on Delivery)',
   bkash: 'bKash (Mobile Wallet)',
@@ -63,9 +80,7 @@ export function buildOrderInvoicePdfBytes(
   const brandName = sanitizePdfAscii(brand?.brandName || 'DP FASHION').toUpperCase();
   const invoiceNumber = sanitizePdfAscii(order.invoiceNumber || `INV-${order.orderNumber}`);
   const orderNumber = sanitizePdfAscii(order.orderNumber);
-  const orderDate = sanitizePdfAscii(
-    order.createdAt ? new Date(order.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)
-  );
+  const dualDate = formatDualCalendarTimestamp(order.createdAt || new Date());
 
   const ops: string[] = [];
   // Page A4 = 595 x 842
@@ -124,29 +139,36 @@ export function buildOrderInvoicePdfBytes(
     ops.push(`${rgb[0]} ${rgb[1]} ${rgb[2]} RG ${width} w ${x1} ${y1} m ${x2} ${y2} l S`);
   };
 
-  // 4. Centered DP Heritage Crest emblem at top
-  drawCentered('DP FASHION', 782, { font: 'F4', size: 8.5, r: 0.56, g: 0.42, b: 0.16 });
-  // Stylized faceted 'd' + 'p' crest shapes in vector
-  ops.push(`0.71 0.24 0.20 rg 276 742 18 22 re f`);
-  ops.push(`0.12 0.48 0.38 rg 276 742 10 9 re f`);
-  ops.push(`0.980 0.965 0.925 rg 281 748 8 8 re f`);
-  ops.push(`0.12 0.29 0.39 rg 299 737 18 22 re f`);
-  ops.push(`0.83 0.62 0.24 rg 307 750 10 9 re f`);
-  ops.push(`0.980 0.965 0.925 rg 304 745 8 8 re f`);
-  // Gold filigree wreath strokes under emblem
-  drawLine(258, 732, 337, 732, 0.9, [0.72, 0.57, 0.28]);
-  drawLine(275, 728, 320, 728, 0.6, [0.78, 0.66, 0.42]);
+  // 4. Centered DP Fashion exact original crest logo (1:1 native ratio, JPEG XObject /Im1)
+  const logoSizePt = 58;
+  const logoX = (595 - logoSizePt) / 2;
+  const logoY = 738;
+  ops.push(`q ${logoSizePt} 0 0 ${logoSizePt} ${logoX.toFixed(1)} ${logoY.toFixed(1)} cm /Im1 Do Q`);
+  // Delicate antique gold divider beneath crest logo
+  drawLine(258, 730, 337, 730, 0.9, [0.72, 0.57, 0.28]);
+  drawLine(275, 726, 320, 726, 0.6, [0.78, 0.66, 0.42]);
 
   // 5. Large Centered Gold Serif Title & Subtitle
-  drawCentered(brandName, 696, { font: 'F3', size: 22, r: 0.62, g: 0.48, b: 0.23 });
-  drawCentered('OFFICIAL COMMERCIAL INVOICE', 678, { font: 'F2', size: 9.5, r: 0.17, g: 0.15, b: 0.13 });
+  drawCentered(brandName, 697, { font: 'F3', size: 22, r: 0.62, g: 0.48, b: 0.23 });
+  drawCentered('OFFICIAL COMMERCIAL INVOICE', 680, { font: 'F2', size: 9.5, r: 0.17, g: 0.15, b: 0.13 });
 
-  // 6. Centered Metadata Bar: INVOICE # | ORDER # | DATE
-  const metaString = `INVOICE #: ${invoiceNumber}   |   ORDER #: ${orderNumber}   |   DATE: ${orderDate}`;
-  drawCentered(metaString, 646, { font: 'F2', size: 9, r: 0.16, g: 0.15, b: 0.13 });
+  // 6. Dual-Calendar Metadata Strip: Invoice #, Order #, Gregorian + Revised 2019 Bangla + BST Time
+  ops.push(`0.945 0.918 0.851 rg 54 632 487 34 re f`);
+  drawLine(54, 666, 541, 666, 0.55, [0.78, 0.67, 0.44]);
+  drawLine(54, 632, 541, 632, 0.55, [0.78, 0.67, 0.44]);
+  drawCentered(
+    `INVOICE #: ${invoiceNumber}   |   ORDER #: ${orderNumber}`,
+    653,
+    { font: 'F2', size: 8.6, r: 0.16, g: 0.15, b: 0.13 }
+  );
+  drawCentered(
+    `${dualDate.gregorianDateEn}   |   ${dualDate.bangla.formattedEn}   |   ${dualDate.dhakaTimeEn} (Asia/Dhaka)`,
+    639,
+    { font: 'F3', size: 8.2, r: 0.30, g: 0.24, b: 0.16 }
+  );
 
   // 7. Two-Column Info Blocks: BILL & SHIP TO | PAYMENT & FULFILLMENT
-  let y = 610;
+  let y = 608;
   drawText('BILL & SHIP TO', 54, y, { font: 'F2', size: 9.5, r: 0.16, g: 0.15, b: 0.13 });
   drawText('PAYMENT & FULFILLMENT', 318, y, { font: 'F2', size: 9.5, r: 0.16, g: 0.15, b: 0.13 });
   drawLine(54, y - 5, 286, y - 5, 0.6, [0.78, 0.67, 0.44]);
@@ -173,7 +195,13 @@ export function buildOrderInvoicePdfBytes(
   );
   y -= 15;
 
-  const addrLines = wrapLine(`${order.address}, ${order.city} (${order.shippingZone === 'dhaka' ? 'dhaka' : 'outside dhaka'})`, 40);
+  const zoneLabel =
+    order.shippingZone === 'dhaka'
+      ? 'dhaka'
+      : order.shippingZone === 'sub_dhaka'
+        ? 'sub dhaka'
+        : 'outside dhaka';
+  const addrLines = wrapLine(`${order.address}, ${order.city} (${zoneLabel})`, 40);
   for (let i = 0; i < addrLines.length; i += 1) {
     drawText(addrLines[i], 54, y, { font: 'F3', size: 10 });
     if (i === 0 && (order.paymentTxId || order.paymentReference)) {
@@ -225,7 +253,7 @@ export function buildOrderInvoicePdfBytes(
       y -= 13;
     }
     y -= 5;
-    if (y < 185) break;
+    if (y < 215) break;
   }
 
   const tableBottom = y;
@@ -235,30 +263,76 @@ export function buildOrderInvoicePdfBytes(
     drawLine(colX, tableBottom, colX, tableTop, 0.45, [0.80, 0.70, 0.48]);
   }
 
-  // 9. Right-aligned Totals Block
-  y = tableBottom - 24;
-  const labelX = 352;
+  // 9. Right-aligned Totals Block with Split Discounts (Category / Promo / Loyalty / Total + Cap notice)
+  y = tableBottom - 22;
+  const labelX = 326;
   const valX = 468;
 
-  drawText('Subtotal:', labelX, y, { font: 'F3', size: 10 });
-  drawText(fmtBdt(order.subtotalBDT), valX, y, { font: 'F3', size: 10 });
-  y -= 16;
+  drawText('Subtotal:', labelX, y, { font: 'F3', size: 9.8 });
+  drawText(fmtBdt(order.subtotalBDT), valX, y, { font: 'F3', size: 9.8 });
+  y -= 15;
 
-  if (order.discountBDT && order.discountBDT > 0) {
-    drawText(`Discount${order.promoCode ? ` (${order.promoCode})` : ''}:`, labelX, y, { font: 'F3', size: 10, r: 0.12, g: 0.48, b: 0.38 });
-    drawText(`-${fmtBdt(order.discountBDT)}`, valX, y, { font: 'F3', size: 10, r: 0.12, g: 0.48, b: 0.38 });
-    y -= 16;
+  const categoryDisc = Math.max(0, Math.round(Number(order.categoryDiscountBDT ?? 0)));
+  const promoDisc = Math.max(0, Math.round(Number(order.promoDiscountBDT ?? 0)));
+  const loyaltyDisc = Math.max(0, Math.round(Number(order.loyaltyDiscountBDT ?? 0)));
+  const loyaltyPct = Math.max(0, Math.round(Number(order.loyaltyDiscountPercent ?? 0)));
+  const totalDisc = Math.max(
+    0,
+    Math.round(Number(order.discountBDT ?? categoryDisc + promoDisc + loyaltyDisc))
+  );
+  const hasSplitDiscounts = categoryDisc > 0 || promoDisc > 0 || loyaltyDisc > 0;
+
+  if (hasSplitDiscounts) {
+    if (categoryDisc > 0) {
+      drawText('Category Discount:', labelX, y, { font: 'F3', size: 9.5, r: 0.12, g: 0.48, b: 0.38 });
+      drawText(`-${fmtBdt(categoryDisc)}`, valX, y, { font: 'F3', size: 9.5, r: 0.12, g: 0.48, b: 0.38 });
+      y -= 14;
+    }
+    if (promoDisc > 0) {
+      drawText(
+        `Promo Discount${order.promoCode ? ` (${order.promoCode})` : ''}:`,
+        labelX,
+        y,
+        { font: 'F3', size: 9.5, r: 0.12, g: 0.48, b: 0.38 }
+      );
+      drawText(`-${fmtBdt(promoDisc)}`, valX, y, { font: 'F3', size: 9.5, r: 0.12, g: 0.48, b: 0.38 });
+      y -= 14;
+    }
+    if (loyaltyDisc > 0) {
+      drawText(
+        `Loyalty Reward (${loyaltyPct > 0 ? `${loyaltyPct}%` : 'Member'}):`,
+        labelX,
+        y,
+        { font: 'F3', size: 9.5, r: 0.12, g: 0.48, b: 0.38 }
+      );
+      drawText(`-${fmtBdt(loyaltyDisc)}`, valX, y, { font: 'F3', size: 9.5, r: 0.12, g: 0.48, b: 0.38 });
+      y -= 14;
+    }
+    const capSuffix = order.discountCapApplied ? ' (Max Cap Applied)' : '';
+    drawText(`Total Discount${capSuffix}:`, labelX, y, { font: 'F2', size: 9.3, r: 0.12, g: 0.42, b: 0.33 });
+    drawText(`-${fmtBdt(totalDisc)}`, valX, y, { font: 'F2', size: 9.5, r: 0.12, g: 0.42, b: 0.33 });
+    y -= 15;
+  } else if (totalDisc > 0) {
+    const capSuffix = order.discountCapApplied ? ' (Max Cap Applied)' : '';
+    drawText(
+      `Total Discount${order.promoCode ? ` (${order.promoCode})` : ''}${capSuffix}:`,
+      labelX,
+      y,
+      { font: 'F3', size: 9.5, r: 0.12, g: 0.48, b: 0.38 }
+    );
+    drawText(`-${fmtBdt(totalDisc)}`, valX, y, { font: 'F3', size: 9.5, r: 0.12, g: 0.48, b: 0.38 });
+    y -= 15;
   }
 
-  drawText('Delivery Charge:', labelX, y, { font: 'F3', size: 10 });
-  drawText(order.deliveryFeeBDT === 0 ? 'Complimentary' : fmtBdt(order.deliveryFeeBDT), valX, y, { font: 'F3', size: 10 });
+  drawText('Delivery Charge:', labelX, y, { font: 'F3', size: 9.8 });
+  drawText(order.deliveryFeeBDT === 0 ? 'Complimentary' : fmtBdt(order.deliveryFeeBDT), valX, y, { font: 'F3', size: 9.8 });
   y -= 14;
 
-  drawLine(328, y, 541, y, 0.75, [0.62, 0.48, 0.23]);
+  drawLine(322, y, 541, y, 0.75, [0.62, 0.48, 0.23]);
   y -= 18;
-  drawText('GRAND TOTAL:', 332, y, { font: 'F2', size: 10.5 });
+  drawText('GRAND TOTAL:', 326, y, { font: 'F2', size: 10.5 });
   drawText(fmtBdt(order.totalBDT), 456, y, { font: 'F4', size: 13, r: 0.62, g: 0.48, b: 0.23 });
-  y -= 24;
+  y -= 22;
 
   if (order.notes) {
     drawText(`Customer Note: ${String(order.notes).slice(0, 75)}`, 54, y, { font: 'F3', size: 8.8, r: 0.34, g: 0.30, b: 0.25 });
@@ -289,31 +363,46 @@ export function buildOrderInvoicePdfBytes(
   const streamContent = ops.join('\n');
   const encoder = new TextEncoder();
   const streamBytes = encoder.encode(streamContent);
+  const logoBytes = getDpCrestLogoJpegBytes();
 
-  const objects: string[] = [
-    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R >> >> /Contents 8 0 R >>\nendobj\n',
-    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
-    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
-    '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>\nendobj\n',
-    '7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>\nendobj\n',
-    `8 0 obj\n<< /Length ${streamBytes.length} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+  const headerBytes = encoder.encode('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  const objectChunks: Uint8Array[] = [
+    encoder.encode('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n'),
+    encoder.encode('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n'),
+    encoder.encode(
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R >> /XObject << /Im1 9 0 R >> >> /Contents 8 0 R >>\nendobj\n'
+    ),
+    encoder.encode('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n'),
+    encoder.encode('5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n'),
+    encoder.encode('6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>\nendobj\n'),
+    encoder.encode('7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>\nendobj\n'),
+    encoder.encode(`8 0 obj\n<< /Length ${streamBytes.length} >>\nstream\n${streamContent}\nendstream\nendobj\n`),
+    concatUint8Arrays([
+      encoder.encode(
+        `9 0 obj\n<< /Type /XObject /Subtype /Image /Width ${DP_CREST_LOGO_WIDTH} /Height ${DP_CREST_LOGO_HEIGHT} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoBytes.length} >>\nstream\n`
+      ),
+      logoBytes,
+      encoder.encode('\nendstream\nendobj\n'),
+    ]),
   ];
 
-  let pdf = '%PDF-1.4\n';
+  const parts: Uint8Array[] = [headerBytes];
   const offsets: number[] = [0];
-  for (const obj of objects) {
-    offsets.push(encoder.encode(pdf).length);
-    pdf += obj;
-  }
-  const xrefStart = encoder.encode(pdf).length;
-  pdf += `xref\n0 ${objects.length + 1}\n`;
-  pdf += '0000000000 65535 f \n';
-  for (let i = 1; i <= objects.length; i += 1) {
-    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  let byteCursor = headerBytes.length;
 
-  return encoder.encode(pdf);
+  for (const objChunk of objectChunks) {
+    offsets.push(byteCursor);
+    parts.push(objChunk);
+    byteCursor += objChunk.length;
+  }
+
+  let xref = `xref\n0 ${objectChunks.length + 1}\n`;
+  xref += '0000000000 65535 f \n';
+  for (let i = 1; i <= objectChunks.length; i += 1) {
+    xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  xref += `trailer\n<< /Size ${objectChunks.length + 1} /Root 1 0 R >>\nstartxref\n${byteCursor}\n%%EOF\n`;
+  parts.push(encoder.encode(xref));
+
+  return concatUint8Arrays(parts);
 }

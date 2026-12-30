@@ -13,6 +13,12 @@ export function resetMetaCapiPurchaseDedupeForTest(): void {
   sentPurchaseOrders.clear();
 }
 
+const BLOCKED_PURCHASE_ORDER_STATUSES = new Set([
+  'cancelled',
+  'returned_to_sender',
+  'settled',
+]);
+
 const BLOCKED_PURCHASE_VERIFICATION_STATUSES = new Set([
   'awaiting_gateway',
   'failed',
@@ -134,7 +140,21 @@ export async function dispatchVerifiedPurchaseCapiEvent(
     return { ok: false, reason: 'Missing order_number for Purchase CAPI event.' };
   }
 
-  if (sentPurchaseOrders.has(orderNumber) || Boolean(orderRow.capi_purchase_sent_at)) {
+  const orderStatus = String(orderRow.status || '').toLowerCase();
+  if (orderStatus === 'cancelled' || orderStatus === 'returned_to_sender') {
+    return {
+      ok: true,
+      deduplicated: true,
+      dispatched: false,
+      reason: `Purchase CAPI blocked for terminal order status "${orderStatus}".`,
+    };
+  }
+
+  if (
+    sentPurchaseOrders.has(orderNumber) ||
+    Boolean(orderRow.capi_purchase_sent_at) ||
+    orderStatus === 'settled'
+  ) {
     return { ok: true, deduplicated: true, dispatched: false };
   }
 
@@ -189,7 +209,11 @@ export async function dispatchVerifiedPurchaseCapiEvent(
   return { ok: true, dispatched: true };
 }
 
-export async function handleMetaCapi(request: Request, env: WorkerEnv): Promise<Response> {
+export async function handleMetaCapi(
+  request: Request,
+  env: WorkerEnv,
+  ctx?: { waitUntil?: (promise: Promise<unknown>) => void }
+): Promise<Response> {
   const body = (await request.json().catch(() => ({}))) as {
     eventName?: string;
     eventId?: string;
@@ -241,12 +265,12 @@ export async function handleMetaCapi(request: Request, env: WorkerEnv): Promise<
     const orderStatus = String(orderRow.status || 'pending');
     const paymentVerificationStatus = String(orderRow.payment_verification_status || '');
     if (
-      orderStatus === 'cancelled' ||
+      BLOCKED_PURCHASE_ORDER_STATUSES.has(orderStatus) ||
       BLOCKED_PURCHASE_VERIFICATION_STATUSES.has(paymentVerificationStatus)
     ) {
       return Response.json(
         {
-          error: `Purchase conversion blocked: order verification status is "${paymentVerificationStatus || orderStatus}".`,
+          error: `Purchase conversion blocked: order status is "${orderStatus}" and verification status is "${paymentVerificationStatus || 'unknown'}".`,
         },
         { status: 400 }
       );
@@ -284,7 +308,7 @@ export async function handleMetaCapi(request: Request, env: WorkerEnv): Promise<
   }
 
   const eventId = (body.eventId || `fc-${eventName.toLowerCase()}-${Date.now()}`).trim();
-  const metaRes = await sendMetaGraphEvent({
+  const dispatchPromise = sendMetaGraphEvent({
     pixelId: creds.pixelId,
     accessToken: creds.accessToken,
     testEventCode: creds.testEventCode,
@@ -300,6 +324,28 @@ export async function handleMetaCapi(request: Request, env: WorkerEnv): Promise<
     clientIp,
     userAgent,
   });
+
+  if (ctx?.waitUntil) {
+    ctx.waitUntil(
+      dispatchPromise
+        .then((res) => {
+          if (!res.ok) {
+            logWorkerEvent('warn', 'meta_capi_event_failed', {
+              eventName,
+              eventId,
+              status: res.status,
+            });
+          }
+        })
+        .catch(() => undefined)
+    );
+    return Response.json(
+      { ok: true, dispatched: true, queued: true, eventId },
+      { status: 202 }
+    );
+  }
+
+  const metaRes = await dispatchPromise;
 
   if (!metaRes.ok) {
     return Response.json(

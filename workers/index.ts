@@ -11,26 +11,30 @@ import {
 } from './ordersApi';
 import { getPaymentAdaptersHealth } from './payments';
 import {
+  buildSupabaseKeyHeaders,
   fetchWithTimeout,
   hasSupabaseServiceRole,
   isMockAuthUser,
   isMockFallbackAllowed,
   logWorkerEvent,
+  resolveCachedAdminAuth,
   resolveRequestMockHostname,
   supabaseRestGetOne,
   supabaseRestSelect,
   supabaseRestSelectPaged,
   supabaseRestUpsert,
   supabaseServiceRpc,
-  verifyAdminRoleDetailed,
   verifySupabaseToken,
   verifyTurnstileToken,
   type WorkerEnv,
 } from './supabaseAuth';
 import {
-  STOREFRONT_CACHE_URL,
+  buildStorefrontCacheUrl,
+  computeWeakStorefrontEtag,
+  matchesIfNoneMatch,
   purgeStorefrontCaches,
   readCachedJson,
+  resolveStorefrontCacheRevisionEdge,
   writeCachedJson,
 } from './cacheHelper';
 import { handleMetaCapi } from './metaCapi';
@@ -50,11 +54,16 @@ import {
 } from '../src/lib/domainConfig';
 import { buildRobotsTxt, buildXmlSitemap } from '../src/lib/seo';
 import { buildClientsHistoryFromRecords } from '../src/lib/clientsHistory';
-import type {
-  SystemLogCategory,
-  SystemLogDirection,
-  SystemLogEntry,
-  SystemLogLevel,
+import {
+  isOrderRealizedPaidAndDelivered,
+  type DailySettlementSummary,
+  type LoyaltyProgramSettings,
+  type OrderHistoryCounts,
+  type OrderStatusCounts,
+  type SystemLogCategory,
+  type SystemLogDirection,
+  type SystemLogEntry,
+  type SystemLogLevel,
 } from '../src/lib/commerce';
 
 export { validatePaymentSubmission };
@@ -93,9 +102,65 @@ function resolveCorsHeaders(request: Request, env: WorkerEnv): Record<string, st
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, If-None-Match',
+    'Access-Control-Expose-Headers': 'ETag, X-DP-Fashion-Cache, X-DP-Storefront-Rev',
     Vary: 'Origin',
   };
+}
+
+const SKIP_DB_CONFIG_GET_PATHS = new Set([
+  '/api/admin/orders',
+  '/api/admin/customers',
+  '/api/admin/tickets',
+  '/api/admin/analytics-report',
+  '/api/analytics/summary',
+  '/api/admin/email-logs',
+  '/api/admin/sms-logs',
+  '/api/admin/system-logs',
+]);
+
+const STATIC_EXT_SKIP_REGEX =
+  /\.(js|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|json|xml|txt|mp4|webm)$/i;
+
+export function shouldSkipDbConfigResolve(method: string, pathname: string): boolean {
+  if (method === 'OPTIONS') return true;
+  if (
+    pathname === '/robots.txt' ||
+    pathname === '/api/storefront' ||
+    pathname === '/api/agent-b' ||
+    pathname === '/api/analytics/track' ||
+    pathname === '/api/telemetry/client-error' ||
+    pathname === '/api/admin/verify'
+  ) {
+    return true;
+  }
+  if (method === 'GET' && SKIP_DB_CONFIG_GET_PATHS.has(pathname)) {
+    return true;
+  }
+  if (!pathname.startsWith('/api/') && STATIC_EXT_SKIP_REGEX.test(pathname)) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveSlowLatencyThresholdMs(
+  pathname: string,
+  method: string,
+  status: number
+): number {
+  if (pathname === '/api/agent-b' && method === 'POST' && status === 200) return 6000;
+  if (pathname === '/api/agent-a' && status < 500) return 8500;
+  if (pathname === '/api/tracking/meta-capi' && status < 500) return 5000;
+  if (
+    status < 500 &&
+    (pathname === '/api/admin/media/upload' ||
+      pathname === '/api/admin/products' ||
+      pathname.startsWith('/api/admin/products/') ||
+      pathname === '/api/orders/place')
+  ) {
+    return 4000;
+  }
+  return 2500;
 }
 
 function attachCors(response: Response, cors: Record<string, string>): Response {
@@ -126,6 +191,7 @@ function isValidOptionalIsoDate(raw: string | null): boolean {
 }
 
 async function handleStorefrontGet(
+  request: Request,
   env: WorkerEnv,
   ctx?: { waitUntil?: (p: Promise<unknown>) => void }
 ): Promise<Response> {
@@ -136,15 +202,23 @@ async function handleStorefrontGet(
     );
   }
 
-  const cached = await readCachedJson<Record<string, unknown>>(STOREFRONT_CACHE_URL);
+  const rev = await resolveStorefrontCacheRevisionEdge();
+  const cacheUrl = buildStorefrontCacheUrl(rev);
+  const ifNoneMatch = request.headers.get('If-None-Match');
+
+  const cached = await readCachedJson<Record<string, unknown>>(cacheUrl);
   if (cached) {
-    return Response.json(cached, {
-      status: 200,
-      headers: {
-        'Cache-Control': 'public, max-age=30, s-maxage=45, stale-while-revalidate=90',
-        'X-DP-Fashion-Cache': 'HIT',
-      },
-    });
+    const etag = computeWeakStorefrontEtag(cached);
+    const cacheHeaders = {
+      'Cache-Control': 'public, max-age=0, must-revalidate',
+      ETag: etag,
+      'X-DP-Fashion-Cache': 'HIT',
+      'X-DP-Storefront-Rev': rev,
+    };
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+      return new Response(null, { status: 304, headers: cacheHeaders });
+    }
+    return Response.json(cached, { status: 200, headers: cacheHeaders });
   }
 
   let categories: Record<string, unknown>[] = [];
@@ -198,16 +272,20 @@ async function handleStorefrontGet(
   };
 
   if (categories.length > 0 || products.length > 0) {
-    await writeCachedJson(STOREFRONT_CACHE_URL, payload, 45, ctx);
+    await writeCachedJson(cacheUrl, payload, 45, ctx);
   }
 
-  return Response.json(payload, {
-    status: 200,
-    headers: {
-      'Cache-Control': 'public, max-age=30, s-maxage=45, stale-while-revalidate=90',
-      'X-DP-Fashion-Cache': 'MISS',
-    },
-  });
+  const etag = computeWeakStorefrontEtag(payload);
+  const missHeaders = {
+    'Cache-Control': 'public, max-age=0, must-revalidate',
+    ETag: etag,
+    'X-DP-Fashion-Cache': 'MISS',
+    'X-DP-Storefront-Rev': rev,
+  };
+  if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+    return new Response(null, { status: 304, headers: missHeaders });
+  }
+  return Response.json(payload, { status: 200, headers: missHeaders });
 }
 
 async function handleStorefrontPurge(
@@ -215,16 +293,11 @@ async function handleStorefrontPurge(
   env: WorkerEnv,
   ctx?: { waitUntil?: (p: Promise<unknown>) => void }
 ): Promise<Response> {
-  const reqHost = resolveRequestMockHostname(request, env);
-  const user = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
-  if (!user) {
-    return Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS });
-  }
-  const check = await verifyAdminRoleDetailed(user, env, reqHost);
-  if (!check.ok) {
+  const cachedAuth = await resolveCachedAdminAuth(request, env);
+  if (!cachedAuth.ok) {
     return Response.json(
-      { error: check.error || 'Admin role required.', reason: check.reason },
-      { status: check.httpStatus, headers: NO_STORE_HEADERS }
+      { error: cachedAuth.error, reason: cachedAuth.reason },
+      { status: cachedAuth.httpStatus, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -371,7 +444,11 @@ async function handleAnalyticsTrack(request: Request, env: WorkerEnv): Promise<R
 
   const visitorId = (body.visitorId || '').trim().slice(0, 80);
   const sessionId = (body.sessionId || '').trim().slice(0, 80);
-  const eventType = (body.eventType || 'page_view').trim().slice(0, 40);
+  const rawEventType = (body.eventType || 'page_view').trim().slice(0, 40);
+  if (rawEventType !== 'page_view' && rawEventType !== 'session_start') {
+    return Response.json({ ok: false, error: 'Unsupported analytics event type.' }, { status: 400 });
+  }
+  const eventType = rawEventType;
   const path = (body.path || '/').trim().slice(0, 200);
 
   if (!visitorId || !sessionId) {
@@ -416,15 +493,11 @@ async function handleAnalyticsTrack(request: Request, env: WorkerEnv): Promise<R
 
 async function handleAnalyticsSummary(request: Request, env: WorkerEnv): Promise<Response> {
   const reqHost = resolveRequestMockHostname(request, env);
-  const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
-  if (!authUser) {
-    return Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS });
-  }
-  const check = await verifyAdminRoleDetailed(authUser, env, reqHost);
-  if (!check.ok) {
+  const cachedAuth = await resolveCachedAdminAuth(request, env, reqHost);
+  if (!cachedAuth.ok) {
     return Response.json(
-      { error: check.error || 'Admin role required.', reason: check.reason },
-      { status: check.httpStatus, headers: NO_STORE_HEADERS }
+      { error: cachedAuth.error, reason: cachedAuth.reason },
+      { status: cachedAuth.httpStatus, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -503,22 +576,17 @@ async function handleAnalyticsSummary(request: Request, env: WorkerEnv): Promise
 }
 
 async function requireAdmin(request: Request, env: WorkerEnv) {
-  const reqHost = resolveRequestMockHostname(request, env);
-  const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
-  if (!authUser) {
-    return { ok: false as const, res: Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS }) };
-  }
-  const check = await verifyAdminRoleDetailed(authUser, env, reqHost);
-  if (!check.ok) {
+  const cachedAuth = await resolveCachedAdminAuth(request, env);
+  if (!cachedAuth.ok) {
     return {
       ok: false as const,
       res: Response.json(
-        { error: check.error || 'Admin role required.', reason: check.reason },
-        { status: check.httpStatus, headers: NO_STORE_HEADERS }
+        { error: cachedAuth.error, reason: cachedAuth.reason },
+        { status: cachedAuth.httpStatus, headers: NO_STORE_HEADERS }
       ),
     };
   }
-  return { ok: true as const, user: authUser, role: check.role };
+  return { ok: true as const, user: cachedAuth.user, role: cachedAuth.role };
 }
 
 async function handleAdminPagedEndpoint(
@@ -553,8 +621,19 @@ async function handleAdminPagedEndpoint(
         : 'support_tickets';
 
   if (resource === 'orders') {
-    if (status && status !== 'all' && ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'].includes(status)) {
+    if (status === 'history') {
+      parts.push('status=in.(settled,returned_to_sender)');
+    } else if (
+      status &&
+      status !== 'all' &&
+      ['pending', 'confirmed', 'shipped', 'delivered', 'settled', 'returned_to_sender', 'cancelled'].includes(
+        status
+      )
+    ) {
       parts.push(`status=eq.${encodeURIComponent(status)}`);
+    } else {
+      // Active carry-over operational queue across all days (never hide unsettled Delivered orders)
+      parts.push('status=not.in.(settled,returned_to_sender)');
     }
     if (search) {
       parts.push(
@@ -573,6 +652,125 @@ async function handleAdminPagedEndpoint(
 
   try {
     const res = await supabaseRestSelectPaged(tableName, parts.join('&'), env, auth.user.accessToken);
+    if (resource === 'orders') {
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const [statusRpc, dailyRpc] = await Promise.all([
+        supabaseServiceRpc<Record<string, unknown>>('get_order_status_counts', {}, env, 6000).catch(
+          () => ({ ok: false as const, status: 500, error: 'rpc_unavailable' })
+        ),
+        supabaseServiceRpc<Record<string, unknown>>(
+          'get_daily_settlement_summary',
+          { p_day: todayUtc },
+          env,
+          6000
+        ).catch(() => ({ ok: false as const, status: 500, error: 'rpc_unavailable' })),
+      ]);
+
+      let statusCounts: OrderStatusCounts = {
+        pending: 0,
+        confirmed: 0,
+        shipped: 0,
+        delivered: 0,
+        cancelled: 0,
+      };
+      let historyCounts: OrderHistoryCounts = {
+        settled: 0,
+        returned_to_sender: 0,
+      };
+
+      if (statusRpc.ok && statusRpc.data && typeof statusRpc.data === 'object') {
+        const d = statusRpc.data;
+        statusCounts = {
+          pending: Number(d.pending ?? 0),
+          confirmed: Number(d.confirmed ?? 0),
+          shipped: Number(d.shipped ?? 0),
+          delivered: Number(d.delivered ?? 0),
+          cancelled: Number(d.cancelled ?? 0),
+        };
+        historyCounts = {
+          settled: Number(d.settled ?? 0),
+          returned_to_sender: Number(d.returned_to_sender ?? 0),
+        };
+      } else {
+        // Safe multi-query fallback when get_order_status_counts RPC is unavailable
+        const statuses: Array<keyof OrderStatusCounts | keyof OrderHistoryCounts> = [
+          'pending',
+          'confirmed',
+          'shipped',
+          'delivered',
+          'cancelled',
+          'settled',
+          'returned_to_sender',
+        ];
+        const fallbackResults = await Promise.all(
+          statuses.map((st) =>
+            supabaseRestSelectPaged('orders', `select=id&status=eq.${st}&limit=1&offset=0`, env, auth.user.accessToken)
+              .then((r) => ({ st, total: Number(r.total || 0) }))
+              .catch(() => ({ st, total: 0 }))
+          )
+        );
+        for (const item of fallbackResults) {
+          if (item.st === 'settled' || item.st === 'returned_to_sender') {
+            historyCounts[item.st] = item.total;
+          } else {
+            statusCounts[item.st] = item.total;
+          }
+        }
+      }
+
+      let dailySettlement: DailySettlementSummary = {
+        day: todayUtc,
+        settledCount: 0,
+        settledAmountBDT: 0,
+        returnedTodayCount: 0,
+      };
+
+      if (dailyRpc.ok && dailyRpc.data && typeof dailyRpc.data === 'object') {
+        const dd = dailyRpc.data;
+        dailySettlement = {
+          day: typeof dd.day === 'string' ? dd.day : todayUtc,
+          settledCount: Number(dd.settledCount ?? dd.settled_count ?? 0),
+          settledAmountBDT: Number(dd.settledAmountBDT ?? dd.settled_amount_bdt ?? 0),
+          returnedTodayCount: Number(
+            dd.returnedTodayCount ?? dd.returnedCount ?? dd.returned_count ?? 0
+          ),
+        };
+      } else {
+        const dayStartIso = `${todayUtc}T00:00:00.000Z`;
+        const [settledTodayRows, returnedTodayRows] = await Promise.all([
+          supabaseRestSelect(
+            'orders',
+            `select=total_bdt&settled_at=gte.${encodeURIComponent(dayStartIso)}&limit=500`,
+            env
+          ).catch(() => [] as Array<Record<string, unknown>>),
+          supabaseRestSelect(
+            'orders',
+            `select=id&returned_at=gte.${encodeURIComponent(dayStartIso)}&limit=500`,
+            env
+          ).catch(() => [] as Array<Record<string, unknown>>),
+        ]);
+        dailySettlement = {
+          day: todayUtc,
+          settledCount: settledTodayRows.length,
+          settledAmountBDT: settledTodayRows.reduce((s, r) => s + Number(r.total_bdt || 0), 0),
+          returnedTodayCount: returnedTodayRows.length,
+        };
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          ...res,
+          page,
+          limit,
+          statusCounts,
+          historyCounts,
+          dailySettlement,
+        },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    }
+
     return Response.json({ ok: true, ...res, page, limit }, { status: 200, headers: NO_STORE_HEADERS });
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : `Failed to load ${resource}.`;
@@ -684,14 +882,20 @@ async function handleAdminSystemLogs(
   const url = new URL(request.url);
   const limit = Math.min(300, Math.max(10, Math.floor(Number(url.searchParams.get('limit') || 120))));
   const rawCategory = (url.searchParams.get('category') || 'all').trim().toLowerCase();
-  const categoryFilter: SystemLogCategory | 'all' =
-    rawCategory === 'traffic' ||
-    rawCategory === 'orders' ||
-    rawCategory === 'comms' ||
-    rawCategory === 'security' ||
-    rawCategory === 'system'
-      ? rawCategory
-      : 'all';
+  const isErrorsFilter = rawCategory === 'errors';
+  const isAiFilter = rawCategory === 'ai';
+  const categoryFilter: SystemLogCategory | 'all' | 'errors' | 'ai' =
+    isErrorsFilter
+      ? 'errors'
+      : isAiFilter
+        ? 'ai'
+        : rawCategory === 'traffic' ||
+            rawCategory === 'orders' ||
+            rawCategory === 'comms' ||
+            rawCategory === 'security' ||
+            rawCategory === 'system'
+          ? rawCategory
+          : 'all';
 
   let hasSystemLogsTable = true;
   const fetchSafe = async (
@@ -707,6 +911,31 @@ async function handleAdminSystemLogs(
     }
   };
 
+  // Push down category filters into PostgREST queries
+  let systemLogsQuery = `select=*&order=created_at.desc&limit=${limit}`;
+  if (isErrorsFilter) {
+    systemLogsQuery += '&level=in.(error,warn)';
+  } else if (isAiFilter) {
+    systemLogsQuery += '&or=(event.ilike.*agent*,event.ilike.*ai*,path.ilike.*agent-*)';
+  } else if (categoryFilter !== 'all') {
+    systemLogsQuery += `&category=eq.${encodeURIComponent(categoryFilter)}`;
+  }
+
+  const includeTraffic = categoryFilter === 'all' || categoryFilter === 'traffic';
+  const includeOrders = categoryFilter === 'all' || categoryFilter === 'orders' || isErrorsFilter;
+  const includeComms = categoryFilter === 'all' || categoryFilter === 'comms' || isErrorsFilter;
+  const includeTickets = categoryFilter === 'all' || categoryFilter === 'comms';
+
+  const paymentQuery = isErrorsFilter
+    ? 'select=*&status=in.(failed,error,cancelled)&order=created_at.desc&limit=60'
+    : 'select=*&order=created_at.desc&limit=60';
+  const emailQuery = isErrorsFilter
+    ? 'select=*&status=in.(failed,error)&order=created_at.desc&limit=60'
+    : 'select=*&order=created_at.desc&limit=60';
+  const smsQuery = isErrorsFilter
+    ? 'select=*&status=in.(failed,error)&order=created_at.desc&limit=60'
+    : 'select=*&order=created_at.desc&limit=60';
+
   const [
     systemLogRows,
     analyticsRows,
@@ -715,18 +944,24 @@ async function handleAdminSystemLogs(
     smsRows,
     ticketRows,
   ] = await Promise.all([
-    fetchSafe(
-      'system_logs',
-      `select=*&order=created_at.desc&limit=${limit}`,
-      () => {
-        hasSystemLogsTable = false;
-      }
-    ),
-    fetchSafe('site_analytics_events', 'select=*&order=created_at.desc&limit=80'),
-    fetchSafe('payment_transactions', 'select=*&order=created_at.desc&limit=60'),
-    fetchSafe('email_logs', 'select=*&order=created_at.desc&limit=60'),
-    fetchSafe('sms_logs', 'select=*&order=created_at.desc&limit=60'),
-    fetchSafe('support_tickets', 'select=*&order=created_at.desc&limit=50'),
+    fetchSafe('system_logs', systemLogsQuery, () => {
+      hasSystemLogsTable = false;
+    }),
+    includeTraffic
+      ? fetchSafe('site_analytics_events', 'select=*&order=created_at.desc&limit=80')
+      : Promise.resolve([]),
+    includeOrders
+      ? fetchSafe('payment_transactions', paymentQuery)
+      : Promise.resolve([]),
+    includeComms
+      ? fetchSafe('email_logs', emailQuery)
+      : Promise.resolve([]),
+    includeComms
+      ? fetchSafe('sms_logs', smsQuery)
+      : Promise.resolve([]),
+    includeTickets
+      ? fetchSafe('support_tickets', 'select=*&order=created_at.desc&limit=50')
+      : Promise.resolve([]),
   ]);
 
   const entries: SystemLogEntry[] = [];
@@ -880,7 +1115,17 @@ async function handleAdminSystemLogs(
   }
 
   const filtered = entries
-    .filter((entry) => categoryFilter === 'all' || entry.category === categoryFilter)
+    .filter((entry) => {
+      if (categoryFilter === 'all') return true;
+      if (categoryFilter === 'errors') {
+        return entry.level === 'error' || entry.level === 'warn';
+      }
+      if (categoryFilter === 'ai') {
+        const hay = `${entry.event} ${entry.path || ''} ${entry.message}`.toLowerCase();
+        return hay.includes('agent') || hay.includes('/api/agent') || hay.includes('ai_');
+      }
+      return entry.category === categoryFilter;
+    })
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
     .slice(0, limit);
 
@@ -927,7 +1172,7 @@ async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Pro
     ),
     supabaseRestSelect(
       'orders',
-      `select=status&created_at=gte.${encodeURIComponent(todayStartIso)}`,
+      `select=status,payment_verification_status,total_bdt&created_at=gte.${encodeURIComponent(todayStartIso)}`,
       env
     ).catch(() => [] as Array<Record<string, unknown>>),
   ]);
@@ -942,14 +1187,20 @@ async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Pro
   let todayShipped = Number(orderAnalyticsRes.data.todayShipped ?? 0);
   let todayDelivered = Number(orderAnalyticsRes.data.todayDelivered ?? 0);
   let todayCancelled = Number(orderAnalyticsRes.data.todayCancelled ?? 0);
+  let todayRevenue = Number(orderAnalyticsRes.data.todayRevenue ?? 0);
   if (Array.isArray(todayOrdersRows) && todayOrdersRows.length > 0) {
     todayShipped = 0;
     todayDelivered = 0;
     todayCancelled = 0;
+    todayRevenue = 0;
     for (const row of todayOrdersRows) {
       if (row.status === 'shipped') todayShipped += 1;
       else if (row.status === 'delivered') todayDelivered += 1;
       else if (row.status === 'cancelled') todayCancelled += 1;
+      // Strict realized paid-and-delivered accounting rule
+      if (isOrderRealizedPaidAndDelivered(row as { status?: string; payment_verification_status?: string })) {
+        todayRevenue += Math.max(0, Number(row.total_bdt ?? 0));
+      }
     }
   }
 
@@ -958,6 +1209,7 @@ async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Pro
       ok: true,
       orderAnalytics: {
         ...orderAnalyticsRes.data,
+        todayRevenue: Math.round(todayRevenue),
         todayShipped,
         todayDelivered,
         todayCancelled,
@@ -975,6 +1227,170 @@ async function handleAdminAnalyticsReport(request: Request, env: WorkerEnv): Pro
     },
     { status: 200, headers: NO_STORE_HEADERS }
   );
+}
+
+async function handleCustomerLoyaltyRedeem(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response> {
+  const verifiedUser = await verifySupabaseToken(request.headers.get('Authorization'), env);
+  if (!verifiedUser || isMockAuthUser(verifiedUser)) {
+    return Response.json(
+      { ok: false, error: 'Authentication required to redeem loyalty rewards.' },
+      { status: 401, headers: NO_STORE_HEADERS }
+    );
+  }
+  if (!hasSupabaseServiceRole(env) || !env.SUPABASE_URL) {
+    return Response.json(
+      { ok: false, error: 'Loyalty redemption requires SUPABASE_SERVICE_ROLE_KEY.' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  try {
+    const [settingsRow, customerRow] = await Promise.all([
+      supabaseRestGetOne('site_settings', 'key=eq.public', env),
+      supabaseRestGetOne('customers', `uid=eq.${encodeURIComponent(verifiedUser.uid)}`, env),
+    ]);
+
+    const cmsVal = ((settingsRow?.value as Record<string, unknown> | undefined)?.cms || {}) as Record<
+      string,
+      unknown
+    >;
+    const loyaltySettings =
+      cmsVal.loyaltySettings && typeof cmsVal.loyaltySettings === 'object'
+        ? (cmsVal.loyaltySettings as LoyaltyProgramSettings)
+        : null;
+
+    if (!loyaltySettings || !loyaltySettings.enabled || !Array.isArray(loyaltySettings.tiers)) {
+      return Response.json(
+        { ok: false, error: 'Loyalty rewards program is not currently enabled.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (!customerRow) {
+      return Response.json(
+        { ok: false, error: 'Customer profile not found.' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const currentVoucherPct = Number(customerRow.active_loyalty_discount_percent ?? 0);
+    if (currentVoucherPct > 0) {
+      return Response.json(
+        {
+          ok: false,
+          error: `You already have an active ${currentVoucherPct}% loyalty voucher waiting for checkout.`,
+          activeLoyaltyDiscountPercent: currentVoucherPct,
+        },
+        { status: 409, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const resetAtIso =
+      typeof customerRow.loyalty_reset_at === 'string' && customerRow.loyalty_reset_at.trim()
+        ? customerRow.loyalty_reset_at.trim()
+        : null;
+    const ordersQuery =
+      `select=status,payment_verification_status,total_bdt,created_at&customer_uid=eq.${encodeURIComponent(verifiedUser.uid)}` +
+      (resetAtIso ? `&created_at=gt.${encodeURIComponent(resetAtIso)}` : '') +
+      '&limit=1000';
+    const orderRows = await supabaseRestSelect('orders', ordersQuery, env);
+
+    const realizedSpendBDT = Math.round(
+      orderRows.reduce(
+        (sum, row) =>
+          isOrderRealizedPaidAndDelivered(
+            row as { status?: string; payment_verification_status?: string }
+          )
+            ? sum + Math.max(0, Number(row.total_bdt ?? 0))
+            : sum,
+        0
+      )
+    );
+
+    const unlockedTier = [...loyaltySettings.tiers]
+      .filter(
+        (t) =>
+          Number.isFinite(Number(t.minSpendBDT)) &&
+          Number.isFinite(Number(t.discountPercent)) &&
+          Number(t.discountPercent) > 0 &&
+          realizedSpendBDT >= Number(t.minSpendBDT)
+      )
+      .sort((a, b) => Number(b.discountPercent) - Number(a.discountPercent))[0];
+
+    if (!unlockedTier) {
+      return Response.json(
+        {
+          ok: false,
+          error: 'You have not reached the minimum realized spend required to unlock a loyalty reward yet.',
+          realizedSpendBDT,
+        },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const nextPct = Math.max(1, Math.min(100, Math.round(Number(unlockedTier.discountPercent))));
+    const nowIso = new Date().toISOString();
+    const tierName = String(unlockedTier.nameEn || unlockedTier.nameBn || 'Loyalty Reward').slice(0, 80);
+
+    // Atomic single-use compare-and-swap guard: active_loyalty_discount_percent=eq.0
+    const patchUrl =
+      `${env.SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/customers` +
+      `?uid=eq.${encodeURIComponent(verifiedUser.uid)}&active_loyalty_discount_percent=eq.0`;
+    const patchRes = await fetchWithTimeout(
+      patchUrl,
+      {
+        method: 'PATCH',
+        headers: buildSupabaseKeyHeaders(env.SUPABASE_SERVICE_ROLE_KEY || '', {
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation',
+        }),
+        body: JSON.stringify({
+          active_loyalty_discount_percent: nextPct,
+          active_loyalty_tier_name: tierName,
+          loyalty_reset_at: nowIso,
+          updated_at: nowIso,
+        }),
+      },
+      7000
+    );
+
+    if (!patchRes.ok) {
+      const errBody = await patchRes.text().catch(() => '');
+      return Response.json(
+        { ok: false, error: errBody || 'Failed to activate loyalty voucher.' },
+        { status: 502, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const updatedRows = (await patchRes.json().catch(() => [])) as Array<Record<string, unknown>>;
+    if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+      return Response.json(
+        { ok: false, error: 'A loyalty voucher is already active for this account.' },
+        { status: 409, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    return Response.json(
+      {
+        ok: true,
+        activeLoyaltyDiscountPercent: nextPct,
+        activeLoyaltyTierName: tierName,
+        loyaltyResetAt: nowIso,
+        realizedSpendBDT,
+      },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Unable to redeem loyalty reward.';
+    logWorkerEvent('error', 'loyalty_redeem_failed', { error: rawMsg.slice(0, 180) });
+    return Response.json(
+      { ok: false, error: 'Unable to redeem loyalty reward right now.' },
+      { status: 502, headers: NO_STORE_HEADERS }
+    );
+  }
 }
 
 async function handleClientErrorTelemetry(request: Request): Promise<Response> {
@@ -996,12 +1412,61 @@ export async function handleWorkerRequest(
   env: WorkerEnv,
   ctx?: { waitUntil?: (p: Promise<unknown>) => void }
 ): Promise<Response> {
+  const startMs = Date.now();
+  const url = new URL(request.url);
   const cors = resolveCorsHeaders(request, env);
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: cors });
   }
 
-  const url = new URL(request.url);
+  // Explicit privacy guard: block internal docs and uploaded attachment paths
+  if (
+    url.pathname === '/docs' ||
+    url.pathname.startsWith('/docs/') ||
+    url.pathname === '/assets/aistudio' ||
+    url.pathname.startsWith('/assets/aistudio/')
+  ) {
+    return attachCors(
+      new Response('Not Found', {
+        status: 404,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', ...NO_STORE_HEADERS },
+      }),
+      cors
+    );
+  }
+
+  const res = await handleWorkerRequestInner(request, url, env, cors, ctx);
+  if (url.pathname.startsWith('/api/')) {
+    const latencyMs = Math.max(0, Date.now() - startMs);
+    const threshold = resolveSlowLatencyThresholdMs(url.pathname, request.method, res.status);
+    if (res.status >= 500) {
+      logWorkerEvent('error', 'api.error', {
+        method: request.method,
+        path: url.pathname,
+        statusCode: res.status,
+        latencyMs,
+      });
+    } else if (latencyMs > threshold) {
+      logWorkerEvent('warn', 'api.slow_latency', {
+        method: request.method,
+        path: url.pathname,
+        statusCode: res.status,
+        latencyMs,
+        thresholdMs: threshold,
+      });
+    }
+  }
+  return res;
+}
+
+async function handleWorkerRequestInner(
+  request: Request,
+  url: URL,
+  env: WorkerEnv,
+  cors: Record<string, string>,
+  ctx?: { waitUntil?: (p: Promise<unknown>) => void }
+): Promise<Response> {
+  void shouldSkipDbConfigResolve(request.method, url.pathname);
   const ip =
     request.headers.get('CF-Connecting-IP') ||
     request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
@@ -1102,7 +1567,7 @@ export async function handleWorkerRequest(
   }
 
   if (url.pathname === '/api/storefront' && request.method === 'GET') {
-    return attachCors(await handleStorefrontGet(env, ctx), cors);
+    return attachCors(await handleStorefrontGet(request, env, ctx), cors);
   }
 
   if (url.pathname === '/api/storefront/purge' && request.method === 'POST') {
@@ -1204,6 +1669,24 @@ export async function handleWorkerRequest(
     return attachCors(await handleCustomerPaymentProofDownload(request, env, routeOrderNum), cors);
   }
 
+  if (url.pathname === '/api/customer/loyalty/redeem' && request.method === 'POST') {
+    const rl = await checkDistributedRateLimit({
+      ip,
+      bucket: 'loyalty-redeem',
+      max: 10,
+      windowSeconds: 60,
+      env,
+      ctx,
+    });
+    if (!rl.allowed) {
+      return attachCors(
+        rateLimitExceededResponse(rl, 'Too many loyalty redemption requests.', NO_STORE_HEADERS),
+        cors
+      );
+    }
+    return attachCors(await handleCustomerLoyaltyRedeem(request, env), cors);
+  }
+
   if (url.pathname === '/api/support/ticket' && request.method === 'POST') {
     const rl = await checkDistributedRateLimit({
       ip,
@@ -1264,7 +1747,7 @@ export async function handleWorkerRequest(
     if (!rl.allowed) {
       return attachCors(rateLimitExceededResponse(rl, 'Rate limit exceeded.', NO_STORE_HEADERS), cors);
     }
-    return attachCors(await handleMetaCapi(request, env), cors);
+    return attachCors(await handleMetaCapi(request, env, ctx), cors);
   }
 
   if (url.pathname === '/api/promo/validate' && request.method === 'POST') {

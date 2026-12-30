@@ -11,6 +11,7 @@ import {
   type SiteCMSConfig,
 } from '../lib/commerce';
 import { t } from '../lib/i18n';
+import { preloadTurnstileScript } from './TurnstileWidget';
 
 interface CartDrawerProps {
   open: boolean;
@@ -35,6 +36,7 @@ export function CartDrawer({
 }: CartDrawerProps) {
   useEffect(() => {
     if (!open) return;
+    preloadTurnstileScript();
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') onClose();
     }

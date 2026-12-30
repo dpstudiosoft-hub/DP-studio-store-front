@@ -5,10 +5,13 @@
 
 import { normalizeBdPhone } from './phone';
 import {
+  ALLOWED_ORDER_TRANSITIONS,
   calculateCartTotals,
+  canTransitionOrderStatus,
+  computeOrderDiscounts,
   evaluatePromoCode,
   getProductColorOptions,
-  isCosmeticsCategory,
+  isColorNotApplicable,
   resolveColorHex,
   type AdminAccountRecord,
   type AdminRole,
@@ -128,6 +131,18 @@ export interface MockDatabaseState {
   customers: CustomerPublic[];
   adminAccounts: AdminAccountRecord[];
   wishlists: Record<string, string[]>;
+  riskFlags?: Record<
+    string,
+    {
+      customerKey: string;
+      flag: 'none' | 'yellow' | 'red' | 'green';
+      note: string;
+      returnCount: number;
+      lastReturnAt: string | null;
+      accountId: string | null;
+      updatedAt: string;
+    }
+  >;
   supportTickets: SupportTicket[];
   analyticsEvents: AnalyticsEventRecord[];
   tracking: TrackingConfig;
@@ -692,35 +707,32 @@ export function mockPlaceOrder(params: {
       throw new Error(`Invalid variation selected for ${prod.titleEn}.`);
     }
 
-    const reqColor = typeof raw.color === 'string' && raw.color.trim() ? raw.color.trim() : undefined;
-    const isCosmetics = isCosmeticsCategory(prod.categoryId, state.categories);
-    if (isCosmetics && reqColor) {
-      throw new Error(`Color selection is not supported for cosmetics product ${prod.titleEn}.`);
-    }
+    const reqColor =
+      typeof raw.color === 'string' && !isColorNotApplicable(raw.color)
+        ? raw.color.trim()
+        : undefined;
 
     let resolvedColor: string | undefined;
     let resolvedColorBn: string | undefined;
     let resolvedColorHex: string | undefined;
 
-    if (!isCosmetics) {
-      const colorOpts = getProductColorOptions(prod, state.categories);
-      if (variant.color) {
-        if (reqColor && variant.color.trim().toLowerCase() !== reqColor.toLowerCase()) {
-          throw new Error(`Selected color "${reqColor}" does not match variation "${variant.color}".`);
-        }
-        resolvedColor = variant.color.trim();
-        const opt = colorOpts.find((o) => o.name.toLowerCase() === resolvedColor!.toLowerCase());
-        resolvedColorBn = variant.colorBn || opt?.nameBn;
-        resolvedColorHex = variant.colorHex || opt?.hex || resolveColorHex(resolvedColor);
-      } else if (reqColor) {
-        const opt = colorOpts.find((o) => o.name.toLowerCase() === reqColor.toLowerCase());
-        if (!opt) {
-          throw new Error(`Invalid color "${reqColor}" selected for ${prod.titleEn}.`);
-        }
-        resolvedColor = opt.name;
-        resolvedColorBn = opt.nameBn;
-        resolvedColorHex = opt.hex || resolveColorHex(opt.name);
+    const colorOpts = getProductColorOptions(prod, state.categories);
+    if (variant.color && !isColorNotApplicable(variant.color)) {
+      if (reqColor && variant.color.trim().toLowerCase() !== reqColor.toLowerCase()) {
+        throw new Error(`Selected color "${reqColor}" does not match variation "${variant.color}".`);
       }
+      resolvedColor = variant.color.trim();
+      const opt = colorOpts.find((o) => o.name.toLowerCase() === resolvedColor!.toLowerCase());
+      resolvedColorBn = variant.colorBn || opt?.nameBn;
+      resolvedColorHex = variant.colorHex || opt?.hex || resolveColorHex(resolvedColor);
+    } else if (reqColor) {
+      const opt = colorOpts.find((o) => o.name.toLowerCase() === reqColor.toLowerCase());
+      if (!opt) {
+        throw new Error(`Invalid color "${reqColor}" selected for ${prod.titleEn}.`);
+      }
+      resolvedColor = opt.name;
+      resolvedColorBn = opt.nameBn;
+      resolvedColorHex = opt.hex || resolveColorHex(opt.name);
     }
 
     if (variant.stock < qty) {
@@ -749,7 +761,7 @@ export function mockPlaceOrder(params: {
   );
 
   let appliedPromoCode: string | undefined;
-  let discountBDT = 0;
+  let matchedPromoRecord = null as (typeof state.promoCodes)[number] | null;
   let nextPromoCodes = state.promoCodes;
 
   if (params.promoCode && params.promoCode.trim()) {
@@ -760,11 +772,28 @@ export function mockPlaceOrder(params: {
       throw new Error(evalResult.messageEn);
     }
     appliedPromoCode = evalResult.code;
-    discountBDT = evalResult.discountBDT;
+    matchedPromoRecord = matchedPromo || null;
     nextPromoCodes = state.promoCodes.map((p) =>
       p.code.toUpperCase() === cleanCode ? { ...p, usedCount: p.usedCount + 1 } : p
     );
   }
+
+  const discountBreakdown = computeOrderDiscounts({
+    items: verifiedItems.map((it) => {
+      const prod = nextProducts.find((p) => p.id === it.productId);
+      return {
+        productId: it.productId,
+        categoryId: prod?.categoryId || '',
+        subcategoryId: prod?.subcategoryId || null,
+        unitPriceBDT: it.unitPriceBDT,
+        quantity: it.quantity,
+        isOfferItem: Boolean(prod?.inOfferPage),
+      };
+    }),
+    discountSettings: effectiveCms.discountSettings,
+    promo: matchedPromoRecord,
+  });
+  const discountBDT = discountBreakdown.totalDiscountBDT;
 
   const totals = calculateCartTotals(
     verifiedItems,
@@ -772,7 +801,8 @@ export function mockPlaceOrder(params: {
     effectiveCms.freeShippingThreshold,
     effectiveCms.dhakaDeliveryFee,
     effectiveCms.outsideDhakaDeliveryFee,
-    discountBDT
+    discountBDT,
+    effectiveCms.subDhakaDeliveryFee ?? 100
   );
 
   const orderId = makeMockId('ord');
@@ -1128,27 +1158,26 @@ export function mockSaveProduct(prod: Omit<Product, 'id'> & { id?: string }): Pr
       ? prod.images.slice(0, 10)
       : ['/src/assets/images/dp_georgette_embroidery_1796980745198.jpg'];
 
-  const isCosmetics = isCosmeticsCategory(prod.categoryId, state.categories);
-  const colorOptions: ProductColorOption[] | undefined = isCosmetics
-    ? undefined
-    : (Array.isArray(prod.colorOptions) ? prod.colorOptions : [])
-        .map((c) => ({
-          name: (c.name || '').trim().slice(0, 60),
-          ...(c.nameBn?.trim() ? { nameBn: c.nameBn.trim().slice(0, 80) } : {}),
-          ...(c.hex?.trim() ? { hex: c.hex.trim().slice(0, 16) } : {}),
-          images: Array.isArray(c.images) ? c.images.filter(Boolean).slice(0, 8) : [],
-        }))
-        .filter((c) => Boolean(c.name))
-        .slice(0, 20);
+  const colorOptions: ProductColorOption[] | undefined = (
+    Array.isArray(prod.colorOptions) ? prod.colorOptions : []
+  )
+    .map((c) => ({
+      name: (c.name || '').trim().slice(0, 60),
+      ...(c.nameBn?.trim() ? { nameBn: c.nameBn.trim().slice(0, 80) } : {}),
+      ...(c.hex?.trim() ? { hex: c.hex.trim().slice(0, 16) } : {}),
+      images: Array.isArray(c.images) ? c.images.filter(Boolean).slice(0, 8) : [],
+    }))
+    .filter((c) => !isColorNotApplicable(c.name))
+    .slice(0, 20);
 
-  const mergedColors = isCosmetics
-    ? undefined
-    : Array.from(
-        new Set([
-          ...(colorOptions?.map((c) => c.name) || []),
-          ...(Array.isArray(prod.colors) ? prod.colors.map((c) => c.trim()).filter(Boolean) : []),
-        ])
-      ).slice(0, 20);
+  const mergedColors = Array.from(
+    new Set([
+      ...(colorOptions?.map((c) => c.name) || []),
+      ...(Array.isArray(prod.colors)
+        ? prod.colors.map((c) => c.trim()).filter((c) => !isColorNotApplicable(c))
+        : []),
+    ])
+  ).slice(0, 20);
 
   const saved: Product = {
     ...prod,
@@ -1173,7 +1202,7 @@ export function mockSaveProduct(prod: Omit<Product, 'id'> & { id?: string }): Pr
     images,
     variants: variants.map((v) => {
       const next = { ...v, stock: Math.max(0, Math.floor(Number(v.stock) || 0)) };
-      if (isCosmetics) {
+      if (next.color && isColorNotApplicable(next.color)) {
         delete next.color;
         delete next.colorBn;
         delete next.colorHex;
@@ -1202,6 +1231,66 @@ export function mockDeleteProduct(productId: string): void {
   });
 }
 
+export interface MockRiskFlagRecord {
+  customerKey: string;
+  flag: 'none' | 'yellow' | 'red' | 'green';
+  note: string;
+  returnCount: number;
+  lastReturnAt: string | null;
+  accountId: string | null;
+  updatedAt: string;
+}
+
+export function mockRecordCustomerReturnRisk(
+  customerKey: string,
+  returnedAt = new Date().toISOString()
+): MockRiskFlagRecord {
+  const state = readPersistedState();
+  const key = customerKey.trim().toLowerCase();
+  const map = { ...(state.riskFlags || {}) };
+  const prev = map[key];
+  const nextCount = (prev?.returnCount || 0) + 1;
+  let nextFlag: MockRiskFlagRecord['flag'] = prev?.flag || 'none';
+  if (nextFlag !== 'red' && nextFlag !== 'green' && nextCount >= 2) {
+    nextFlag = 'yellow';
+  }
+  const updated: MockRiskFlagRecord = {
+    customerKey: key,
+    flag: nextFlag,
+    note: prev?.note || 'Auto-tracked courier return',
+    returnCount: nextCount,
+    lastReturnAt: returnedAt,
+    accountId: prev?.accountId ?? null,
+    updatedAt: new Date().toISOString(),
+  };
+  map[key] = updated;
+  writePersistedState({ ...state, riskFlags: map });
+  return updated;
+}
+
+export function mockSetCustomerRiskFlag(
+  customerKey: string,
+  flag: 'none' | 'yellow' | 'red' | 'green',
+  note = ''
+): MockRiskFlagRecord {
+  const state = readPersistedState();
+  const key = customerKey.trim().toLowerCase();
+  const map = { ...(state.riskFlags || {}) };
+  const prev = map[key];
+  const updated: MockRiskFlagRecord = {
+    customerKey: key,
+    flag,
+    note,
+    returnCount: prev?.returnCount || 0,
+    lastReturnAt: prev?.lastReturnAt ?? null,
+    accountId: prev?.accountId ?? null,
+    updatedAt: new Date().toISOString(),
+  };
+  map[key] = updated;
+  writePersistedState({ ...state, riskFlags: map });
+  return updated;
+}
+
 export function mockUpdateOrderStatus(params: {
   orderId: string;
   orderNumber: string;
@@ -1212,8 +1301,16 @@ export function mockUpdateOrderStatus(params: {
   const state = readPersistedState();
   const target = state.orders.find((o) => o.id === params.orderId);
   if (target) {
+    if (params.status && !canTransitionOrderStatus(target.status, params.status)) {
+      throw new Error(
+        `Invalid order transition: ${target.status} -> ${params.status}. Allowed: ${ALLOWED_ORDER_TRANSITIONS[target.status].join(', ')}.`
+      );
+    }
     const effectiveVerification =
-      params.paymentVerificationStatus || target.paymentVerificationStatus || 'pending_cod';
+      params.paymentVerificationStatus ||
+      (params.status === 'settled' && target.paymentVerificationStatus === 'pending_cod'
+        ? 'verified'
+        : target.paymentVerificationStatus || 'pending_cod');
     const isPrepaid =
       target.paymentMethod === 'bkash' ||
       target.paymentMethod === 'nagad' ||
@@ -1236,9 +1333,61 @@ export function mockUpdateOrderStatus(params: {
       ? params.paymentRejectionReason.trim().slice(0, 300)
       : undefined;
 
+  let nextProducts = state.products;
+  let shouldRecordReturnKey: string | null = null;
+  let finalVerStatus: PaymentVerificationStatus | undefined = params.paymentVerificationStatus;
+
   const orders = state.orders.map((o) => {
     if (o.id !== params.orderId) return o;
+    const prevStatus = o.status;
     const auditUpdates: Partial<Order> = {};
+
+    if (params.status === 'delivered') {
+      auditUpdates.deliveredAt = o.deliveredAt || nowIso;
+    } else if (params.status === 'settled') {
+      auditUpdates.deliveredAt = o.deliveredAt || nowIso;
+      auditUpdates.settledAt = o.settledAt || nowIso;
+      if (o.paymentVerificationStatus === 'pending_cod' && !params.paymentVerificationStatus) {
+        finalVerStatus = 'verified';
+        auditUpdates.paymentVerificationStatus = 'verified';
+        if (!o.paidAt) auditUpdates.paidAt = nowIso;
+        auditUpdates.paymentVerifiedBy = 'demo-admin@dpfashion.test';
+        auditUpdates.paymentVerifiedAt = nowIso;
+      }
+    } else if (params.status === 'returned_to_sender') {
+      auditUpdates.returnedAt = o.returnedAt || nowIso;
+      if (prevStatus !== 'returned_to_sender') {
+        shouldRecordReturnKey =
+          normalizeBdPhone(o.customerPhone || '') ||
+          (o.customerEmail || '').trim().toLowerCase() ||
+          null;
+      }
+    }
+
+    // Idempotent stock restoration on first transition into cancelled or returned_to_sender
+    const shouldRestore =
+      !o.stockRestoredAt &&
+      ((params.status === 'cancelled' && prevStatus !== 'cancelled') ||
+        (params.status === 'returned_to_sender' &&
+          (prevStatus === 'confirmed' || prevStatus === 'shipped' || prevStatus === 'delivered')));
+
+    if (shouldRestore) {
+      nextProducts = nextProducts.map((p) => {
+        const matchedItems = o.items.filter((it) => it.productId === p.id);
+        if (matchedItems.length === 0) return p;
+        return {
+          ...p,
+          variants: p.variants.map((v) => {
+            const qtyToAdd = matchedItems
+              .filter((it) => it.variantId === v.id)
+              .reduce((s, it) => s + Math.max(0, Math.floor(it.quantity)), 0);
+            return qtyToAdd > 0 ? { ...v, stock: v.stock + qtyToAdd } : v;
+          }),
+        };
+      });
+      auditUpdates.stockRestoredAt = nowIso;
+    }
+
     if (params.paymentVerificationStatus === 'verified') {
       auditUpdates.paymentVerifiedBy = 'demo-admin@dpfashion.test';
       auditUpdates.paymentVerifiedAt = nowIso;
@@ -1270,14 +1419,17 @@ export function mockUpdateOrderStatus(params: {
         [params.orderNumber]: {
           ...existingSummary,
           ...(params.status ? { status: params.status } : {}),
-          ...(params.paymentVerificationStatus
-            ? { paymentVerificationStatus: params.paymentVerificationStatus }
+          ...(finalVerStatus
+            ? { paymentVerificationStatus: finalVerStatus }
             : {}),
         },
       }
     : state.orderTracking;
 
-  writePersistedState({ ...state, orders, orderTracking: nextTracking });
+  writePersistedState({ ...state, products: nextProducts, orders, orderTracking: nextTracking });
+  if (shouldRecordReturnKey) {
+    mockRecordCustomerReturnRisk(shouldRecordReturnKey, nowIso);
+  }
 }
 
 export function mockUpdateTicketStatus(ticketId: string, status: SupportTicket['status']): void {
@@ -1385,6 +1537,17 @@ export interface AgentACommandPlan {
   seoTitle?: string;
   seoDescription?: string;
   tags?: string[];
+  nameEn?: string;
+  nameBn?: string;
+  parentId?: string;
+  dhakaDeliveryFee?: number;
+  subDhakaDeliveryFee?: number;
+  outsideDhakaDeliveryFee?: number;
+  freeShippingThreshold?: number;
+  announcementBn?: string;
+  announcementEn?: string;
+  orderNumber?: string;
+  status?: string;
 }
 
 export function mockApplyAgentACommand(plan: AgentACommandPlan): {
@@ -1392,6 +1555,62 @@ export function mockApplyAgentACommand(plan: AgentACommandPlan): {
   affectedProductId?: string;
 } {
   const state = readPersistedState();
+  if (plan.commandType === 'create_category' && plan.nameEn) {
+    mockSaveCategory({
+      slug: '',
+      parentId: plan.parentId || null,
+      level: plan.parentId ? 1 : 0,
+      nameEn: plan.nameEn,
+      nameBn: plan.nameBn || plan.nameEn,
+      descriptionBn: '',
+      descriptionEn: '',
+      imageUrl: '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg',
+      sortOrder: 20,
+      isActive: true,
+    });
+    return { executed: true };
+  }
+
+  if (plan.commandType === 'update_cms_delivery' || plan.commandType === 'update_cms_announcement') {
+    const nextCms = clone(state.cms);
+    if (plan.commandType === 'update_cms_delivery') {
+      if (typeof plan.dhakaDeliveryFee === 'number' && plan.dhakaDeliveryFee >= 0) {
+        nextCms.dhakaDeliveryFee = Math.round(plan.dhakaDeliveryFee);
+      }
+      if (typeof plan.subDhakaDeliveryFee === 'number' && plan.subDhakaDeliveryFee >= 0) {
+        nextCms.subDhakaDeliveryFee = Math.round(plan.subDhakaDeliveryFee);
+      }
+      if (typeof plan.outsideDhakaDeliveryFee === 'number' && plan.outsideDhakaDeliveryFee >= 0) {
+        nextCms.outsideDhakaDeliveryFee = Math.round(plan.outsideDhakaDeliveryFee);
+      }
+      if (typeof plan.freeShippingThreshold === 'number' && plan.freeShippingThreshold >= 0) {
+        nextCms.freeShippingThreshold = Math.round(plan.freeShippingThreshold);
+      }
+    } else {
+      if (typeof plan.announcementBn === 'string') {
+        nextCms.announcementBn = plan.announcementBn.trim().slice(0, 240);
+      }
+      if (typeof plan.announcementEn === 'string') {
+        nextCms.announcementEn = plan.announcementEn.trim().slice(0, 240);
+      }
+    }
+    mockSaveCms(nextCms);
+    return { executed: true };
+  }
+
+  if (plan.commandType === 'update_order_status' && plan.orderNumber && plan.status) {
+    const ord = state.orders.find(
+      (o) => o.orderNumber.toUpperCase() === plan.orderNumber!.trim().toUpperCase()
+    );
+    if (!ord) return { executed: false };
+    mockUpdateOrderStatus({
+      orderId: ord.id,
+      orderNumber: ord.orderNumber,
+      status: plan.status as OrderStatus,
+    });
+    return { executed: true };
+  }
+
   if (plan.commandType === 'create_product' && plan.titleEn && plan.priceBDT) {
     const created = mockSaveProduct({
       categoryId: plan.categoryId || state.categories[0]?.id || 'cat-georgette',
@@ -1415,7 +1634,7 @@ export function mockApplyAgentACommand(plan: AgentACommandPlan): {
         },
       ],
       featured: plan.featured !== false,
-      isActive: true,
+      isActive: false,
     });
     return { executed: true, affectedProductId: created.id };
   }

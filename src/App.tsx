@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 import {
   ArrowRight,
   ArrowUpDown,
@@ -20,7 +21,9 @@ import { HeaderNav } from './components/HeaderNav';
 import { HeroMediaFrame } from './components/HeroMediaFrame';
 import { MarqueeStrip } from './components/MarqueeStrip';
 import { MediaImage } from './components/MediaImage';
-import { ProductCard } from './components/ProductCard';
+import { StorefrontProductCard } from './components/StorefrontProductCard';
+import { OverscrollEdgeGlow } from './components/OverscrollEdgeGlow';
+import { GlobalErrorBanner } from './components/GlobalErrorBanner';
 import dpCrestLogo from './assets/images/dp_fashion_crest_logo.jpg';
 import {
   formatBDT,
@@ -29,7 +32,7 @@ import {
   getImagesForProductColor,
   getProductColorOptions,
   getTotalProductStock,
-  isCosmeticsCategory,
+  type AdminRole,
   type CartItem,
   type Category,
   type CustomerPublic,
@@ -78,6 +81,7 @@ import {
   upsertCustomerProfile,
 } from './lib/supabaseService';
 import {
+  isSupabaseConfigured,
   signOutSupabase,
   supabase,
   toAppAuthUser,
@@ -100,31 +104,35 @@ import {
   type SortOption,
 } from './lib/storefrontConfig';
 
-const AIConciergeWidget = lazy(() =>
-  import('./components/AIConciergeWidget').then((m) => ({ default: m.AIConciergeWidget }))
+const AIConciergeWidget = lazyWithRetry(() =>
+  import('./components/AIConciergeWidget')
+    .then((m) => ({ default: m.AIConciergeWidget }))
+    .catch(() => ({
+      default: (() => null) as unknown as typeof import('./components/AIConciergeWidget').AIConciergeWidget,
+    }))
 );
-const AdminPortal = lazy(() =>
+const AdminPortal = lazyWithRetry(() =>
   import('./components/AdminPortal').then((m) => ({ default: m.AdminPortal }))
 );
-const CartDrawer = lazy(() =>
+const CartDrawer = lazyWithRetry(() =>
   import('./components/CartDrawer').then((m) => ({ default: m.CartDrawer }))
 );
-const CheckoutModal = lazy(() =>
+const CheckoutModal = lazyWithRetry(() =>
   import('./components/CheckoutModal').then((m) => ({ default: m.CheckoutModal }))
 );
-const CustomerPortal = lazy(() =>
+const CustomerPortal = lazyWithRetry(() =>
   import('./components/CustomerPortal').then((m) => ({ default: m.CustomerPortal }))
 );
-const PromoLandingView = lazy(() =>
+const PromoLandingView = lazyWithRetry(() =>
   import('./components/InfoPages').then((m) => ({ default: m.PromoLandingView }))
 );
-const StaticInfoPages = lazy(() =>
+const StaticInfoPages = lazyWithRetry(() =>
   import('./components/InfoPages').then((m) => ({ default: m.StaticInfoPages }))
 );
-const ProductDetailModal = lazy(() =>
+const ProductDetailModal = lazyWithRetry(() =>
   import('./components/ProductDetailModal').then((m) => ({ default: m.ProductDetailModal }))
 );
-const WholesalePage = lazy(() =>
+const WholesalePage = lazyWithRetry(() =>
   import('./components/WholesalePage').then((m) => ({ default: m.WholesalePage }))
 );
 
@@ -158,9 +166,19 @@ export default function App() {
   );
   const [previewCmsDraft, setPreviewCmsDraft] = useState<SiteCMSConfig | null>(null);
   const [agentBEnabled, setAgentBEnabled] = useState(true);
-  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
-  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
-  const [promoPages, setPromoPages] = useState<PromoPage[]>(DEFAULT_PROMO_PAGES);
+  const liveWithoutMock = isSupabaseConfigured() && !isLocalMockModeEnabled();
+  const [categories, setCategories] = useState<Category[]>(() =>
+    liveWithoutMock ? [] : DEFAULT_CATEGORIES
+  );
+  const [products, setProducts] = useState<Product[]>(() =>
+    liveWithoutMock ? [] : DEFAULT_PRODUCTS
+  );
+  const [promoPages, setPromoPages] = useState<PromoPage[]>(() =>
+    liveWithoutMock ? [] : DEFAULT_PROMO_PAGES
+  );
+  const [storefrontLoading, setStorefrontLoading] = useState<boolean>(liveWithoutMock);
+  const [storefrontRefreshTick, setStorefrontRefreshTick] = useState(0);
+  const hasTrackedInitialPageViewRef = useRef(false);
 
   const activeCms = previewCmsDraft || cms;
 
@@ -182,10 +200,12 @@ export default function App() {
   // Newsletter CTA strip state
   const [newsletterContact, setNewsletterContact] = useState('');
   const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
+  const [floatingOfferDismissed, setFloatingOfferDismissed] = useState(false);
 
   // Modals & Drawers
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [modalInitialColor, setModalInitialColor] = useState<string | undefined>(undefined);
+  const [modalPromoOfferPriceBDT, setModalPromoOfferPriceBDT] = useState<number | undefined>(undefined);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
 
@@ -205,6 +225,7 @@ export default function App() {
   const [customer, setCustomer] = useState<CustomerPublic | null>(null);
   const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
   const [isAdminUser, setIsAdminUser] = useState(false);
+  const [verifiedAdminRole, setVerifiedAdminRole] = useState<AdminRole | null>(null);
   const [checkingAdmin, setCheckingAdmin] = useState(false);
   const [adminAccessDiagnostic, setAdminAccessDiagnostic] = useState<{
     reason: string;
@@ -213,6 +234,11 @@ export default function App() {
   const [adminName, setAdminName] = useState<string | null>(null);
   const [passwordRecoveryActive, setPasswordRecoveryActive] = useState(false);
   const authSyncSeqRef = useRef(0);
+  const activeSyncKeyRef = useRef<string | null>(null);
+  const lastVerifiedAdminUidRef = useRef<string | null>(null);
+  const customerSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const routeRef = useRef(route);
+  routeRef.current = route;
 
   useEffect(() => {
     try {
@@ -221,6 +247,39 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [cart]);
+
+  // Reconcile cart against live catalog & promo pages (strip expired promoPageId, sync unitPriceBDT)
+  useEffect(() => {
+    if (products.length === 0) return;
+    setCart((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((item) => {
+        const product = products.find((p) => p.id === item.productId && p.isActive !== false);
+        if (!product) return item;
+        const variant = product.variants.find((v) => v.id === item.variantId) || product.variants[0];
+        if (!variant) return item;
+        const activePromo = item.promoPageId
+          ? promoPages.find(
+              (p) => p.id === item.promoPageId && p.isPublished && p.productId === product.id
+            )
+          : undefined;
+        const nextBase = activePromo ? activePromo.offerPriceBDT : product.priceBDT;
+        const nextUnitPrice = nextBase + (variant.priceDeltaBDT || 0);
+        const promoExpired = Boolean(item.promoPageId && !activePromo);
+        if (!promoExpired && item.unitPriceBDT === nextUnitPrice) {
+          return item;
+        }
+        changed = true;
+        const cleaned = { ...item, unitPriceBDT: nextUnitPrice };
+        if (promoExpired) {
+          delete cleaned.promoPageId;
+        }
+        return cleaned;
+      });
+      return changed ? next : prev;
+    });
+  }, [products, promoPages]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -266,11 +325,17 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [products, categories]);
 
-  // Live Supabase storefront subscription
+  // Live Supabase storefront subscription (refetches on storefrontRefreshTick; PageView fires mount-only)
   useEffect(() => {
     const unsub = subscribePublicStorefront({
-      onCategories: (cats) => setCategories(cats),
-      onProducts: (prods) => setProducts(prods),
+      onCategories: (cats) => {
+        setCategories(cats);
+        setStorefrontLoading(false);
+      },
+      onProducts: (prods) => {
+        setProducts(prods);
+        setStorefrontLoading(false);
+      },
       onPromoPages: (promos) => setPromoPages(promos),
       onCms: (nextCms, trackingPublic, nextAgentBEnabled) => {
         setCms(nextCms);
@@ -293,9 +358,12 @@ export default function App() {
         );
       },
     });
-    void trackStoreEvent({ eventName: 'PageView' });
+    if (!hasTrackedInitialPageViewRef.current) {
+      hasTrackedInitialPageViewRef.current = true;
+      void trackStoreEvent({ eventName: 'PageView' });
+    }
     return () => unsub();
-  }, []);
+  }, [storefrontRefreshTick]);
 
   // Analytics session + page view
   useEffect(() => {
@@ -329,10 +397,22 @@ export default function App() {
       setCms(mockState.cms);
       setTrackingConfig(mockState.tracking);
       setAgentBEnabled(mockState.agentConfig.agentB.enabled !== false);
+      setStorefrontLoading(false);
     }
+    setStorefrontRefreshTick((tick) => tick + 1);
   }, []);
 
   const syncSignedInUser = useCallback(async (user: AppAuthUser | null) => {
+    const syncKey = user ? `${user.uid}:${user.accessToken?.slice(-12) || ''}` : 'signed-out';
+    if (user && activeSyncKeyRef.current === syncKey) {
+      return;
+    }
+    activeSyncKeyRef.current = user ? syncKey : null;
+    if (customerSyncTimerRef.current) {
+      clearTimeout(customerSyncTimerRef.current);
+      customerSyncTimerRef.current = null;
+    }
+
     const seq = ++authSyncSeqRef.current;
 
     if (user && !isMockUserObject(user)) {
@@ -345,9 +425,11 @@ export default function App() {
 
     setAuthUser(user);
     if (!user) {
+      lastVerifiedAdminUidRef.current = null;
       setCustomer(null);
       setCustomerOrders([]);
       setIsAdminUser(false);
+      setVerifiedAdminRole(null);
       setCheckingAdmin(false);
       setAdminAccessDiagnostic(null);
       setAdminName(null);
@@ -361,6 +443,8 @@ export default function App() {
     if (seq !== authSyncSeqRef.current) return;
 
     setIsAdminUser(adminResult.isAdmin);
+    setVerifiedAdminRole(adminResult.isAdmin ? adminResult.role : null);
+    lastVerifiedAdminUidRef.current = adminResult.isAdmin ? user.uid : null;
     setCheckingAdmin(false);
     setAdminAccessDiagnostic(
       adminResult.isAdmin
@@ -374,45 +458,57 @@ export default function App() {
       );
     }
 
-    const guestIds = readGuestWishlist();
-    const [custRes, ordsRes, wishlistRes] = await Promise.allSettled([
-      upsertCustomerProfile(user),
-      fetchCustomerOrders(user.uid),
-      mergeCustomerWishlistOnLogin(user.uid, guestIds),
-    ]);
-    if (seq !== authSyncSeqRef.current) return;
+    const runCustomerSync = async () => {
+      if (seq !== authSyncSeqRef.current) return;
+      const guestIds = readGuestWishlist();
+      const [custRes, ordsRes, wishlistRes] = await Promise.allSettled([
+        upsertCustomerProfile(user),
+        fetchCustomerOrders(user.uid),
+        mergeCustomerWishlistOnLogin(user.uid, guestIds),
+      ]);
+      if (seq !== authSyncSeqRef.current) return;
 
-    if (custRes.status === 'fulfilled') {
-      setCustomer(custRes.value);
-    } else {
-      console.warn('Customer profile upsert failed, using auth fallback:', custRes.reason);
-      setCustomer({
-        id: user.uid,
-        uid: user.uid,
-        name: user.displayName || user.email?.split('@')[0] || 'DP Fashion Client',
-        email: user.email || '',
-        phone: '',
-        defaultAddress: '',
-        defaultCity: 'Dhaka',
-        createdAt: new Date().toISOString(),
-      });
-    }
-
-    if (ordsRes.status === 'fulfilled') {
-      setCustomerOrders(ordsRes.value);
-    } else {
-      console.warn('Customer orders fetch skipped:', ordsRes.reason);
-    }
-
-    if (wishlistRes.status === 'fulfilled') {
-      setWishlistIds(wishlistRes.value);
-      try {
-        localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistRes.value));
-      } catch {
-        // ignore storage quota errors
+      if (custRes.status === 'fulfilled') {
+        setCustomer(custRes.value);
+      } else {
+        console.warn('Customer profile upsert failed, using auth fallback:', custRes.reason);
+        setCustomer({
+          id: user.uid,
+          uid: user.uid,
+          name: user.displayName || user.email?.split('@')[0] || 'DP Fashion Client',
+          email: user.email || '',
+          phone: '',
+          defaultAddress: '',
+          defaultCity: 'Dhaka',
+          createdAt: new Date().toISOString(),
+        });
       }
+
+      if (ordsRes.status === 'fulfilled') {
+        setCustomerOrders(ordsRes.value);
+      } else {
+        console.warn('Customer orders fetch skipped:', ordsRes.reason);
+      }
+
+      if (wishlistRes.status === 'fulfilled') {
+        setWishlistIds(wishlistRes.value);
+        try {
+          localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistRes.value));
+        } catch {
+          // ignore storage quota errors
+        }
+      } else {
+        console.warn('Customer wishlist merge skipped:', wishlistRes.reason);
+      }
+    };
+
+    if (routeRef.current === 'admin') {
+      customerSyncTimerRef.current = setTimeout(() => {
+        customerSyncTimerRef.current = null;
+        void runCustomerSync();
+      }, 300);
     } else {
-      console.warn('Customer wishlist merge skipped:', wishlistRes.reason);
+      await runCustomerSync();
     }
   }, []);
 
@@ -433,13 +529,14 @@ export default function App() {
           setLiveSupabaseSessionActive(true);
           clearStaleMockStorage();
           void syncSignedInUser(toAppAuthUser(session.user, session.access_token));
-        } else if (mockAllowed) {
-          const initialMock = getMockSessionUser();
-          if (initialMock) {
-            void syncSignedInUser(initialMock);
+          } else if (mockAllowed) {
+            const initialMock = getMockSessionUser();
+            if (initialMock) {
+              void syncSignedInUser(initialMock);
+            }
           }
-        }
-      });
+        })
+        .catch(() => undefined);
 
       const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
         if (event === 'PASSWORD_RECOVERY') {
@@ -449,7 +546,15 @@ export default function App() {
           hasLiveSupabaseUser = true;
           setLiveSupabaseSessionActive(true);
           clearStaleMockStorage();
-          void syncSignedInUser(toAppAuthUser(session.user, session.access_token));
+          const nextUser = toAppAuthUser(session.user, session.access_token);
+          if (
+            event === 'TOKEN_REFRESHED' &&
+            lastVerifiedAdminUidRef.current === session.user.id
+          ) {
+            setAuthUser(nextUser);
+            return;
+          }
+          void syncSignedInUser(nextUser);
         } else {
           hasLiveSupabaseUser = false;
           setLiveSupabaseSessionActive(false);
@@ -474,6 +579,10 @@ export default function App() {
       : () => {};
 
     return () => {
+      if (customerSyncTimerRef.current) {
+        clearTimeout(customerSyncTimerRef.current);
+        customerSyncTimerRef.current = null;
+      }
       unsubSupabase?.();
       unsubMock();
     };
@@ -481,6 +590,12 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     authSyncSeqRef.current += 1;
+    activeSyncKeyRef.current = null;
+    lastVerifiedAdminUidRef.current = null;
+    if (customerSyncTimerRef.current) {
+      clearTimeout(customerSyncTimerRef.current);
+      customerSyncTimerRef.current = null;
+    }
     setLiveSupabaseSessionActive(false);
     if (isLocalMockModeEnabled()) setMockSessionRole('none');
     await signOutSupabase();
@@ -488,6 +603,7 @@ export default function App() {
     setCustomer(null);
     setCustomerOrders([]);
     setIsAdminUser(false);
+    setVerifiedAdminRole(null);
     setCheckingAdmin(false);
     setAdminAccessDiagnostic(null);
     setAdminName(null);
@@ -689,8 +805,13 @@ export default function App() {
     }, 120);
   }
 
-  function handleOpenProduct(product: Product, preferredColor?: string) {
+  function handleOpenProduct(
+    product: Product,
+    preferredColor?: string,
+    promoOfferPriceBDT?: number
+  ) {
     setModalInitialColor(preferredColor);
+    setModalPromoOfferPriceBDT(promoOfferPriceBDT);
     setActiveProduct(product);
     const productPath = `/product/${encodeURIComponent(product.slug)}`;
     setCurrentPath(productPath);
@@ -699,7 +820,7 @@ export default function App() {
     }
     void trackStoreEvent({
       eventName: 'ViewContent',
-      valueBDT: product.priceBDT,
+      valueBDT: promoOfferPriceBDT ?? product.priceBDT,
       contentIds: [product.id],
       contentName: product.titleEn,
       userEmail: customer?.email,
@@ -711,6 +832,7 @@ export default function App() {
   function handleCloseProduct() {
     setActiveProduct(null);
     setModalInitialColor(undefined);
+    setModalPromoOfferPriceBDT(undefined);
     const backPath =
       route === 'not_found'
         ? '/shop'
@@ -734,7 +856,7 @@ export default function App() {
           // ignore storage errors
         }
         if (authUser) {
-          void saveCustomerWishlist(authUser.uid, nextIds);
+          void saveCustomerWishlist(authUser.uid, nextIds).catch(() => undefined);
         }
         return nextIds;
       });
@@ -752,11 +874,8 @@ export default function App() {
   ) {
     const variant = product.variants.find((v) => v.id === variantId) || product.variants[0];
     if (!variant) return;
-    const isCosmetics = isCosmeticsCategory(product.categoryId, categories);
-    const colorOptions = isCosmetics ? [] : getProductColorOptions(product, categories);
-    const resolvedColorRaw = isCosmetics
-      ? undefined
-      : (variant.color || selectedColor || colorOptions[0]?.name)?.trim();
+    const colorOptions = getProductColorOptions(product, categories);
+    const resolvedColorRaw = (variant.color || selectedColor || colorOptions[0]?.name)?.trim();
     const matchedColorOpt = resolvedColorRaw
       ? colorOptions.find((o) => o.name.toLowerCase() === resolvedColorRaw.toLowerCase())
       : undefined;
@@ -837,15 +956,6 @@ export default function App() {
     } else {
       setCartOpen(true);
     }
-  }
-
-  function handleQuickAddFromCard(product: Product, preferredColor?: string) {
-    const firstAvailableVariant =
-      product.variants.find((v) => v.stock > 0 && (!preferredColor || v.color === preferredColor)) ||
-      product.variants.find((v) => v.stock > 0) ||
-      product.variants[0];
-    if (!firstAvailableVariant) return;
-    handleAddToCart(product, firstAvailableVariant.id, 1, false, undefined, preferredColor);
   }
 
   function handleUpdateQty(productId: string, variantId: string, delta: number, color?: string) {
@@ -1047,7 +1157,7 @@ export default function App() {
 
   const curatedPicks = useMemo(() => {
     const featured = activeProducts.filter((p) => p.featured);
-    return (featured.length >= 4 ? featured : activeProducts).slice(0, 4);
+    return featured.length > 0 ? featured : activeProducts.slice(0, 8);
   }, [activeProducts]);
 
   const wishlistProducts = useMemo(
@@ -1141,7 +1251,7 @@ export default function App() {
         customerLabel={customer?.name || adminName || undefined}
       />
 
-      <main className="flex-1">
+      <main className={route === 'admin' ? 'flex-1' : 'flex-1 pb-28 sm:pb-16'}>
         {route === 'home' && (
           <>
             {/* Section 3: Full-Bleed Dark Editorial Hero (~30% Ink Anchor) */}
@@ -1324,17 +1434,18 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 items-stretch">
                 {newArrivals.map((product) => (
-                  <ProductCard
+                  <StorefrontProductCard
                     key={product.id}
                     product={product}
+                    category={categoryMap.get(product.categoryId)}
                     categories={categories}
                     lang={lang}
                     isWishlisted={wishlistIds.includes(product.id)}
                     onToggleWishlist={handleToggleWishlist}
-                    onSelectProduct={handleOpenProduct}
-                    onQuickAdd={handleQuickAddFromCard}
+                    onOpenDetail={handleOpenProduct}
+                    onAddToCart={handleAddToCart}
                   />
                 ))}
               </div>
@@ -1368,40 +1479,135 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 pb-6">
-                  {topCategories.slice(0, 3).map((cat, idx) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => openCategoryInShop(cat.id)}
-                      className={`group text-left relative rounded-xl overflow-hidden bg-dp-ink aspect-[4/5] dp-showcase-card ${
-                        idx === 1 ? 'md:translate-y-6' : idx === 2 ? 'md:translate-y-3' : ''
-                      }`}
-                    >
-                      <img
-                        src={cat.imageUrl}
-                        alt={lang === 'bn' ? cat.nameBn : cat.nameEn}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="dp-card-bottom-scrim absolute inset-0 flex flex-col justify-end p-6 text-dp-on-dark">
-                        <span className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark mb-1">
-                          {lang === 'bn' ? 'আনস্টিচড ৩-পিস' : 'Unstitched 3-Piece'}
-                        </span>
-                        <h3 className="font-display text-2xl font-semibold leading-snug">
-                          {lang === 'bn' ? cat.nameBn : cat.nameEn}
-                        </h3>
-                        <p className="text-xs text-dp-on-dark/80 mt-1.5 line-clamp-2">
-                          {lang === 'bn' ? cat.descriptionBn : cat.descriptionEn}
-                        </p>
-                        <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider text-dp-accent-dark">
-                          <span>{lang === 'bn' ? 'দেখুন' : 'Shop House'}</span>
-                          <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
-                        </span>
+                {(() => {
+                  const primaryCats = topCategories.slice(0, 3);
+                  if (primaryCats.length === 0) {
+                    return (
+                      <div className="atelier-panel p-8 text-center text-sm text-dp-ink-soft">
+                        {storefrontLoading
+                          ? lang === 'bn'
+                            ? 'কালেকশন লোড হচ্ছে...'
+                            : 'Loading collections...'
+                          : lang === 'bn'
+                            ? 'বর্তমানে কোনো সক্রিয় কালেকশন নেই।'
+                            : 'No collections published yet.'}
                       </div>
-                    </button>
-                  ))}
-                </div>
+                    );
+                  }
+                  if (primaryCats.length === 1) {
+                    const soloCat = primaryCats[0];
+                    const soloSubs = categories
+                      .filter((c) => c.parentId === soloCat.id && c.isActive !== false)
+                      .slice(0, 3);
+                    return (
+                      <div className="space-y-6 pb-4">
+                        <button
+                          type="button"
+                          onClick={() => openCategoryInShop(soloCat.id)}
+                          className="group w-full text-left relative rounded-2xl overflow-hidden bg-dp-ink grid grid-cols-1 md:grid-cols-12 items-stretch dp-showcase-card"
+                        >
+                          <div className="md:col-span-6 aspect-[4/5] md:aspect-[4/3] overflow-hidden">
+                            <img
+                              src={soloCat.imageUrl}
+                              alt={lang === 'bn' ? soloCat.nameBn : soloCat.nameEn}
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="md:col-span-6 p-7 sm:p-10 flex flex-col justify-center gap-4 text-dp-on-dark">
+                            <span className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark">
+                              {lang === 'bn' ? 'সিগনেচার কালেকশন' : 'Featured Collection'}
+                            </span>
+                            <h3 className="font-display text-3xl sm:text-4xl font-semibold leading-snug">
+                              {lang === 'bn' ? soloCat.nameBn : soloCat.nameEn}
+                            </h3>
+                            <p className="text-sm text-dp-on-dark/80 leading-relaxed max-w-md">
+                              {lang === 'bn' ? soloCat.descriptionBn : soloCat.descriptionEn}
+                            </p>
+                            <span className="inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider text-dp-accent-dark pt-2">
+                              <span>{lang === 'bn' ? 'সংগ্রহ দেখুন' : 'Explore Collection'}</span>
+                              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
+                            </span>
+                          </div>
+                        </button>
+                        {soloSubs.length > 0 && (
+                          <div
+                            className={`grid grid-cols-1 ${
+                              soloSubs.length === 1
+                                ? ''
+                                : soloSubs.length === 2
+                                  ? 'sm:grid-cols-2'
+                                  : 'sm:grid-cols-3'
+                            } gap-5`}
+                          >
+                            {soloSubs.map((sub) => (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                onClick={() => openCategoryInShop(sub.id)}
+                                className="group atelier-panel overflow-hidden text-left hover:border-dp-accent transition-colors p-5 flex items-center justify-between gap-3"
+                              >
+                                <div className="min-w-0">
+                                  <h4 className="font-display text-lg font-semibold text-dp-ink truncate group-hover:text-dp-accent-deep transition-colors">
+                                    {lang === 'bn' ? sub.nameBn : sub.nameEn}
+                                  </h4>
+                                  <p className="text-xs text-dp-ink-soft truncate mt-0.5">
+                                    {lang === 'bn' ? sub.descriptionBn : sub.descriptionEn}
+                                  </p>
+                                </div>
+                                <ArrowRight className="w-4 h-4 text-dp-accent-deep shrink-0 transition-transform group-hover:translate-x-1" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  const gridColsClass =
+                    primaryCats.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3';
+                  return (
+                    <div className={`grid grid-cols-1 ${gridColsClass} gap-6 lg:gap-8 pb-6`}>
+                      {primaryCats.map((cat, idx) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => openCategoryInShop(cat.id)}
+                          className={`group text-left relative rounded-xl overflow-hidden bg-dp-ink aspect-[4/5] dp-showcase-card ${
+                            primaryCats.length === 3
+                              ? idx === 1
+                                ? 'md:translate-y-6'
+                                : idx === 2
+                                  ? 'md:translate-y-3'
+                                  : ''
+                              : ''
+                          }`}
+                        >
+                          <img
+                            src={cat.imageUrl}
+                            alt={lang === 'bn' ? cat.nameBn : cat.nameEn}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="dp-card-bottom-scrim absolute inset-0 flex flex-col justify-end p-6 text-dp-on-dark">
+                            <span className="text-[11px] font-sans-ui uppercase tracking-[0.2em] text-dp-accent-dark mb-1">
+                              {lang === 'bn' ? 'কালেকশন' : 'Collection'}
+                            </span>
+                            <h3 className="font-display text-2xl font-semibold leading-snug">
+                              {lang === 'bn' ? cat.nameBn : cat.nameEn}
+                            </h3>
+                            <p className="text-xs text-dp-on-dark/80 mt-1.5 line-clamp-2">
+                              {lang === 'bn' ? cat.descriptionBn : cat.descriptionEn}
+                            </p>
+                            <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-sans-ui uppercase tracking-wider text-dp-accent-dark">
+                              <span>{lang === 'bn' ? 'দেখুন' : 'Shop Collection'}</span>
+                              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             </section>
 
@@ -1520,17 +1726,18 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 items-stretch">
                   {curatedPicks.map((product) => (
-                    <ProductCard
+                    <StorefrontProductCard
                       key={product.id}
                       product={product}
+                      category={categoryMap.get(product.categoryId)}
                       categories={categories}
                       lang={lang}
                       isWishlisted={wishlistIds.includes(product.id)}
                       onToggleWishlist={handleToggleWishlist}
-                      onSelectProduct={handleOpenProduct}
-                      onQuickAdd={handleQuickAddFromCard}
+                      onOpenDetail={handleOpenProduct}
+                      onAddToCart={handleAddToCart}
                       darkSurface
                     />
                   ))}
@@ -1858,18 +2065,13 @@ export default function App() {
                 <div className="text-[11px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
                   DP FASHION · {lang === 'bn' ? 'রিটেল থ্রি-পিস ক্যাটালগ' : 'Retail Three-Piece Catalog'}
                 </div>
-                <div className="flex items-baseline gap-3">
-                  <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
-                    {activeCategoryForSeo
-                      ? lang === 'bn'
-                        ? activeCategoryForSeo.nameBn
-                        : activeCategoryForSeo.nameEn
-                      : t(lang, 'navShop')}
-                  </h1>
-                  <span className="font-mono-num text-xs text-dp-ink-soft">
-                    ({filteredProducts.length})
-                  </span>
-                </div>
+                <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
+                  {activeCategoryForSeo
+                    ? lang === 'bn'
+                      ? activeCategoryForSeo.nameBn
+                      : activeCategoryForSeo.nameEn
+                    : t(lang, 'navShop')}
+                </h1>
               </div>
 
               <div className="flex flex-wrap gap-2.5 w-full md:w-auto">
@@ -1901,7 +2103,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setFiltersDrawerOpen((v) => !v)}
-                  className="atelier-btn-secondary px-4 py-2.5 text-xs inline-flex items-center gap-2 lg:hidden"
+                  aria-expanded={filtersDrawerOpen}
+                  className="atelier-btn-secondary px-4 py-2.5 text-xs inline-flex items-center gap-2 whitespace-nowrap"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-dp-accent-deep" />
                   <span>{lang === 'bn' ? 'ফিল্টার' : 'Filters'}</span>
@@ -1977,33 +2180,37 @@ export default function App() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-7 items-start">
-              {/* Filter Sidebar / Mobile Drawer */}
-              <aside
-                className={`${
-                  filtersDrawerOpen ? 'block' : 'hidden'
-                } lg:block lg:sticky lg:top-24 atelier-panel p-5 space-y-5`}
-              >
-                <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-dp-ink">
-                    {lang === 'bn' ? 'স্মার্ট ফিল্টার' : 'Filter Three Piece'}
-                  </span>
-                  {hasActiveShopFilters && (
-                    <button
-                      type="button"
-                      onClick={resetShopFilters}
-                      className="text-[11px] text-dp-accent-deep font-semibold hover:underline"
-                    >
-                      {lang === 'bn' ? 'সব রিসেট' : 'Reset'}
-                    </button>
-                  )}
-                </div>
-
-                {/* Fabric Filter */}
-                <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-dp-ink-soft">
-                    {lang === 'bn' ? 'ফ্যাব্রিক (Fabric)' : 'Fabric'}
+            <div
+              className={
+                filtersDrawerOpen
+                  ? 'grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-7 items-start'
+                  : 'space-y-6'
+              }
+            >
+              {/* Smart Filter Panel (minimized by default on both desktop & mobile) */}
+              {filtersDrawerOpen && (
+                <aside className="lg:sticky lg:top-24 atelier-panel p-5 space-y-5">
+                  <div className="flex items-center justify-between border-b border-dp-ink/10 pb-3">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-dp-ink">
+                      {lang === 'bn' ? 'স্মার্ট ফিল্টার' : 'Smart Filter'}
+                    </span>
+                    {hasActiveShopFilters && (
+                      <button
+                        type="button"
+                        onClick={resetShopFilters}
+                        className="text-[11px] text-dp-accent-deep font-semibold hover:underline"
+                      >
+                        {lang === 'bn' ? 'সব রিসেট' : 'Reset'}
+                      </button>
+                    )}
                   </div>
+
+                  {/* Fabric Filter (hidden when empty) */}
+                  {availableFabrics.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-dp-ink-soft">
+                        {lang === 'bn' ? 'ফ্যাব্রিক (Fabric)' : 'Fabric'}
+                      </div>
                   <div className="flex flex-wrap gap-1.5">
                     {availableFabrics.map((fab) => {
                       const active = selectedFabric.toLowerCase() === fab.toLowerCase();
@@ -2023,33 +2230,36 @@ export default function App() {
                       );
                     })}
                   </div>
-                </div>
+                    </div>
+                  )}
 
-                {/* Work Type Filter */}
-                <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-dp-ink-soft">
-                    {lang === 'bn' ? 'কাজের ধরন (Work Type)' : 'Work Type'}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {availableWorkTypes.map((wt) => {
-                      const active = selectedWorkType.toLowerCase() === wt.toLowerCase();
-                      return (
-                        <button
-                          key={wt}
-                          type="button"
-                          onClick={() => setSelectedWorkType(active ? 'all' : wt)}
-                          className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
-                            active
-                              ? 'bg-dp-accent border-dp-accent text-dp-accent-ink font-semibold'
-                              : 'bg-dp-paper border-dp-ink/15 text-dp-ink hover:border-dp-accent'
-                          }`}
-                        >
-                          {wt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                  {/* Work Type Filter (hidden when empty) */}
+                  {availableWorkTypes.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-dp-ink-soft">
+                        {lang === 'bn' ? 'কাজের ধরন (Work Type)' : 'Work Type'}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {availableWorkTypes.map((wt) => {
+                          const active = selectedWorkType.toLowerCase() === wt.toLowerCase();
+                          return (
+                            <button
+                              key={wt}
+                              type="button"
+                              onClick={() => setSelectedWorkType(active ? 'all' : wt)}
+                              className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                                active
+                                  ? 'bg-dp-accent border-dp-accent text-dp-accent-ink font-semibold'
+                                  : 'bg-dp-paper border-dp-ink/15 text-dp-ink hover:border-dp-accent'
+                              }`}
+                            >
+                              {wt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                 {/* Price Range */}
                 <div className="space-y-2">
@@ -2115,48 +2325,67 @@ export default function App() {
                   <span>{lang === 'bn' ? 'শুধুমাত্র স্টকে থাকা থ্রি-পিস' : 'In Stock Only'}</span>
                 </label>
 
-                {filtersDrawerOpen && (
-                  <button
-                    type="button"
-                    onClick={() => setFiltersDrawerOpen(false)}
-                    className="lg:hidden atelier-btn-primary w-full py-2 text-xs inline-flex items-center justify-center gap-1"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'ফলাফল দেখুন' : 'Apply Filters'}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setFiltersDrawerOpen(false)}
+                  className="atelier-btn-primary w-full py-2 text-xs inline-flex items-center justify-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'ফলাফল দেখুন' : 'Close Filters'}</span>
+                </button>
               </aside>
+              )}
 
               {/* Filtered Grid + Load More */}
               <div className="space-y-8">
-                {filteredProducts.length === 0 ? (
+                {storefrontLoading && products.length === 0 ? (
+                  <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+                    {[0, 1, 2, 3, 4, 5].map((i) => (
+                      <div key={i} className="atelier-panel rounded-xl sm:rounded-2xl overflow-hidden animate-pulse">
+                        <div className="aspect-[4/5] bg-dp-paper-muted" />
+                        <div className="p-4 space-y-2.5">
+                          <div className="h-3 bg-dp-paper-muted rounded w-1/2" />
+                          <div className="h-4 bg-dp-paper-muted rounded w-5/6" />
+                          <div className="h-9 bg-dp-paper-muted rounded-lg w-full mt-2" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : filteredProducts.length === 0 ? (
                   <div className="py-16 px-6 text-center atelier-panel space-y-4">
                     <p className="text-sm text-dp-ink-soft">
                       {lang === 'bn'
-                        ? 'এই ফ্যাব্রিক বা ফিল্টারে কোনো থ্রি-পিস পাওয়া যায়নি।'
-                        : 'No unstitched three-piece sets match your current filters.'}
+                        ? 'এই ফিল্টারে কোনো পণ্য পাওয়া যায়নি।'
+                        : 'No products match your current selection right now.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={resetShopFilters}
-                      className="atelier-btn-secondary px-5 py-2.5 text-xs"
-                    >
-                      {lang === 'bn' ? 'সব ফিল্টার রিসেট করুন' : 'Clear All Filters'}
-                    </button>
+                    {hasActiveShopFilters && (
+                      <button
+                        type="button"
+                        onClick={resetShopFilters}
+                        className="atelier-btn-secondary px-5 py-2.5 text-xs"
+                      >
+                        {lang === 'bn' ? 'সব ফিল্টার রিসেট করুন' : 'Clear All Filters'}
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+                    <div
+                      className={`grid grid-cols-2 ${
+                        filtersDrawerOpen ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+                      } gap-4 sm:gap-6 items-stretch`}
+                    >
                       {shownShopProducts.map((product) => (
-                        <ProductCard
+                        <StorefrontProductCard
                           key={product.id}
                           product={product}
+                          category={categoryMap.get(product.categoryId)}
                           categories={categories}
                           lang={lang}
                           isWishlisted={wishlistIds.includes(product.id)}
                           onToggleWishlist={handleToggleWishlist}
-                          onSelectProduct={handleOpenProduct}
-                          onQuickAdd={handleQuickAddFromCard}
+                          onOpenDetail={handleOpenProduct}
+                          onAddToCart={handleAddToCart}
                         />
                       ))}
                     </div>
@@ -2190,7 +2419,7 @@ export default function App() {
                   DP FASHION · {t(lang, 'navWishlist')}
                 </div>
                 <h1 className="font-display text-3xl sm:text-4xl font-semibold text-dp-ink">
-                  {t(lang, 'wishlistTitle')} ({wishlistProducts.length})
+                  {t(lang, 'wishlistTitle')}
                 </h1>
               </div>
               <button
@@ -2214,17 +2443,18 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 items-stretch">
                 {wishlistProducts.map((product) => (
-                  <ProductCard
+                  <StorefrontProductCard
                     key={product.id}
                     product={product}
+                    category={categoryMap.get(product.categoryId)}
                     categories={categories}
                     lang={lang}
                     isWishlisted
                     onToggleWishlist={handleToggleWishlist}
-                    onSelectProduct={handleOpenProduct}
-                    onQuickAdd={handleQuickAddFromCard}
+                    onOpenDetail={handleOpenProduct}
+                    onAddToCart={handleAddToCart}
                   />
                 ))}
               </div>
@@ -2251,11 +2481,32 @@ export default function App() {
             <PromoLandingView
               promoPages={promoPages}
               products={products}
+              categories={categories}
+              wishlistIds={wishlistIds}
+              onToggleWishlist={handleToggleWishlist}
               lang={lang}
-              onOrderPromoProduct={(prod, promoPageId) => {
-                const v = prod.variants[0];
-                if (v) handleAddToCart(prod, v.id, 1, true, promoPageId);
+              onOrderPromoProduct={(prod, promoPageId, variantId, qty, selectedColor) => {
+                const chosenVariant =
+                  (variantId ? prod.variants.find((v) => v.id === variantId) : undefined) ||
+                  prod.variants.find((v) => v.stock > 0) ||
+                  prod.variants[0];
+                if (chosenVariant) {
+                  handleAddToCart(
+                    prod,
+                    chosenVariant.id,
+                    Math.max(1, qty || 1),
+                    true,
+                    promoPageId,
+                    selectedColor
+                  );
+                }
               }}
+              onAddOfferToCart={(prod, variantId, qty, buyNow, selectedColor) =>
+                handleAddToCart(prod, variantId, qty, buyNow, undefined, selectedColor)
+              }
+              onOpenPromoDetails={(prod, offerPriceBDT, selectedColor) =>
+                handleOpenProduct(prod, selectedColor, offerPriceBDT)
+              }
             />
           )}
 
@@ -2279,6 +2530,7 @@ export default function App() {
             <CustomerPortal
               key={customer?.id || 'guest'}
               lang={lang}
+              cms={activeCms}
               customer={customer}
               authUser={authUser}
               customerOrders={customerOrders}
@@ -2297,12 +2549,15 @@ export default function App() {
               lang={lang}
               authUser={authUser}
               isAdmin={isAdminUser}
+              verifiedRole={verifiedAdminRole}
               checkingAdmin={checkingAdmin}
               adminAccessDiagnostic={adminAccessDiagnostic}
               adminName={adminName}
               passwordRecoveryActive={passwordRecoveryActive}
               onClearPasswordRecovery={() => setPasswordRecoveryActive(false)}
+              onAdminSignedIn={(signedInUser) => syncSignedInUser(signedInUser)}
               onRefreshAuthState={async () => {
+                activeSyncKeyRef.current = null;
                 if (supabase) {
                   const { data } = await supabase.auth.getSession();
                   if (data.session?.user) {
@@ -2435,6 +2690,7 @@ export default function App() {
             category={categoryMap.get(activeProduct.categoryId)}
             categories={categories}
             initialColor={modalInitialColor}
+            promoOfferPriceBDT={modalPromoOfferPriceBDT}
             lang={lang}
             isWishlisted={wishlistIds.includes(activeProduct.id)}
             onToggleWishlist={handleToggleWishlist}
@@ -2494,7 +2750,7 @@ export default function App() {
           />
         )}
 
-        {agentBEnabled && (
+        {agentBEnabled && route !== 'admin' && (
           <AIConciergeWidget
             lang={lang}
             cms={activeCms}
@@ -2505,6 +2761,56 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      {route !== 'admin' && route !== 'wholesale' && (
+        <button
+          type="button"
+          onClick={() => navigateTo('wholesale')}
+          aria-label={lang === 'bn' ? 'হোলসেল / B2B' : 'Wholesale / B2B'}
+          className="no-print fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-30 h-11 px-4 rounded-full bg-dp-paper-elevated hover:bg-dp-paper-muted text-dp-ink border border-dp-accent/55 font-semibold text-xs shadow-xl flex items-center gap-2 transition-colors whitespace-nowrap"
+        >
+          <Factory className="w-4 h-4 text-dp-accent-deep shrink-0" aria-hidden="true" />
+          <span>{lang === 'bn' ? 'হোলসেল / B2B' : 'Wholesale / B2B'}</span>
+        </button>
+      )}
+
+      {/* White frosted glass 2.5D floating offer bar (outer wrapper owns -translate-x-1/2 so animation never clashes) */}
+      {route === 'home' &&
+        !floatingOfferDismissed &&
+        (promoPages.length > 0 || products.some((p) => p.isActive !== false && p.inOfferPage)) && (
+          <div className="no-print fixed bottom-[68px] lg:bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-1.5rem)] max-w-[332px] lg:w-auto lg:max-w-[600px] xl:max-w-[760px]">
+            <div className="dp-frosted-bar rounded-full px-3.5 py-2 flex items-center justify-between gap-2.5 text-xs">
+              <Sparkles className="w-3.5 h-3.5 shrink-0 text-dp-accent-deep" aria-hidden="true" />
+              <span className="truncate font-medium">
+                {promoPages[0]
+                  ? lang === 'bn'
+                    ? promoPages[0].titleBn
+                    : promoPages[0].titleEn
+                  : lang === 'bn'
+                    ? 'বিশেষ থ্রি-পিস অফার চলছে'
+                    : 'Special three-piece offers are live'}
+              </span>
+              <button
+                type="button"
+                onClick={() => navigateTo('promo')}
+                className="shrink-0 font-semibold underline underline-offset-2 whitespace-nowrap hover:text-dp-accent-deep"
+              >
+                {lang === 'bn' ? 'অফার দেখুন' : 'View Offers'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFloatingOfferDismissed(true)}
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Dismiss'}
+                className="shrink-0 p-0.5 rounded-full hover:bg-black/10 transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+      <OverscrollEdgeGlow disabled={route === 'admin'} />
+      <GlobalErrorBanner />
     </div>
   );
 }

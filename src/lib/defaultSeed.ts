@@ -1003,7 +1003,7 @@ export const DEFAULT_AGENT_CONFIG: AgentPlatformConfig = {
     orchestrationEndpointUrl: '',
     requireApprovalForHighRisk: true,
     permissions: {
-      read_only: true,
+      read_only: false,
       content_editing: true,
       product_management: true,
       product_image_management: true,

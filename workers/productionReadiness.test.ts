@@ -1843,13 +1843,36 @@ test('Agent A rejects SVG uploads, catches malformed Gemini JSON safely, blocks 
     const hallucinatedBody = (await hallucinatedRes.json()) as { executed: boolean };
     assert.equal(hallucinatedBody.executed, false);
 
-    // 4. Valid update_stock -> syncs both product_stock AND products.variants
+    // 4. Valid update_stock -> first returns pending_action gate, then confirmHighRisk syncs both product_stock AND products.variants
     geminiRawResponse = '```json\n{"commandType":"update_stock","targetProductId":"prod-1","stock":24,"message":"Stock set to 24."}\n```';
-    const stockRes = await handleWorkerRequest(
+    const stockGateRes = await handleWorkerRequest(
       new Request('https://dpfashion.example/api/agent-a', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer admin-jwt' },
         body: JSON.stringify({ action: 'cms_command', instruction: 'Set Noor-e-Zar stock to 24' }),
+      }),
+      env
+    );
+    assert.equal(stockGateRes.status, 200);
+    const stockGateBody = (await stockGateRes.json()) as {
+      executed: boolean;
+      requiresApproval?: boolean;
+      pending_action?: { actionType?: string; targetId?: string };
+    };
+    assert.equal(stockGateBody.executed, false);
+    assert.equal(stockGateBody.requiresApproval, true);
+    assert.equal(stockGateBody.pending_action?.actionType, 'update_stock');
+
+    const stockRes = await handleWorkerRequest(
+      new Request('https://dpfashion.example/api/agent-a', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer admin-jwt' },
+        body: JSON.stringify({
+          action: 'cms_command',
+          instruction: 'Set Noor-e-Zar stock to 24',
+          confirmHighRisk: true,
+          pendingAction: stockGateBody.pending_action,
+        }),
       }),
       env
     );
@@ -2056,7 +2079,7 @@ test('SQL migrations 001–012 and timestamped forward migrations have balanced 
     .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
-  assert.equal(files.length, 20, 'Expected 20 ordered SQL migration files');
+  assert.equal(files.length, 24, 'Expected 24 ordered SQL migration files');
 
   const combinedSql = files
     .map((file) => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Activity,
   BarChart3,
@@ -23,11 +23,13 @@ import {
   Upload,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import {
   formatBDT,
   getDescendantCategoryIds,
   getTotalProductStock,
+  isOrderRealizedPaidAndDelivered,
   type AdminAccountRecord,
   type AdminOrderAnalyticsReport,
   type AdminRole,
@@ -36,13 +38,20 @@ import {
   type Category,
   type CmsVersionEntry,
   type CustomerPublic,
+  type DailySettlementSummary,
   type EmailLogRecord,
   type FAQItem,
   type Language,
   type Order,
+  type DiscountSettings,
+  type LoyaltyProgramSettings,
+  type OrderHistoryCounts,
+  type PendingAgentAction,
   type OrderStatus,
+  type OrderStatusCounts,
   type PaymentVerificationStatus,
   type Product,
+  type ProductColorOption,
   type ProductVariant,
   type PromoCode,
   type PromoPage,
@@ -110,6 +119,7 @@ import {
 } from './admin/AdminAgentSection';
 import { AdminAnalyticsSection } from './admin/AdminAnalyticsSection';
 import { AdminClientsSection } from './admin/AdminClientsSection';
+import { AdminColorPhotoManager } from './admin/AdminColorPhotoManager';
 import { AdminFontImporterCard } from './admin/AdminFontImporterCard';
 import { AdminHeroCmsPanel } from './admin/AdminHeroCmsPanel';
 import { AdminOrdersSection } from './admin/AdminOrdersSection';
@@ -120,16 +130,19 @@ import { AdminRolesSection } from './admin/AdminRolesSection';
 import { AdminSeoSection } from './admin/AdminSeoSection';
 import { AdminSystemLogsSection } from './admin/AdminSystemLogsSection';
 import { AdminTrackingSection } from './admin/AdminTrackingSection';
+import { AdminUploadThumb } from './admin/AdminUploadThumb';
 
 interface AdminPortalProps {
   lang: Language;
   authUser: AppAuthUser | null;
   isAdmin: boolean;
+  verifiedRole?: AdminRole | null;
   checkingAdmin?: boolean;
   adminAccessDiagnostic?: { reason: string; message?: string } | null;
   adminName: string | null;
   passwordRecoveryActive?: boolean;
   onClearPasswordRecovery?: () => void;
+  onAdminSignedIn?: (user: AppAuthUser) => Promise<void> | void;
   onRefreshAuthState?: () => Promise<void> | void;
   onAdminLogout: () => Promise<void> | void;
   onStorefrontDataChanged: () => void;
@@ -177,11 +190,13 @@ export function AdminPortal({
   lang,
   authUser,
   isAdmin,
+  verifiedRole = null,
   checkingAdmin = false,
   adminAccessDiagnostic = null,
   adminName,
   passwordRecoveryActive = false,
   onClearPasswordRecovery,
+  onAdminSignedIn,
   onRefreshAuthState,
   onAdminLogout,
   onStorefrontDataChanged,
@@ -216,6 +231,22 @@ export function AdminPortal({
   const [ordersTotal, setOrdersTotal] = useState(0);
   const [ordersStatusFilter, setOrdersStatusFilter] = useState('all');
   const [ordersSearch, setOrdersSearch] = useState('');
+  const [statusCounts, setStatusCounts] = useState<OrderStatusCounts>({
+    pending: 0,
+    confirmed: 0,
+    shipped: 0,
+    delivered: 0,
+    cancelled: 0,
+  });
+  const [historyCounts, setHistoryCounts] = useState<OrderHistoryCounts>({
+    settled: 0,
+    returned_to_sender: 0,
+  });
+  const [dailySettlement, setDailySettlement] = useState<DailySettlementSummary>({
+    settledCount: 0,
+    settledAmountBDT: 0,
+    returnedTodayCount: 0,
+  });
   const [customers, setCustomers] = useState<CustomerPublic[]>([]);
   const [customersPage, setCustomersPage] = useState(1);
   const [customersTotal, setCustomersTotal] = useState(0);
@@ -275,10 +306,11 @@ export function AdminPortal({
   const [prodImages, setProdImages] = useState<string[]>([
     '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg',
   ]);
-  const [newImageUrlInput, setNewImageUrlInput] = useState('');
+  const [prodColorOptions, setProdColorOptions] = useState<ProductColorOption[]>([]);
   const [prodVariants, setProdVariants] = useState<ProductVariant[]>([EMPTY_VARIANT()]);
   const [prodFeatured, setProdFeatured] = useState(true);
   const [prodIsActive, setProdIsActive] = useState(true);
+  const [prodInOfferPage, setProdInOfferPage] = useState(false);
 
   // CMS compact page-wise sub-nav (AppX v2.1 Tab 04: All + Boxes 01–07)
   const [cmsSubTab, setCmsSubTab] = useState<
@@ -319,32 +351,37 @@ export function AdminPortal({
     instruction: string;
     commandType: string;
     message: string;
+    pendingAction?: PendingAgentAction | null;
   } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [capiTestOutput, setCapiTestOutput] = useState('');
 
   // Order Invoice preview
   const [inspectOrder, setInspectOrder] = useState<Order | null>(null);
+  const loadedAdminTabsRef = useRef<Set<string>>(new Set());
+  const noticeTimerRef = useRef<number | null>(null);
+  const staggerTimerRef = useRef<number | null>(null);
 
   async function loadDashboard() {
     if (!authUser || !isAdmin) return;
     setLoadingDash(true);
     setErrorMsg('');
+    if (staggerTimerRef.current !== null) {
+      window.clearTimeout(staggerTimerRef.current);
+      staggerTimerRef.current = null;
+    }
     try {
       const token = await authUser.getIdToken();
       const now = new Date();
       const monthStartIso = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).toISOString();
       const todayEndIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).toISOString();
 
+      // Phase 4: Fast 4-call initial mount (bootstrap, orders, analytics, role)
       const [
         bootstrapRes,
         ordersRes,
-        customersRes,
-        ticketsRes,
         analyticsRes,
         roleRes,
-        adminsRes,
-        emailLogsRes,
       ] = await Promise.allSettled([
         fetchAdminBootstrapData(),
         fetchAdminOrdersPage({
@@ -354,17 +391,15 @@ export function AdminPortal({
           search: ordersSearch,
           authToken: token,
         }),
-        fetchAdminCustomersPage({ page: 1, limit: 20, authToken: token }),
-        fetchAdminTicketsPage({ page: 1, limit: 20, authToken: token }),
         fetchAdminAnalyticsReport({ fromIso: monthStartIso, toIso: todayEndIso, authToken: token }),
-        fetchCurrentAdminRole(
-          authUser.uid,
-          authUser.email || undefined,
-          authUser.emailVerified,
-          isMockUserObject(authUser)
-        ),
-        fetchAdminAccounts(),
-        fetchAdminEmailLogs(25),
+        verifiedRole
+          ? Promise.resolve(verifiedRole)
+          : fetchCurrentAdminRole(
+              authUser.uid,
+              authUser.email || undefined,
+              authUser.emailVerified,
+              isMockUserObject(authUser)
+            ),
       ]);
 
       const errors: string[] = [];
@@ -378,18 +413,6 @@ export function AdminPortal({
       } else {
         setCurrentAdminRole(null);
         collectError(roleRes.reason);
-      }
-
-      if (adminsRes.status === 'fulfilled') {
-        setAdminAccounts(adminsRes.value);
-      } else {
-        collectError(adminsRes.reason);
-      }
-
-      if (emailLogsRes.status === 'fulfilled') {
-        setEmailLogs(emailLogsRes.value);
-      } else {
-        collectError(emailLogsRes.reason);
       }
 
       if (bootstrapRes.status === 'fulfilled') {
@@ -418,24 +441,11 @@ export function AdminPortal({
         setOrders(ordersRes.value.rows);
         setOrdersPage(ordersRes.value.page);
         setOrdersTotal(ordersRes.value.total);
+        setStatusCounts(ordersRes.value.statusCounts);
+        setHistoryCounts(ordersRes.value.historyCounts);
+        setDailySettlement(ordersRes.value.dailySettlement);
       } else {
         collectError(ordersRes.reason);
-      }
-
-      if (customersRes.status === 'fulfilled') {
-        setCustomers(customersRes.value.rows);
-        setCustomersPage(customersRes.value.page);
-        setCustomersTotal(customersRes.value.total);
-      } else {
-        collectError(customersRes.reason);
-      }
-
-      if (ticketsRes.status === 'fulfilled') {
-        setSupportTickets(ticketsRes.value.rows);
-        setTicketsPage(ticketsRes.value.page);
-        setTicketsTotal(ticketsRes.value.total);
-      } else {
-        collectError(ticketsRes.reason);
       }
 
       if (analyticsRes.status === 'fulfilled') {
@@ -448,6 +458,24 @@ export function AdminPortal({
       if (errors.length > 0) {
         setErrorMsg(errors.join(' · '));
       }
+
+      // Stagger secondary non-blocking reads (tickets + email logs) by 250ms
+      staggerTimerRef.current = window.setTimeout(() => {
+        staggerTimerRef.current = null;
+        void Promise.allSettled([
+          fetchAdminTicketsPage({ page: 1, limit: 20, authToken: token }),
+          fetchAdminEmailLogs(25),
+        ]).then(([ticketsRes, emailLogsRes]) => {
+          if (ticketsRes.status === 'fulfilled') {
+            setSupportTickets(ticketsRes.value.rows);
+            setTicketsPage(ticketsRes.value.page);
+            setTicketsTotal(ticketsRes.value.total);
+          }
+          if (emailLogsRes.status === 'fulfilled') {
+            setEmailLogs(emailLogsRes.value);
+          }
+        });
+      }, 250);
     } catch (err) {
       setErrorMsg(parseError(err));
     } finally {
@@ -469,6 +497,9 @@ export function AdminPortal({
       setOrders(res.rows);
       setOrdersPage(res.page);
       setOrdersTotal(res.total);
+      setStatusCounts(res.statusCounts);
+      setHistoryCounts(res.historyCounts);
+      setDailySettlement(res.dailySettlement);
     } catch (err) {
       setErrorMsg(parseError(err));
     }
@@ -516,6 +547,7 @@ export function AdminPortal({
   }
 
   useEffect(() => {
+    loadedAdminTabsRef.current.clear();
     if (authUser && isAdmin) {
       setBootstrapStatus(null);
       setCurrentAdminRole(null);
@@ -533,7 +565,38 @@ export function AdminPortal({
       setAdminAccounts([]);
       setBootstrapStatus(null);
     }
+    return () => {
+      if (staggerTimerRef.current !== null) {
+        window.clearTimeout(staggerTimerRef.current);
+        staggerTimerRef.current = null;
+      }
+    };
   }, [authUser?.uid, isAdmin]);
+
+  // Lazy-load clients & admins tab data on first visit via loadedAdminTabsRef
+  useEffect(() => {
+    if (!authUser || !isAdmin) return;
+    if (activeTab === 'clients' && !loadedAdminTabsRef.current.has('clients')) {
+      loadedAdminTabsRef.current.add('clients');
+      void loadCustomersPage(1);
+    }
+    if (
+      activeTab === 'admins' &&
+      currentAdminRole === 'super_admin' &&
+      !loadedAdminTabsRef.current.has('admins')
+    ) {
+      loadedAdminTabsRef.current.add('admins');
+      void handleRefreshAdmins();
+    }
+  }, [activeTab, authUser?.uid, isAdmin, currentAdminRole]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (
@@ -553,7 +616,13 @@ export function AdminPortal({
   function showNotice(msg: string) {
     setNotice(msg);
     setErrorMsg('');
-    setTimeout(() => setNotice(''), 4500);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice('');
+      noticeTimerRef.current = null;
+    }, 4500);
   }
 
   async function handleGoogleAdminSignIn() {
@@ -584,7 +653,11 @@ export function AdminPortal({
         );
         setShowForgotPassword(false);
       } else {
-        await signInWithSupabaseEmailPassword(adminEmailInput, adminPasswordInput);
+        const signedInUser = await signInWithSupabaseEmailPassword(
+          adminEmailInput,
+          adminPasswordInput
+        );
+        await onAdminSignedIn?.(signedInUser);
       }
     } catch (err: unknown) {
       setAuthError(parseError(err));
@@ -699,6 +772,52 @@ export function AdminPortal({
     } catch (err) {
       setErrorMsg(parseError(err));
     }
+  }
+
+  async function handleSaveDiscountSettings(next: DiscountSettings) {
+    if (!cms) return;
+    const updatedCms: SiteCMSConfig = { ...cms, discountSettings: next };
+    const nextVersions = await saveAdminCms(
+      updatedCms,
+      tracking
+        ? {
+            metaPixelId: tracking.metaPixelId,
+            gtmContainerId: tracking.gtmContainerId,
+            tiktokPixelId: tracking.tiktokPixelId,
+            ga4MeasurementId: tracking.ga4MeasurementId,
+          }
+        : undefined,
+      {
+        label: 'Category Discounts Updated',
+        savedBy: adminName || authUser?.email || 'DP Fashion Admin',
+      }
+    );
+    setCms(updatedCms);
+    setCmsVersions(nextVersions);
+    onStorefrontDataChanged();
+  }
+
+  async function handleSaveLoyaltySettings(next: LoyaltyProgramSettings) {
+    if (!cms) return;
+    const updatedCms: SiteCMSConfig = { ...cms, loyaltySettings: next };
+    const nextVersions = await saveAdminCms(
+      updatedCms,
+      tracking
+        ? {
+            metaPixelId: tracking.metaPixelId,
+            gtmContainerId: tracking.gtmContainerId,
+            tiktokPixelId: tracking.tiktokPixelId,
+            ga4MeasurementId: tracking.ga4MeasurementId,
+          }
+        : undefined,
+      {
+        label: 'Loyalty Tiers Updated',
+        savedBy: adminName || authUser?.email || 'DP Fashion Admin',
+      }
+    );
+    setCms(updatedCms);
+    setCmsVersions(nextVersions);
+    onStorefrontDataChanged();
   }
 
   async function handleRestoreCmsVersion(ver: CmsVersionEntry) {
@@ -871,9 +990,11 @@ export function AdminPortal({
     setProdComparePrice('');
     setProdSku(`DP-${Math.floor(100 + Math.random() * 900)}`);
     setProdImages(['/src/assets/images/dp_georgette_embroidery_1796980745198.jpg']);
+    setProdColorOptions([]);
     setProdVariants([EMPTY_VARIANT()]);
     setProdFeatured(true);
     setProdIsActive(true);
+    setProdInOfferPage(false);
   }
 
   function startEditProduct(p: Product) {
@@ -904,6 +1025,7 @@ export function AdminPortal({
         ? [...p.images]
         : ['/src/assets/images/dp_georgette_embroidery_1796980745198.jpg']
     );
+    setProdColorOptions(Array.isArray(p.colorOptions) ? p.colorOptions.map((c) => ({ ...c, images: [...(c.images || [])] })) : []);
     setProdVariants(
       p.variants && p.variants.length > 0
         ? p.variants.map((v) => ({ ...v, priceDeltaBDT: v.priceDeltaBDT || 0 }))
@@ -911,6 +1033,7 @@ export function AdminPortal({
     );
     setProdFeatured(p.featured);
     setProdIsActive(p.isActive);
+    setProdInOfferPage(Boolean(p.inOfferPage));
   }
 
   async function handleSaveProduct(e: FormEvent) {
@@ -966,6 +1089,7 @@ export function AdminPortal({
         priceBDT: Number(prodPrice),
         compareAtPriceBDT: prodComparePrice ? Number(prodComparePrice) : undefined,
         images: prodImages,
+        colorOptions: prodColorOptions.length > 0 ? prodColorOptions : undefined,
         variants: validVariants.map((v) => ({
           ...v,
           stock: Math.max(0, Number(v.stock) || 0),
@@ -973,6 +1097,7 @@ export function AdminPortal({
         })),
         featured: prodFeatured,
         isActive: prodIsActive,
+        inOfferPage: prodInOfferPage,
       });
 
       if (editingProdId) {
@@ -1146,7 +1271,22 @@ export function AdminPortal({
       });
       const nowIso = new Date().toISOString();
       const verifier = authUser?.email || adminName || authUser?.uid || 'Admin';
+      const prevStatus = order.status;
+      const nextStatus = patch.status || prevStatus;
       const auditPatch: Partial<Order> = { ...patch };
+      if (patch.status === 'delivered' && !order.deliveredAt) {
+        auditPatch.deliveredAt = nowIso;
+      } else if (patch.status === 'settled') {
+        auditPatch.deliveredAt = order.deliveredAt || nowIso;
+        auditPatch.settledAt = order.settledAt || nowIso;
+        if (order.paymentVerificationStatus === 'pending_cod' && !patch.paymentVerificationStatus) {
+          auditPatch.paymentVerificationStatus = 'verified';
+          auditPatch.paymentVerifiedBy = verifier;
+          auditPatch.paymentVerifiedAt = nowIso;
+        }
+      } else if (patch.status === 'returned_to_sender') {
+        auditPatch.returnedAt = order.returnedAt || nowIso;
+      }
       if (patch.paymentVerificationStatus === 'verified') {
         auditPatch.paymentVerifiedBy = verifier;
         auditPatch.paymentVerifiedAt = nowIso;
@@ -1155,10 +1295,68 @@ export function AdminPortal({
         auditPatch.paymentVerifiedBy = verifier;
         auditPatch.paymentVerifiedAt = nowIso;
       }
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...auditPatch } : o)));
-      if (inspectOrder?.id === order.id) {
-        setInspectOrder({ ...inspectOrder, ...auditPatch });
+
+      // Optimistically update statusCounts, historyCounts & dailySettlement
+      if (patch.status && nextStatus !== prevStatus) {
+        if (prevStatus === 'settled' || prevStatus === 'returned_to_sender') {
+          setHistoryCounts((prev) => ({
+            ...prev,
+            [prevStatus]: Math.max(0, prev[prevStatus] - 1),
+          }));
+        } else {
+          setStatusCounts((prev) => ({
+            ...prev,
+            [prevStatus]: Math.max(0, prev[prevStatus] - 1),
+          }));
+        }
+
+        if (nextStatus === 'settled' || nextStatus === 'returned_to_sender') {
+          setHistoryCounts((prev) => ({
+            ...prev,
+            [nextStatus]: prev[nextStatus] + 1,
+          }));
+          if (nextStatus === 'settled') {
+            setDailySettlement((prev) => ({
+              ...prev,
+              settledCount: prev.settledCount + 1,
+              settledAmountBDT: prev.settledAmountBDT + Number(order.totalBDT || 0),
+            }));
+          } else {
+            setDailySettlement((prev) => ({
+              ...prev,
+              returnedTodayCount: prev.returnedTodayCount + 1,
+            }));
+          }
+        } else {
+          setStatusCounts((prev) => ({
+            ...prev,
+            [nextStatus]: prev[nextStatus] + 1,
+          }));
+        }
       }
+
+      // Drop rows that no longer match active filter
+      const matchesFilter = (st: OrderStatus) => {
+        if (ordersStatusFilter === 'history') {
+          return st === 'settled' || st === 'returned_to_sender';
+        }
+        if (ordersStatusFilter === 'all') {
+          return st !== 'settled' && st !== 'returned_to_sender';
+        }
+        return st === ordersStatusFilter;
+      };
+
+      const updatedOrder: Order = { ...order, ...auditPatch };
+      if (!matchesFilter(updatedOrder.status)) {
+        setOrders((prev) => prev.filter((o) => o.id !== order.id));
+        setOrdersTotal((prev) => Math.max(0, prev - 1));
+      } else {
+        setOrders((prev) => prev.map((o) => (o.id === order.id ? updatedOrder : o)));
+      }
+      if (inspectOrder?.id === order.id) {
+        setInspectOrder(updatedOrder);
+      }
+
       if (authUser) {
         const now = new Date();
         const monthStartIso = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).toISOString();
@@ -1166,17 +1364,42 @@ export function AdminPortal({
         void authUser
           .getIdToken()
           .then((token) =>
-            fetchAdminAnalyticsReport({ fromIso: monthStartIso, toIso: todayEndIso, authToken: token })
+            Promise.allSettled([
+              fetchAdminAnalyticsReport({ fromIso: monthStartIso, toIso: todayEndIso, authToken: token }),
+              fetchAdminOrdersPage({
+                page: ordersPage,
+                limit: 20,
+                status: ordersStatusFilter,
+                search: ordersSearch,
+                authToken: token,
+              }),
+            ])
           )
-          .then((analyticsRes) => {
-            setOrderAnalytics(analyticsRes.orderAnalytics);
-            setTrafficSummary(analyticsRes.trafficSummary);
+          .then(([analyticsRes, refreshedOrdersRes]) => {
+            if (analyticsRes.status === 'fulfilled') {
+              setOrderAnalytics(analyticsRes.value.orderAnalytics);
+              setTrafficSummary(analyticsRes.value.trafficSummary);
+            }
+            if (refreshedOrdersRes.status === 'fulfilled') {
+              setOrders(refreshedOrdersRes.value.rows);
+              setOrdersPage(refreshedOrdersRes.value.page);
+              setOrdersTotal(refreshedOrdersRes.value.total);
+              setStatusCounts(refreshedOrdersRes.value.statusCounts);
+              setHistoryCounts(refreshedOrdersRes.value.historyCounts);
+              setDailySettlement(refreshedOrdersRes.value.dailySettlement);
+            }
           })
           .catch(() => {
             // Non-blocking refresh
           });
       }
-      showNotice('Order status synced to Orders & Tracking.');
+      showNotice(
+        patch.status === 'settled'
+          ? `Order ${order.orderNumber} settled — moved to History.`
+          : patch.status === 'returned_to_sender'
+            ? `Order ${order.orderNumber} marked Returned to Sender (stock restored).`
+            : 'Order status synced to Orders & Tracking.'
+      );
     } catch (err) {
       setErrorMsg(parseError(err));
     }
@@ -1317,7 +1540,7 @@ export function AdminPortal({
           userData: { email: authUser?.email || undefined },
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       void trackStoreEvent({ eventName: 'PageView', contentName: 'Admin CAPI Diagnostic' });
       setCapiTestOutput(JSON.stringify(data, null, 2));
     } catch (err) {
@@ -1348,8 +1571,10 @@ export function AdminPortal({
           : {}),
       }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Agent A request failed.');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(toReadableErrorMessage(data, 'Agent A request failed.'));
+    }
     return data;
   }
 
@@ -1377,40 +1602,55 @@ export function AdminPortal({
       messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
       lastAffectedProductId?: string;
       idempotencyKey?: string;
+      pendingAction?: PendingAgentAction | null;
     }
   ) {
     if (!instruction.trim()) return;
     setAiBusy(true);
     setErrorMsg('');
+    if (!confirmHighRisk) {
+      setPendingAgentApproval(null);
+    }
     try {
       const data = await callAgentA({
         action: 'cms_command',
         instruction,
         lang,
         confirmHighRisk,
+        ...(confirmHighRisk && extra?.pendingAction ? { pendingAction: extra.pendingAction } : {}),
         ...(extra?.idempotencyKey ? { idempotencyKey: extra.idempotencyKey } : {}),
         ...(extra?.messages ? { messages: extra.messages } : {}),
         ...(extra?.lastAffectedProductId ? { lastAffectedProductId: extra.lastAffectedProductId } : {}),
         ...(agentConfig?.agentA?.permissions ? { permissions: agentConfig.agentA.permissions } : {}),
+        ...(typeof agentConfig?.agentA?.requireApprovalForHighRisk === 'boolean'
+          ? { requireApprovalForHighRisk: agentConfig.agentA.requireApprovalForHighRisk }
+          : {}),
       });
+
+      const pendingAction =
+        data.pending_action && typeof data.pending_action === 'object'
+          ? (data.pending_action as PendingAgentAction)
+          : null;
 
       if (data.requiresApproval && !confirmHighRisk) {
         const approvalMsg = String(
-          data.message || 'This high-risk command modifies or removes live catalog data.'
+          data.message || 'Confirm before applying this live store change.'
         );
         setPendingAgentApproval({
           instruction,
-          commandType: String(data.commandType || 'high_risk'),
+          commandType: String(data.commandType || 'pending_approval'),
           message: approvalMsg,
+          pendingAction,
         });
         setAgentCommandOutput(
-          `[approval_required · ${data.commandType || 'high_risk'}] ${approvalMsg}`
+          `[approval_required · ${data.commandType || 'pending_approval'}] ${approvalMsg}`
         );
         return {
-          commandType: String(data.commandType || 'high_risk'),
+          commandType: String(data.commandType || 'pending_approval'),
           message: approvalMsg,
           executed: false,
           requiresApproval: true,
+          pending_action: pendingAction,
           provider: typeof data.provider === 'string' ? data.provider : undefined,
           model: typeof data.model === 'string' ? data.model : undefined,
           slotLabel: typeof data.slotLabel === 'string' ? data.slotLabel : undefined,
@@ -1437,9 +1677,25 @@ export function AdminPortal({
       }
 
       const finalMsg = String(data.message || 'Done.');
-      setAgentCommandOutput(
-        `[${data.commandType || 'response'}] ${finalMsg}${updatedStoreLabel}`
-      );
+      const verifiedSaved = typeof data.verifiedSaved === 'boolean' ? data.verifiedSaved : undefined;
+      const draftProduct =
+        data.draftProduct && typeof data.draftProduct === 'object'
+          ? (data.draftProduct as Record<string, unknown>)
+          : null;
+      const affectedProductId =
+        typeof data.lastAffectedProductId === 'string'
+          ? data.lastAffectedProductId
+          : data.lastAffectedProductId === null
+            ? null
+            : undefined;
+      const handledInlineInStudio =
+        data.commandType === 'prepare_product_draft' ||
+        (executed && Boolean(verifiedSaved) && Boolean(affectedProductId));
+      if (!handledInlineInStudio) {
+        setAgentCommandOutput(
+          `[${data.commandType || 'response'}] ${finalMsg}${updatedStoreLabel}`
+        );
+      }
       if (executed) {
         await loadDashboard();
         onStorefrontDataChanged();
@@ -1454,15 +1710,13 @@ export function AdminPortal({
         slotLabel: typeof data.slotLabel === 'string' ? data.slotLabel : undefined,
         failoverUsed: Boolean(data.failoverUsed),
         latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
-        lastAffectedProductId:
-          typeof data.lastAffectedProductId === 'string'
-            ? data.lastAffectedProductId
-            : data.lastAffectedProductId === null
-              ? null
-              : undefined,
+        lastAffectedProductId: affectedProductId,
+        draftProduct,
+        verifiedSaved,
       };
     } catch (err) {
       const errText = parseError(err);
+      setPendingAgentApproval(null);
       setErrorMsg(errText);
       return {
         commandType: 'error',
@@ -1485,9 +1739,10 @@ export function AdminPortal({
         topic: seoTopic,
         categoryName: seoCategoryName,
         lang,
+        ...(agentConfig?.agentA?.permissions ? { permissions: agentConfig.agentA.permissions } : {}),
       });
       setGeneratedSeoPack(data.seoPack as GeneratedSeoPack);
-      showNotice('SEO copy & metadata pack generated via Gemini.');
+      showNotice('SEO copy & metadata pack generated via Store Manager AI.');
     } catch (err) {
       setErrorMsg(parseError(err));
     } finally {
@@ -1529,14 +1784,21 @@ export function AdminPortal({
         imageBase64: params.imageBase64,
         priceHint: params.priceHint,
         categoryHint: params.categoryHint,
+        saveDraft: true,
         lang,
+        ...(agentConfig?.agentA?.permissions ? { permissions: agentConfig.agentA.permissions } : {}),
       });
       const raw = data.analyzedProduct as AnalyzedProductDraft | undefined;
       if (!raw) return null;
+      const previewImage =
+        params.imageUrl ||
+        params.imageBase64 ||
+        '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg';
       const draft: AnalyzedProductDraft = {
         ...raw,
-        imageUrl: params.imageUrl || '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg',
+        imageUrl: previewImage,
       };
+      let savedDraftToCatalog = Boolean(data.savedAsDraft && !isMockUserObject(authUser));
       if (isLocalMockModeEnabled() && isMockUserObject(authUser)) {
         const lowerCat = (params.categoryHint || draft.category || '').toLowerCase();
         const resolvedCatId = lowerCat.includes('lawn')
@@ -1561,17 +1823,25 @@ export function AdminPortal({
           colors: draft.color ? [draft.color] : undefined,
           sku: `DP-DFT-${Date.now().toString().slice(-4)}`,
           priceBDT: params.priceHint || draft.suggestedPriceBDT || 3400,
-          images: [draft.imageUrl || '/src/assets/images/dp_georgette_embroidery_1796980745198.jpg'],
+          images: [previewImage],
           variants: [EMPTY_VARIANT()],
           featured: false,
           isActive: false,
         });
+        savedDraftToCatalog = true;
       }
-      await loadDashboard();
+      if (savedDraftToCatalog) {
+        await loadDashboard();
+        onStorefrontDataChanged();
+      }
       showNotice(
-        lang === 'bn'
-          ? 'ছবি বিশ্লেষণ করে ড্রাফট প্রোডাক্ট সংরক্ষণ করা হয়েছে।'
-          : 'AI product draft created from image (saved as inactive draft).'
+        savedDraftToCatalog
+          ? lang === 'bn'
+            ? 'ছবি বিশ্লেষণ করে ড্রাফট প্রোডাক্ট সংরক্ষণ করা হয়েছে।'
+            : 'AI product draft created from image (saved as inactive draft).'
+          : lang === 'bn'
+            ? 'ছবি থেকে প্রোডাক্ট ড্রাফট তৈরি হয়েছে।'
+            : 'Product draft generated from image.'
       );
       return draft;
     } catch (err) {
@@ -1619,24 +1889,15 @@ export function AdminPortal({
   );
 
   const dailyOrdersCount = orderAnalytics?.todayOrders ?? todayFallbackOrders.length;
-  const dailyDeliveryPending =
-    orderAnalytics?.todayConfirmed ??
-    todayFallbackOrders.filter((o) => o.status === 'confirmed').length;
-  const dailyShippedCount =
-    orderAnalytics?.todayShipped ??
-    todayFallbackOrders.filter((o) => o.status === 'shipped').length;
-  const dailyDeliveredCount =
-    orderAnalytics?.todayDelivered ??
-    todayFallbackOrders.filter((o) => o.status === 'delivered').length;
-  const dailyDeliveryDone = dailyShippedCount + dailyDeliveredCount;
-  const dailyConfirmedTotal = dailyDeliveryPending + dailyDeliveryDone;
+  const dailyDeliveryPending = statusCounts.confirmed + statusCounts.shipped;
+  const dailyDeliveryDone = statusCounts.delivered;
+  const dailyConfirmedTotal = statusCounts.confirmed;
   const dailyCancelledCount =
-    orderAnalytics?.todayCancelled ??
-    todayFallbackOrders.filter((o) => o.status === 'cancelled').length;
+    orderAnalytics?.todayCancelled ?? statusCounts.cancelled;
   const dailyTotalSell =
     orderAnalytics?.todayRevenue ??
     todayFallbackOrders
-      .filter((o) => o.status !== 'cancelled')
+      .filter((o) => isOrderRealizedPaidAndDelivered(o))
       .reduce((sum, o) => sum + (o.totalBDT || 0), 0);
 
   // ---------- ADMIN AUTH GATE ----------
@@ -1694,7 +1955,7 @@ export function AdminPortal({
                     disabled={authLoading}
                     className="atelier-btn-primary w-full py-2 text-xs disabled:opacity-50"
                   >
-                    {authLoading ? '...' : 'Update Password'}
+                    {authLoading ? (lang === 'bn' ? 'আপডেট হচ্ছে...' : 'Updating...') : 'Update Password'}
                   </button>
                 </form>
               )}
@@ -1702,9 +1963,12 @@ export function AdminPortal({
               {authUser && !isAdmin ? (
                 <div className="space-y-3.5">
                   {checkingAdmin ? (
-                    <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-ink/15 text-xs text-dp-ink space-y-1.5">
+                    <div className="p-4 rounded-xl bg-dp-paper-muted border border-dp-ink/15 text-xs text-dp-ink space-y-1.5" role="status" aria-live="polite">
                       <div className="flex items-center gap-2 font-semibold">
-                        <ShieldCheck className="w-4 h-4 text-dp-accent-deep" />
+                        <span
+                          className="w-4 h-4 rounded-full border-2 border-dp-accent-deep/30 border-t-dp-accent-deep animate-spin shrink-0"
+                          aria-hidden="true"
+                        />
                         <span>
                           {lang === 'bn'
                             ? 'অ্যাডমিন অনুমতি যাচাই হচ্ছে...'
@@ -1801,7 +2065,9 @@ export function AdminPortal({
                   <ShieldCheck className="w-4 h-4" />
                   <span>
                     {authLoading
-                      ? '...'
+                      ? lang === 'bn'
+                        ? 'প্রবেশ করা হচ্ছে...'
+                        : 'Signing in...'
                       : lang === 'bn'
                         ? 'অ্যাডমিন Google দিয়ে প্রবেশ করুন'
                         : 'Sign In with Admin Google'}
@@ -1856,7 +2122,9 @@ export function AdminPortal({
                       className="atelier-btn-primary w-full py-2.5 text-xs disabled:opacity-50"
                     >
                       {authLoading
-                        ? '...'
+                        ? lang === 'bn'
+                          ? 'অপেক্ষা করুন...'
+                          : 'Processing...'
                         : showForgotPassword
                           ? 'Send Password Reset Email'
                           : lang === 'bn'
@@ -1906,7 +2174,11 @@ export function AdminPortal({
     );
   }
 
-  const totalRevenue = orderAnalytics?.totalRevenue ?? orders.reduce((s, o) => s + o.totalBDT, 0);
+  const totalRevenue =
+    orderAnalytics?.totalRevenue ??
+    orders
+      .filter((o) => isOrderRealizedPaidAndDelivered(o))
+      .reduce((s, o) => s + (o.totalBDT || 0), 0);
   const totalOrdersCount = orderAnalytics?.totalOrders ?? ordersTotal;
   const totalCustomersCount = orderAnalytics?.totalCustomers ?? customersTotal;
 
@@ -1915,13 +2187,14 @@ export function AdminPortal({
       (o) =>
         (Boolean(o.reviewRequired) && o.status === 'pending') ||
         (o.paymentVerificationStatus === 'manual_unverified' && o.status !== 'cancelled')
-    ).length + supportTickets.filter((t) => t.status === 'open').length;
+    ).length +
+    supportTickets.filter((t) => t.status === 'open').length +
+    lowStockCount;
 
   const isSuperAdmin = currentAdminRole === 'super_admin';
 
   const tabs: {
     id: AdminTab;
-    num: string;
     label: string;
     icon: typeof LayoutDashboard;
     count?: number;
@@ -1930,14 +2203,12 @@ export function AdminPortal({
   }[] = [
     {
       id: 'orders',
-      num: '01',
       label: lang === 'bn' ? 'অর্ডার ও ইনবক্স' : 'Orders & Inbox',
       icon: LayoutDashboard,
       count: totalOrdersCount,
     },
     {
       id: 'review',
-      num: '02',
       label: lang === 'bn' ? 'রিভিউ ও অ্যাকশন' : 'Review & Action',
       icon: ShieldAlert,
       count: reviewAlertCount || undefined,
@@ -1945,76 +2216,65 @@ export function AdminPortal({
     },
     {
       id: 'analytics',
-      num: '03',
-      label: lang === 'bn' ? 'অ্যানালিটিক্স ও রিপোর্ট' : 'Analytics & Reports',
+      label: lang === 'bn' ? 'অ্যানালিটিক্স' : 'Analytics & Reports',
       icon: BarChart3,
     },
     {
       id: 'cms',
-      num: '04',
-      label: lang === 'bn' ? 'সাইট, লোগো ও CMS' : 'Site, Logo & CMS',
+      label: lang === 'bn' ? 'সাইট ও লোগো CMS' : 'Site, Logo & CMS',
       icon: Settings,
     },
     {
       id: 'catalog',
-      num: '05',
       label: lang === 'bn' ? 'ক্যাটাগরি ও প্রোডাক্ট' : 'Categories & Products',
       icon: Package,
       count: products.length,
     },
     {
       id: 'promo',
-      num: '06',
-      label: lang === 'bn' ? 'প্রমো কোড ও ফানেল' : 'Promo Codes & Funnels',
+      label: lang === 'bn' ? 'প্রমো ও ফানেল' : 'Promo Codes & Funnels',
       icon: Sparkles,
       count: promoCodes.length + promoPages.length,
     },
     {
+      id: 'clients',
+      label: lang === 'bn' ? 'ক্লায়েন্ট ও ক্রয় ইতিহাস' : 'Clients & Purchase History',
+      icon: UserCheck,
+      count: totalCustomersCount || undefined,
+    },
+    {
       id: 'payments',
-      num: '07',
       label: lang === 'bn' ? 'পেমেন্ট কনফিগ' : 'Payment Config',
       icon: CreditCard,
       superAdminOnly: true,
     },
     {
       id: 'tracking',
-      num: '08',
       label: lang === 'bn' ? 'ট্র্যাকিং, GA4 ও CAPI' : 'Tracking, GA4 & CAPI',
       icon: Activity,
       superAdminOnly: true,
     },
     {
       id: 'seo',
-      num: '09',
-      label: lang === 'bn' ? 'SEO ও সার্চ কনসোল' : 'SEO & Search Console',
+      label: lang === 'bn' ? 'SEO ও সাইটম্যাপ' : 'SEO & Search Console',
       icon: SearchCheck,
       superAdminOnly: true,
     },
     {
       id: 'admins',
-      num: '10',
-      label: lang === 'bn' ? 'অ্যাডমিন ভূমিকা ও RBAC' : 'Admin Roles & RBAC',
+      label: lang === 'bn' ? 'অ্যাডমিন ভূমিকা' : 'Admin Roles & RBAC',
       icon: Users,
       count: adminAccounts.length || undefined,
       superAdminOnly: true,
     },
     {
       id: 'ai',
-      num: '11',
-      label: lang === 'bn' ? 'AI ও এজেন্ট স্টুডিও' : 'AI & Agents',
+      label: lang === 'bn' ? 'AI ও এজেন্ট' : 'AI & Agents',
       icon: Bot,
       superAdminOnly: true,
     },
     {
-      id: 'clients',
-      num: '12',
-      label: lang === 'bn' ? 'ক্লায়েন্ট ও ক্রয়ের ইতিহাস' : 'Clients & Purchase History',
-      icon: UserCheck,
-      count: totalCustomersCount || undefined,
-    },
-    {
       id: 'logs',
-      num: '13',
       label: lang === 'bn' ? 'সিস্টেম লগ ও ট্রাফিক' : 'System Logs & Traffic',
       icon: Terminal,
       superAdminOnly: true,
@@ -2023,12 +2283,10 @@ export function AdminPortal({
 
   const visibleTabs = tabs.filter((tab) => !tab.superAdminOnly || isSuperAdmin);
 
-  const pipelinePendingCount = orders.filter(
-    (o) => o.status === 'pending' && !o.reviewRequired
-  ).length;
-  const pipelineConfirmedCount = orders.filter((o) => o.status === 'confirmed').length;
-  const pipelineShippedCount = orders.filter((o) => o.status === 'shipped').length;
-  const pipelineDeliveredCount = orders.filter((o) => o.status === 'delivered').length;
+  const pipelinePendingCount = statusCounts.pending;
+  const pipelineConfirmedCount = statusCounts.confirmed;
+  const pipelineShippedCount = statusCounts.shipped;
+  const pipelineDeliveredCount = statusCounts.delivered;
 
   const jumpToOrdersPipeline = (status: string) => {
     setOrdersStatusFilter(status);
@@ -2037,7 +2295,49 @@ export function AdminPortal({
   };
 
   return (
-    <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+    <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {/* Slim Horizontal Frosted 2.5D Viewport-Top Floating Toast (z-[120]: 4.5s success, persistent manual X error) */}
+      {(notice || errorMsg) && (
+        <div
+          className="fixed top-4 right-5 max-w-[380px] w-[calc(100vw-2.5rem)] z-[120] space-y-2 pointer-events-none no-print"
+          role={errorMsg ? 'alert' : 'status'}
+          aria-live={errorMsg ? 'assertive' : 'polite'}
+        >
+          {notice && (
+            <div className="pointer-events-auto frosted-glass-float flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs text-dp-ink font-medium">
+              <span className="leading-snug truncate">{notice}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (noticeTimerRef.current !== null) {
+                    window.clearTimeout(noticeTimerRef.current);
+                    noticeTimerRef.current = null;
+                  }
+                  setNotice('');
+                }}
+                aria-label="Dismiss notification"
+                className="p-0.5 text-dp-ink-soft hover:text-dp-ink shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+          {errorMsg && (
+            <div className="pointer-events-auto frosted-glass-float flex items-start justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border-amber-500/70 text-xs text-dp-ink font-medium">
+              <span className="leading-snug">{errorMsg}</span>
+              <button
+                type="button"
+                onClick={() => setErrorMsg('')}
+                aria-label="Dismiss error"
+                className="p-0.5 text-dp-ink-soft hover:text-dp-ink shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-dp-ink/12 no-print">
         <div className="space-y-0.5">
           <div className="text-[10px] uppercase tracking-[0.2em] text-dp-accent-deep font-sans-ui font-semibold">
@@ -2063,15 +2363,15 @@ export function AdminPortal({
             )}
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
           {cms && onPreviewCmsDraft && (
             <button
               type="button"
               onClick={() => onPreviewCmsDraft(cms)}
-              className="atelier-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
+              className="atelier-btn-secondary px-3 py-1.5 text-xs flex items-center justify-center gap-1.5"
             >
-              <Eye className="w-3.5 h-3.5 text-dp-accent-deep" />
-              <span>{lang === 'bn' ? 'লাইভ ড্রাফট প্রিভিউ' : 'Live Draft Preview'}</span>
+              <Eye className="w-3.5 h-3.5 text-dp-accent-deep shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'লাইভ ড্রাফট প্রিভিউ' : 'Live Draft Preview'}</span>
             </button>
           )}
           {/* TODO: REMOVE BEFORE PRODUCTION — Quick reset for local mock test data */}
@@ -2080,6 +2380,7 @@ export function AdminPortal({
               type="button"
               onClick={async () => {
                 resetMockStore();
+                loadedAdminTabsRef.current.clear();
                 await loadDashboard();
                 onStorefrontDataChanged();
                 showNotice(
@@ -2088,33 +2389,22 @@ export function AdminPortal({
                     : 'Mock database reset to initial seed state.'
                 );
               }}
-              className="atelier-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 border-dashed border-dp-accent-deep/60 text-dp-accent-deep"
+              className="atelier-btn-secondary px-3 py-1.5 text-xs flex items-center justify-center gap-1.5 border-dashed border-dp-accent-deep/60 text-dp-accent-deep"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'মক ডেটা রিসেট' : 'Reset Mock Data'}</span>
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'মক ডেটা রিসেট' : 'Reset Mock Data'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={onAdminLogout}
-            className="atelier-btn-secondary px-3.5 py-1.5 text-xs flex items-center gap-1.5"
+            className="atelier-btn-secondary px-3.5 py-1.5 text-xs flex items-center justify-center gap-1.5"
           >
-            <LogOut className="w-3.5 h-3.5 text-dp-accent-deep" />
-            <span>{lang === 'bn' ? 'অ্যাডমিন লগআউট' : 'Sign Out Admin'}</span>
+            <LogOut className="w-3.5 h-3.5 text-dp-accent-deep shrink-0" />
+            <span className="truncate">{lang === 'bn' ? 'অ্যাডমিন লগআউট' : 'Sign Out Admin'}</span>
           </button>
         </div>
       </div>
-
-      {notice && (
-        <div className="p-3 rounded-lg bg-dp-accent/15 border border-dp-accent-deep/40 text-xs text-dp-ink font-medium no-print">
-          {notice}
-        </div>
-      )}
-      {errorMsg && (
-        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 no-print">
-          {errorMsg}
-        </div>
-      )}
 
       {/* Mobile Tabs */}
       <div className="lg:hidden flex overflow-x-auto gap-1.5 pb-2 border-b border-dp-ink/10 no-scrollbar no-print">
@@ -2129,15 +2419,20 @@ export function AdminPortal({
               className={`px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 border whitespace-nowrap transition-colors shrink-0 ${
                 active
                   ? 'bg-dp-ink border-dp-ink text-dp-accent-dark font-semibold'
-                  : 'bg-dp-paper-elevated border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink'
+                  : tab.alert
+                    ? 'bg-amber-50/80 border-amber-400 text-amber-900 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
+                    : 'bg-dp-paper-elevated border-dp-ink/12 text-dp-ink-soft hover:text-dp-ink'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{tab.label}</span>
+              {tab.alert && !active && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+              )}
               {typeof tab.count === 'number' && (
                 <span
                   className={`font-mono-num text-[10px] ${
-                    active ? 'text-dp-on-dark' : 'text-dp-accent-deep'
+                    active ? 'text-dp-on-dark' : tab.alert ? 'text-amber-700 font-semibold' : 'text-dp-accent-deep'
                   }`}
                 >
                   {tab.count}
@@ -2148,7 +2443,7 @@ export function AdminPortal({
         })}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[224px_1fr] gap-4 items-start">
         <aside className="hidden lg:block sticky top-20 space-y-3.5 no-print">
           <nav aria-label="Admin workspace navigation" className="atelier-panel dp-tactile-panel p-2 space-y-0.5 atelier-card-shadow">
             {visibleTabs.map((tab) => {
@@ -2162,17 +2457,12 @@ export function AdminPortal({
                   className={`w-full px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-1.5 border transition-colors text-left ${
                     active
                       ? 'bg-dp-ink border-dp-ink text-dp-on-dark font-semibold'
-                      : 'border-transparent text-dp-ink-soft hover:text-dp-ink hover:bg-dp-paper-muted'
+                      : tab.alert
+                        ? 'border-amber-400/75 bg-amber-50/75 text-amber-950 shadow-[0_0_0_1px_rgba(245,158,11,0.3),0_0_16px_rgba(245,158,11,0.22)] hover:bg-amber-100/70'
+                        : 'border-transparent text-dp-ink-soft hover:text-dp-ink hover:bg-dp-paper-muted'
                   }`}
                 >
                   <span className="flex items-start gap-2 min-w-0">
-                    <span
-                      className={`font-mono-num text-[10px] mt-0.5 shrink-0 ${
-                        active ? 'text-dp-accent-dark' : 'text-dp-ink-soft/75'
-                      }`}
-                    >
-                      {tab.num}
-                    </span>
                     <Icon
                       className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
                         active
@@ -2262,6 +2552,18 @@ export function AdminPortal({
                   {dailyCancelledCount}
                 </span>
               </div>
+              <div className="pt-1.5 border-t border-dp-ink/10 flex items-center justify-between text-emerald-800">
+                <span>{lang === 'bn' ? 'আজ সেটেল্ড' : 'Today Settled'}</span>
+                <span className="font-mono-num font-semibold">
+                  {dailySettlement.settledCount} · {formatBDT(dailySettlement.settledAmountBDT, lang)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-amber-900">
+                <span>{lang === 'bn' ? 'রিটার্ন (আজ)' : 'Return Today'}</span>
+                <span className="font-mono-num font-semibold">
+                  {dailySettlement.returnedTodayCount}
+                </span>
+              </div>
             </div>
 
             <div className="px-3.5 py-2.5 bg-dp-paper-muted border-t border-dp-accent/35 flex items-center justify-between">
@@ -2277,7 +2579,7 @@ export function AdminPortal({
 
         <div className="min-w-0 space-y-5">
           {/* AppX v2.0 Top Live 4-Card Order Pipeline (clickable filter cards) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 no-print">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 overflow-visible no-print">
             {[
               {
                 key: 'pending',
@@ -2314,7 +2616,9 @@ export function AdminPortal({
                   key={card.key}
                   type="button"
                   onClick={() => jumpToOrdersPipeline(card.key)}
-                  className={`atelier-panel dp-tactile-card px-4 py-3 text-left transition-all border ${
+                  className={`atelier-panel dp-tactile-card px-4 py-3 text-left transition-colors border ${
+                    card.pulse ? 'order-alert-card-pulse ' : ''
+                  }${
                     selected
                       ? 'border-dp-ink bg-dp-ink text-dp-on-dark'
                       : card.pulse
@@ -2374,6 +2678,9 @@ export function AdminPortal({
                   ordersPage={ordersPage}
                   ordersTotal={ordersTotal}
                   ordersStatusFilter={ordersStatusFilter}
+                  statusCounts={statusCounts}
+                  historyCounts={historyCounts}
+                  dailySettlement={dailySettlement}
                   setOrdersStatusFilter={setOrdersStatusFilter}
                   ordersSearch={ordersSearch}
                   setOrdersSearch={setOrdersSearch}
@@ -2407,7 +2714,7 @@ export function AdminPortal({
                 />
               )}
 
-              {/* TAB 2: REVIEW & ACTION QUEUE (Tab #13 parity) */}
+              {/* TAB: REVIEW & ACTION QUEUE */}
               {activeTab === 'review' && (
                 <AdminReviewSection
                   lang={lang}
@@ -2420,13 +2727,19 @@ export function AdminPortal({
                     setInspectOrder(order);
                     setActiveTab('orders');
                   }}
+                  onRestockProduct={(product) => {
+                    setCatalogParentFilter(product.categoryId || '');
+                    setCatalogSubFilter(product.subcategoryId || '');
+                    startEditProduct(product);
+                    setActiveTab('catalog');
+                  }}
                   onError={setErrorMsg}
                 />
               )}
 
-              {/* TAB: CLIENTS & PURCHASE HISTORY (All Staff) */}
+              {/* TAB: CLIENTS & PURCHASE HISTORY (All Admins) */}
               {activeTab === 'clients' && (
-                <AdminClientsSection lang={lang} onError={setErrorMsg} />
+                <AdminClientsSection lang={lang} onNotify={showNotice} onError={setErrorMsg} />
               )}
 
               {/* TAB 2: ANALYTICS & REPORTS */}
@@ -2451,14 +2764,14 @@ export function AdminPortal({
                   {/* Sticky Page-Wise Sub-Nav (All + 01–07) */}
                   <div className="sticky top-[72px] z-20 atelier-panel p-2 flex flex-wrap gap-1.5 bg-dp-paper-elevated/95 backdrop-blur-sm">
                     {[
-                      { id: 'all', label: 'All (01–07)' },
-                      { id: 'global', label: '01 Global' },
-                      { id: 'home', label: '02 Home' },
-                      { id: 'about', label: '03 About' },
-                      { id: 'contact', label: '04 Contact & Policies' },
-                      { id: 'faq', label: '05 FAQ' },
-                      { id: 'layout', label: '06 Layout & Colors' },
-                      { id: 'typography', label: '07 Typography & Fonts' },
+                      { id: 'all', label: 'All Sections' },
+                      { id: 'global', label: 'Global' },
+                      { id: 'home', label: 'Home' },
+                      { id: 'about', label: 'About' },
+                      { id: 'contact', label: 'Contact & Policies' },
+                      { id: 'faq', label: 'FAQ' },
+                      { id: 'layout', label: 'Layout & Colors' },
+                      { id: 'typography', label: 'Typography & Fonts' },
                     ].map((sub) => {
                       const active = cmsSubTab === sub.id;
                       return (
@@ -2499,7 +2812,7 @@ export function AdminPortal({
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dp-ink/10 pb-3">
                         <div>
                           <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                            01 · Brand Identity &amp; Crest
+                            Brand Identity &amp; Crest
                           </div>
                           <h2 className="font-display text-lg font-semibold text-dp-ink">
                             {lang === 'bn'
@@ -2573,7 +2886,13 @@ export function AdminPortal({
                             className="atelier-input font-mono-num text-xs"
                           />
                         </div>
-                        <div className="flex flex-wrap gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <AdminUploadThumb
+                            url={cms.logoImageUrl}
+                            alt={lang === 'bn' ? 'ব্র্যান্ড লোগো প্রিভিউ' : 'Brand logo preview'}
+                            objectFit="contain"
+                            size="sm"
+                          />
                           <label className="atelier-btn-secondary inline-flex items-center gap-2 px-4 py-2.5 text-xs cursor-pointer">
                             <Upload className="w-4 h-4 text-dp-accent-deep" />
                             <span>Upload Logo to Storage</span>
@@ -2609,11 +2928,11 @@ export function AdminPortal({
                         cmsSubTab === 'all' || cmsSubTab === 'home' ? '' : 'hidden'
                       }`}
                     >
-                      <div className="border-b border-dp-ink/10 pb-2.5">
+                      <div className="border-b border-dp-ink/10 pb-3 text-center">
                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          02 · Home — Hero Slideshow, Offer Badge &amp; Section Copy
+                          Home — Hero Slideshow, Offer Badge &amp; Section Copy
                         </div>
-                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                        <h2 className="font-display text-xl sm:text-2xl font-semibold text-dp-ink">
                           Hero Showcase (3–5s Crossfade), Offer Badge &amp; Headings
                         </h2>
                       </div>
@@ -2726,8 +3045,8 @@ export function AdminPortal({
                             />
                           </div>
                         </div>
-                        <div className="md:col-span-2 flex gap-2 items-end">
-                          <div className="flex-1">
+                        <div className="md:col-span-2 flex flex-wrap gap-2.5 items-end">
+                          <div className="flex-1 min-w-[200px]">
                             <label className="block text-xs text-dp-ink-soft mb-1.5">
                               Hero Image URL
                             </label>
@@ -2737,6 +3056,12 @@ export function AdminPortal({
                               className="atelier-input text-xs py-2 font-mono-num"
                             />
                           </div>
+                          <AdminUploadThumb
+                            url={cms.heroImageUrl}
+                            alt={lang === 'bn' ? 'হিরো ছবি প্রিভিউ' : 'Hero image preview'}
+                            objectFit="cover"
+                            size="sm"
+                          />
                           <label className="atelier-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer">
                             <Upload className="w-3.5 h-3.5 text-dp-accent-deep" />
                             <span>Upload</span>
@@ -2984,11 +3309,11 @@ export function AdminPortal({
                         cmsSubTab === 'all' || cmsSubTab === 'about' ? '' : 'hidden'
                       }`}
                     >
-                      <div className="border-b border-dp-ink/10 pb-2.5">
+                      <div className="border-b border-dp-ink/10 pb-3 text-center">
                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          03 · About Page Content (Subsections 3A–3C)
+                          About Page Content
                         </div>
-                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                        <h2 className="font-display text-xl sm:text-2xl font-semibold text-dp-ink">
                           Brand Story &amp; Redesigned /about Showcase
                         </h2>
                       </div>
@@ -3031,7 +3356,7 @@ export function AdminPortal({
                       {/* 3A · Vision & Passion / Mission Boxes */}
                       <div className="rounded-xl border border-dp-ink/12 bg-dp-paper-muted/40 p-4 space-y-3">
                         <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
-                          3A · Vision &amp; Passion / Mission Boxes
+                          Vision &amp; Passion / Mission Boxes
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                           <input
@@ -3108,7 +3433,7 @@ export function AdminPortal({
                       {/* 3B · Group Photo Gallery & Showroom Highlight */}
                       <div className="rounded-xl border border-dp-ink/12 bg-dp-paper-muted/40 p-4 space-y-3">
                         <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
-                          3B · Group Photo Gallery &amp; Showroom Highlight
+                          Group Photo Gallery &amp; Showroom Highlight
                         </div>
                         <div className="space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3210,7 +3535,7 @@ export function AdminPortal({
                       {/* 3C · Showroom Left & Right Side Copy */}
                       <div className="rounded-xl border border-dp-ink/12 bg-dp-paper-muted/40 p-4 space-y-3">
                         <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
-                          3C · Showroom Left &amp; Right Side Copy
+                          Showroom Left &amp; Right Side Copy
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                           <input
@@ -3293,13 +3618,13 @@ export function AdminPortal({
                           : 'hidden'
                       }`}
                     >
-                      <div className="border-b border-dp-ink/10 pb-2.5">
+                      <div className="border-b border-dp-ink/10 pb-3 text-center">
                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
                           {cmsSubTab === 'faq'
-                            ? '05 · Frequently Asked Questions (FAQ)'
-                            : '04 · Contact, Policies & Social Links'}
+                            ? 'Frequently Asked Questions (FAQ)'
+                            : 'Contact, Policies & Social Links'}
                         </div>
-                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                        <h2 className="font-display text-xl sm:text-2xl font-semibold text-dp-ink">
                           {cmsSubTab === 'faq'
                             ? 'Bilingual FAQ Editor'
                             : 'Contact Details, Shipping & Return Policies & Social Links'}
@@ -3335,6 +3660,27 @@ export function AdminPortal({
                             }
                             className="atelier-input text-xs py-2"
                           />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-dp-ink-soft mb-1.5">
+                            TikTok URL
+                          </label>
+                          <input
+                            value={cms.socialLinks.tiktokUrl || ''}
+                            onChange={(e) =>
+                              setCms({
+                                ...cms,
+                                socialLinks: { ...cms.socialLinks, tiktokUrl: e.target.value },
+                              })
+                            }
+                            placeholder="https://www.tiktok.com/@..."
+                            className="atelier-input text-xs py-2"
+                          />
+                          <p className="text-[10px] text-dp-ink-soft mt-1 leading-snug">
+                            {lang === 'bn'
+                              ? 'ফাঁকা রাখলে Footer, Contact, About, AI Concierge ও JSON-LD-তে TikTok ও অন্যান্য খালি সোশ্যাল লিংক লুকানো থাকবে।'
+                              : 'Blank social URLs (including TikTok) stay hidden across Footer, Contact, About, AI Concierge & JSON-LD sameAs.'}
+                          </p>
                         </div>
                         <div>
                           <label className="block text-xs text-dp-ink-soft mb-1.5">
@@ -3605,7 +3951,7 @@ export function AdminPortal({
                      <div className="hidden">
                        <div className="border-b border-dp-ink/10 pb-2.5">
                          <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                           06 · Layout &amp; Semantic Theme Tokens
+                           Layout &amp; Semantic Theme Tokens
                          </div>
                          <h2 className="font-display text-lg font-semibold text-dp-ink">
                            Storefront Layout Preset &amp; Brand Color Architecture
@@ -3664,11 +4010,11 @@ export function AdminPortal({
                         cmsSubTab === 'all' || cmsSubTab === 'typography' ? '' : 'hidden'
                       }`}
                     >
-                      <div className="border-b border-dp-ink/10 pb-2.5">
+                      <div className="border-b border-dp-ink/10 pb-3 text-center">
                         <div className="text-[10px] uppercase tracking-[0.18em] text-dp-accent-deep font-sans-ui font-semibold">
-                          07 · Typography &amp; Custom Fonts
+                          Typography &amp; Custom Fonts
                         </div>
-                        <h2 className="font-display text-lg font-semibold text-dp-ink">
+                        <h2 className="font-display text-xl sm:text-2xl font-semibold text-dp-ink">
                           Custom Font Importer (.woff2 / .woff / .ttf / .otf, ≤ 2 MB)
                         </h2>
                       </div>
@@ -3761,7 +4107,7 @@ export function AdminPortal({
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <div className="atelier-panel dp-tactile-card p-3.5 space-y-2 border-dp-accent/35">
                       <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
-                        01 · Main Category Box
+                        Main Category Box
                       </div>
                       <select
                         aria-label="Filter by main category"
@@ -3784,7 +4130,7 @@ export function AdminPortal({
                     </div>
                     <div className="atelier-panel dp-tactile-card p-3.5 space-y-2 border-dp-accent/35">
                       <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
-                        02 · Subcategory Box
+                        Subcategory Box
                       </div>
                       <div className="flex items-center gap-1.5">
                         <select
@@ -3799,7 +4145,7 @@ export function AdminPortal({
                           className="atelier-input text-xs py-1.5 disabled:opacity-50 flex-1"
                         >
                           <option value="">
-                            {catalogParentFilter ? 'All Subcategories' : 'Select Step 01 First'}
+                            {catalogParentFilter ? 'All Subcategories' : 'Select a Main Category First'}
                           </option>
                           {categories
                             .filter((c) => c.parentId === catalogParentFilter)
@@ -3827,7 +4173,7 @@ export function AdminPortal({
                     </div>
                     <div className="atelier-panel dp-tactile-card p-3.5 space-y-2 border-dp-accent/35">
                       <div className="text-[10px] uppercase tracking-[0.18em] font-semibold text-dp-accent-deep">
-                        03 · Scoped Product Editor
+                        Scoped Product Editor
                       </div>
                       <div className="text-xs text-dp-ink-soft">
                         Showing{' '}
@@ -3993,6 +4339,12 @@ export function AdminPortal({
                       </div>
 
                       <div className="flex items-center gap-2.5">
+                        <AdminUploadThumb
+                          url={editingCat ? editingCat.imageUrl : newCatImage}
+                          alt={lang === 'bn' ? 'ক্যাটাগরি ছবি প্রিভিউ' : 'Category image preview'}
+                          objectFit="cover"
+                          size="sm"
+                        />
                         <input
                           placeholder="Image URL"
                           value={editingCat ? editingCat.imageUrl : newCatImage}
@@ -4026,11 +4378,14 @@ export function AdminPortal({
                       </button>
                     </form>
 
-                    <div className="xl:col-span-7 atelier-panel p-4 sm:p-5 space-y-3.5">
-                      <h2 className="font-display text-lg font-semibold text-dp-ink border-b border-dp-ink/10 pb-2.5">
-                        Category Tree ({categories.length})
-                      </h2>
-                      <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1">
+                    <details open className="xl:col-span-7 atelier-panel p-4 sm:p-5 space-y-3.5">
+                      <summary className="font-display text-lg font-semibold text-dp-ink border-b border-dp-ink/10 pb-2.5 cursor-pointer select-none list-none flex items-center justify-between">
+                        <span>Category Tree Overview ({categories.length})</span>
+                        <span className="text-[11px] font-sans-ui font-normal text-dp-ink-soft">
+                          {lang === 'bn' ? 'দেখুন / লুকান' : 'Toggle'}
+                        </span>
+                      </summary>
+                      <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1 pt-2">
                         {categories.map((c) => {
                           const parent = c.parentId
                             ? categories.find((p) => p.id === c.parentId)
@@ -4087,7 +4442,7 @@ export function AdminPortal({
                           );
                         })}
                       </div>
-                    </div>
+                    </details>
                   </div>
 
                   {/* Multi-Variant, Multi-Image & SEO Product Manager */}
@@ -4290,6 +4645,11 @@ export function AdminPortal({
                           className="atelier-input text-xs py-2 font-mono-num"
                         />
                       </div>
+                      <p className="text-[11px] text-dp-ink-soft -mt-1.5 leading-snug">
+                        {lang === 'bn'
+                          ? 'Compare Price বিক্রয়মূল্যের চেয়ে বেশি হলে স্টোরফ্রন্টে কাটা দাম, -XX% ব্যাজ এবং Special Offers সেকশনে পণ্যটি দেখাবে।'
+                          : 'Set Compare Price > Price (BDT) to display crossed-out regular price, inline -XX% badge, and include this product in Special Offers.'}
+                      </p>
 
                       <div className="flex flex-wrap gap-5 items-center text-xs text-dp-ink">
                         <label className="flex items-center gap-2 cursor-pointer">
@@ -4310,71 +4670,30 @@ export function AdminPortal({
                           />
                           <span>Active</span>
                         </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={prodInOfferPage}
+                            onChange={(e) => setProdInOfferPage(e.target.checked)}
+                            className="accent-dp-accent"
+                          />
+                          <span>{lang === 'bn' ? 'অফার পেজে দেখান' : 'Include in Offers Page'}</span>
+                        </label>
                       </div>
 
-                      {/* Multi-Image Gallery Manager */}
-                      <div className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/10 space-y-3">
-                        <div className="text-xs font-semibold text-dp-accent-deep">
-                          Product Images ({prodImages.length})
-                        </div>
-                        <div className="flex flex-wrap gap-2.5">
-                          {prodImages.map((imgUrl, idx) => (
-                            <div
-                              key={`${imgUrl}-${idx}`}
-                              className="relative w-16 h-20 rounded border border-dp-ink/15 overflow-hidden group"
-                            >
-                              <img src={imgUrl} alt="" className="w-full h-full object-cover" />
-                              {prodImages.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setProdImages((prev) => prev.filter((_, i) => i !== idx))
-                                  }
-                                  aria-label="Remove image"
-                                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-dp-ink/85 text-red-200 text-[10px] flex items-center justify-center"
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <input
-                            placeholder="Add Image URL..."
-                            value={newImageUrlInput}
-                            onChange={(e) => setNewImageUrlInput(e.target.value)}
-                            className="atelier-input flex-1 min-w-[160px] text-xs py-1.5"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (newImageUrlInput.trim()) {
-                                setProdImages((prev) => [...prev, newImageUrlInput.trim()]);
-                                setNewImageUrlInput('');
-                              }
-                            }}
-                            className="atelier-btn-secondary px-3 py-1.5 text-xs"
-                          >
-                            Add URL
-                          </button>
-                          <label className="atelier-btn-secondary px-3 py-1.5 text-xs cursor-pointer">
-                            Upload
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp"
-                              className="hidden"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f)
-                                  void uploadImageFile(f, 'products', (u) =>
-                                    setProdImages((prev) => [...prev, u])
-                                  );
-                              }}
-                            />
-                          </label>
-                        </div>
-                      </div>
+                      {/* Multi-Image Color-Linked Gallery Manager (mandatory Color Name or N/A) */}
+                      <AdminColorPhotoManager
+                        lang={lang}
+                        images={prodImages}
+                        colorOptions={prodColorOptions}
+                        variants={prodVariants}
+                        onImagesChange={setProdImages}
+                        onColorOptionsChange={setProdColorOptions}
+                        onVariantsChange={setProdVariants}
+                        onUploadImage={uploadImageFile}
+                        onError={setErrorMsg}
+                        onNotify={showNotice}
+                      />
 
                       {/* Multi-Variant Editor */}
                       <div className="p-4 rounded-lg bg-dp-paper-muted border border-dp-ink/10 space-y-3">
@@ -4501,8 +4820,15 @@ export function AdminPortal({
                                   className="w-12 h-14 rounded object-cover shrink-0 border border-dp-ink/10"
                                 />
                                 <div className="min-w-0">
-                                  <div className="text-sm font-medium text-dp-ink truncate">
-                                    {p.titleEn}
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-medium text-dp-ink truncate">
+                                      {p.titleEn}
+                                    </span>
+                                    {p.isActive === false && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border bg-amber-50 text-amber-800 border-amber-300 shrink-0">
+                                        {lang === 'bn' ? 'লুকানো' : 'Hidden'}
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-xs text-dp-ink-soft font-mono-num mt-0.5">
                                     {formatBDT(p.priceBDT, lang)} · {p.variants.length} variants ·
@@ -4543,9 +4869,13 @@ export function AdminPortal({
                 <AdminPromoSection
                   lang={lang}
                   products={products}
+                  categories={categories}
+                  cms={cms}
                   promoCodes={promoCodes}
                   promoPages={promoPages}
                   setPromoPages={setPromoPages}
+                  onSaveDiscountSettings={handleSaveDiscountSettings}
+                  onSaveLoyaltySettings={handleSaveLoyaltySettings}
                   editingCodeId={editingCodeId}
                   codeValue={codeValue}
                   setCodeValue={setCodeValue}
@@ -4579,6 +4909,7 @@ export function AdminPortal({
                   onDeletePromoCode={handleDeletePromoCode}
                   onCreatePromo={handleCreatePromo}
                   onDeletePromo={handleDeletePromo}
+                  onUploadImage={uploadImageFile}
                   onStorefrontDataChanged={onStorefrontDataChanged}
                   onShowNotice={showNotice}
                   onError={setErrorMsg}
@@ -4659,12 +4990,38 @@ export function AdminPortal({
                   onApplySeoPackToProductForm={handleApplySeoPackToProductForm}
                   onAnalyzeProductImage={handleAnalyzeProductImage}
                   onApplyAnalyzedDraftToProductForm={handleApplyAnalyzedDraftToProductForm}
+                  products={products}
+                  onSaveDraftProduct={async (payload) => {
+                    const saved = await saveProductInSupabase(payload);
+                    setProducts((prev) =>
+                      prev.some((x) => x.id === saved.id)
+                        ? prev.map((x) => (x.id === saved.id ? saved : x))
+                        : [saved, ...prev]
+                    );
+                    onStorefrontDataChanged();
+                    return saved;
+                  }}
+                  onDeleteDraftProduct={async (id) => {
+                    await deleteProductInSupabase(id);
+                    setProducts((prev) => prev.filter((x) => x.id !== id));
+                    onStorefrontDataChanged();
+                  }}
+                  onJumpToProduct={(product) => {
+                    startEditProduct(product);
+                    setActiveTab('catalog');
+                  }}
+                  onNotify={showNotice}
+                  onError={setErrorMsg}
                 />
               )}
 
               {/* TAB 12: SYSTEM LOGS & TRAFFIC (Super Admin only) */}
               {isSuperAdmin && activeTab === 'logs' && (
-                <AdminSystemLogsSection lang={lang} onError={setErrorMsg} />
+                <AdminSystemLogsSection
+                  lang={lang}
+                  onError={setErrorMsg}
+                  onNotify={showNotice}
+                />
               )}
             </>
           )}

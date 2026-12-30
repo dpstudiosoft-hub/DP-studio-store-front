@@ -1,17 +1,27 @@
-import type { Dispatch, FormEvent, SetStateAction } from 'react';
-import { Tag, Trash2 } from 'lucide-react';
+import type { ChangeEvent, Dispatch, FormEvent, SetStateAction } from 'react';
+import { Tag, Trash2, Upload } from 'lucide-react';
 import {
   formatBDT,
+  type Category,
+  type DiscountSettings,
   type Language,
+  type LoyaltyProgramSettings,
   type Product,
   type PromoCode,
   type PromoPage,
+  type SiteCMSConfig,
 } from '../../lib/commerce';
+import { toReadableErrorMessage } from '../../lib/readableError';
 import { savePromoPageInSupabase } from '../../lib/supabaseService';
+import { AdminCategoryDiscountsCard } from './AdminCategoryDiscountsCard';
+import { AdminLoyaltySettingsCard } from './AdminLoyaltySettingsCard';
+import { AdminUploadThumb } from './AdminUploadThumb';
 
 interface AdminPromoSectionProps {
   lang: Language;
   products: Product[];
+  categories?: Category[];
+  cms?: SiteCMSConfig | null;
   promoCodes: PromoCode[];
   promoPages: PromoPage[];
   setPromoPages: Dispatch<SetStateAction<PromoPage[]>>;
@@ -48,6 +58,14 @@ interface AdminPromoSectionProps {
   onDeletePromoCode: (id: string) => Promise<void>;
   onCreatePromo: (e: FormEvent) => Promise<void>;
   onDeletePromo: (id: string) => Promise<void>;
+  onUploadImage?: (
+    file: File,
+    folder: 'products' | 'categories' | 'site' | 'promos',
+    onUploaded: (url: string) => void,
+    compressionRole?: 'hero' | 'site' | 'products' | 'promos' | 'categories' | 'logo'
+  ) => Promise<void>;
+  onSaveDiscountSettings?: (next: DiscountSettings) => Promise<void>;
+  onSaveLoyaltySettings?: (next: LoyaltyProgramSettings) => Promise<void>;
   onStorefrontDataChanged: () => void;
   onShowNotice: (msg: string) => void;
   onError: (msg: string) => void;
@@ -56,9 +74,13 @@ interface AdminPromoSectionProps {
 export function AdminPromoSection({
   lang,
   products,
+  categories = [],
+  cms = null,
   promoCodes,
   promoPages,
   setPromoPages,
+  onSaveDiscountSettings,
+  onSaveLoyaltySettings,
   editingCodeId,
   codeValue,
   setCodeValue,
@@ -92,6 +114,7 @@ export function AdminPromoSection({
   onDeletePromoCode,
   onCreatePromo,
   onDeletePromo,
+  onUploadImage,
   onStorefrontDataChanged,
   onShowNotice,
   onError,
@@ -353,6 +376,55 @@ export function AdminPromoSection({
               />
             </div>
           </div>
+          <div className="space-y-1.5">
+            <label className="block text-xs text-dp-ink-soft">
+              {lang === 'bn' ? 'প্রমো হিরো ছবি (URL বা আপলোড)' : 'Promo Hero Image (URL or Upload)'}
+            </label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <AdminUploadThumb
+                url={pp.heroImageUrl}
+                alt={lang === 'bn' ? 'প্রমো হিরো প্রিভিউ' : 'Promo hero preview'}
+                objectFit="cover"
+                size="md"
+              />
+              <input
+                value={pp.heroImageUrl}
+                onChange={(e) =>
+                  setPromoPages((prev) =>
+                    prev.map((x) => (x.id === pp.id ? { ...x, heroImageUrl: e.target.value } : x))
+                  )
+                }
+                placeholder="https://.../promo-hero.webp"
+                className="atelier-input text-xs py-2 font-mono-num flex-1 min-w-[200px]"
+              />
+              {onUploadImage && (
+                <label className="atelier-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs cursor-pointer shrink-0">
+                  <Upload className="w-3.5 h-3.5 text-dp-accent-deep" />
+                  <span>{lang === 'bn' ? 'আপলোড' : 'Upload'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) {
+                        void onUploadImage(
+                          f,
+                          'promos',
+                          (url) =>
+                            setPromoPages((prev) =>
+                              prev.map((x) => (x.id === pp.id ? { ...x, heroImageUrl: url } : x))
+                            ),
+                          'promos'
+                        );
+                      }
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          </div>
           <div className="flex items-center justify-between gap-4 pt-2 border-t border-dp-ink/10">
             <label className="flex items-center gap-2 text-xs text-dp-ink cursor-pointer">
               <input
@@ -383,7 +455,7 @@ export function AdminPromoSection({
                     onStorefrontDataChanged();
                     onShowNotice('Promotional landing page updated.');
                   } catch (err) {
-                    onError(err instanceof Error ? err.message : 'Unable to save funnel page.');
+                    onError(toReadableErrorMessage(err, 'Unable to save funnel page.'));
                   }
                 }}
                 className="atelier-btn-primary px-4 py-2 text-xs"
@@ -394,6 +466,27 @@ export function AdminPromoSection({
           </div>
         </div>
       ))}
+
+      {cms && onSaveDiscountSettings && (
+        <AdminCategoryDiscountsCard
+          lang={lang}
+          categories={categories}
+          cms={cms}
+          onSaveDiscountSettings={onSaveDiscountSettings}
+          onShowNotice={onShowNotice}
+          onError={onError}
+        />
+      )}
+
+      {cms && onSaveLoyaltySettings && (
+        <AdminLoyaltySettingsCard
+          lang={lang}
+          cms={cms}
+          onSaveLoyaltySettings={onSaveLoyaltySettings}
+          onShowNotice={onShowNotice}
+          onError={onError}
+        />
+      )}
     </div>
   );
 }

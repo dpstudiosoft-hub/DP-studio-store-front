@@ -24,13 +24,14 @@ type RiskFlagValue = 'green' | 'yellow' | 'red';
 
 interface RiskFlagRow {
   customerKey: string;
-  flag: RiskFlagValue;
+  flag: RiskFlagValue | 'none';
   note: string;
   updatedAt: string;
 }
 
 interface AdminClientsSectionProps {
   lang: Language;
+  onNotify?: (msg: string) => void;
   onError?: (msg: string) => void;
 }
 
@@ -45,7 +46,7 @@ function getClientRiskKey(client: ClientHistoryRecord): string {
   return (client.normalizedPhone || client.email || client.id || '').trim().toLowerCase();
 }
 
-export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps) {
+export function AdminClientsSection({ lang, onNotify, onError }: AdminClientsSectionProps) {
   const [data, setData] = useState<ClientsHistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -134,9 +135,9 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
           updatedAt: payload.updatedAt || new Date().toISOString(),
         },
       }));
-      setNotice(
-        `${client.name} marked ${flag.toUpperCase()} (${flag === 'red' ? 'orders routed to Review & Action' : 'normal checkout queue'}).`
-      );
+      const okMsg = `${client.name} marked ${flag.toUpperCase()} (${flag === 'red' ? 'orders routed to Review & Action' : 'normal checkout queue'}).`;
+      setNotice(okMsg);
+      if (onNotify) onNotify(okMsg);
     } catch (err) {
       const msg = toReadableErrorMessage(err, 'Could not update risk flag.');
       setError(msg);
@@ -224,7 +225,7 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
             {formatBDT(summary.lifetimeSpendBDT, lang)}
           </div>
           <div className="text-[11px] text-dp-ink-soft">
-            {lang === 'bn' ? 'বাতিল অর্ডার বাদে' : 'Excl. cancelled orders'}
+            {lang === 'bn' ? 'বাতিল ও রিটার্ন অর্ডার বাদে' : 'Excl. cancelled & returned'}
           </div>
         </div>
 
@@ -346,17 +347,33 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
             {sortedClients.map((client) => {
               const isExpanded = Boolean(expandedIds[client.id]);
               const riskKey = getClientRiskKey(client);
-              const savedFlag = riskFlags[riskKey]?.flag;
+              const riskRow = riskFlags[riskKey] as (RiskFlagRow & { returnCount?: number }) | undefined;
+              const savedFlag = riskRow?.flag;
+              const returnOnlyCount = Math.max(
+                client.returnedCount ?? 0,
+                riskRow?.returnCount ?? 0,
+                client.orders.filter((o) => o.status === 'returned_to_sender').length
+              );
               const unsuccessfulCount =
                 client.cancelledCount ??
                 client.orders.filter(
-                  (o) => o.status === 'cancelled' || o.paymentVerificationStatus === 'failed'
+                  (o) =>
+                    o.status === 'cancelled' ||
+                    o.status === 'returned_to_sender' ||
+                    o.paymentVerificationStatus === 'failed'
                 ).length;
               const successfulCount = Math.max(0, client.orderCount - unsuccessfulCount);
               const autoYellow =
-                client.autoRiskFlag === 'yellow' || unsuccessfulCount >= 2;
+                client.autoRiskFlag === 'yellow' ||
+                savedFlag === 'yellow' ||
+                returnOnlyCount >= 2 ||
+                unsuccessfulCount >= 2;
               const effectiveFlag: RiskFlagValue =
-                savedFlag || (autoYellow ? 'yellow' : 'green');
+                savedFlag && savedFlag !== 'none'
+                  ? savedFlag
+                  : autoYellow
+                    ? 'yellow'
+                    : 'green';
               const isBusyFlag = savingFlagKey === riskKey;
 
               return (
@@ -403,7 +420,12 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
                               Red Risk
                             </span>
                           )}
-                          {autoYellow && effectiveFlag !== 'red' && (
+                          {unsuccessfulCount > 0 && (
+                            <span className="text-[10px] font-mono-num font-semibold px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-200">
+                              Returns: {unsuccessfulCount}
+                            </span>
+                          )}
+                          {autoYellow && effectiveFlag === 'yellow' && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-300">
                               <AlertTriangle className="w-3 h-3" />
                               <span>Yellow Warn ({unsuccessfulCount} returned/failed)</span>
@@ -539,12 +561,14 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
                                     className={`text-[10px] uppercase font-medium px-1.5 py-0.5 rounded border ${
                                       ord.status === 'cancelled'
                                         ? 'bg-red-50 text-red-700 border-red-200'
-                                        : ord.status === 'delivered'
-                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : ord.status === 'returned_to_sender'
+                                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                          : ord.status === 'settled' || ord.status === 'delivered'
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
                                     }`}
                                   >
-                                    {ord.status}
+                                    {ord.status === 'returned_to_sender' ? 'returned' : ord.status}
                                   </span>
                                   <span className="font-semibold text-dp-ink">
                                     {formatBDT(ord.totalBDT, lang)}
@@ -557,29 +581,29 @@ export function AdminClientsSection({ lang, onError }: AdminClientsSectionProps)
                                   <table className="w-full text-[11px]">
                                     <thead>
                                       <tr className="text-left text-dp-ink-soft border-b border-dp-ink/10">
-                                        <th className="py-1 pr-2 font-medium">Item</th>
-                                        <th className="py-1 px-2 font-medium">Variant / Color</th>
-                                        <th className="py-1 px-2 font-medium text-right">Qty</th>
-                                        <th className="py-1 px-2 font-medium text-right">Unit</th>
-                                        <th className="py-1 pl-2 font-medium text-right">Line Total</th>
+                                        <th className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-medium">Item</th>
+                                        <th className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-medium">Variant / Color</th>
+                                        <th className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-medium text-right whitespace-nowrap">Qty</th>
+                                        <th className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-medium text-right whitespace-nowrap">Unit</th>
+                                        <th className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-medium text-right whitespace-nowrap">Line Total</th>
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-dp-ink/5">
                                       {ord.items.map((it, idx) => (
                                         <tr key={`${ord.id}-it-${idx}`}>
-                                          <td className="py-1 pr-2 text-dp-ink">
+                                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-dp-ink">
                                             {lang === 'bn' && it.titleBn ? it.titleBn : it.title}
                                           </td>
-                                          <td className="py-1 px-2 text-dp-ink-soft">
+                                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-dp-ink-soft">
                                             {[it.variant, it.color].filter(Boolean).join(' · ') || '—'}
                                           </td>
-                                          <td className="py-1 px-2 text-right font-mono-num">
+                                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap">
                                             {it.quantity}
                                           </td>
-                                          <td className="py-1 px-2 text-right font-mono-num">
+                                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap">
                                             {formatBDT(it.unitPriceBDT, lang)}
                                           </td>
-                                          <td className="py-1 pl-2 text-right font-mono-num font-medium text-dp-ink">
+                                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap font-medium text-dp-ink">
                                             {formatBDT(it.lineTotalBDT, lang)}
                                           </td>
                                         </tr>

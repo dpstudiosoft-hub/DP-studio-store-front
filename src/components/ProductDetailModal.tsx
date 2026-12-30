@@ -8,7 +8,6 @@ import {
   getProductColorOptions,
   getVariantsForColor,
   isColorInStock,
-  isCosmeticsCategory,
   type Category,
   type Language,
   type Product,
@@ -21,6 +20,7 @@ interface ProductDetailModalProps {
   category?: Category;
   categories?: Category[];
   initialColor?: string;
+  promoOfferPriceBDT?: number;
   lang: Language;
   isWishlisted?: boolean;
   onToggleWishlist?: (productId: string) => void;
@@ -40,6 +40,7 @@ export function ProductDetailModal({
   category,
   categories,
   initialColor,
+  promoOfferPriceBDT,
   lang,
   isWishlisted = false,
   onToggleWishlist,
@@ -52,11 +53,6 @@ export function ProductDetailModal({
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
 
-  const isCosmetics = useMemo(
-    () => (product ? isCosmeticsCategory(product.categoryId, categories) : false),
-    [product, categories]
-  );
-
   const colorOptions = useMemo(
     () => (product ? getProductColorOptions(product, categories) : []),
     [product, categories]
@@ -66,7 +62,7 @@ export function ProductDetailModal({
     if (!product) return;
     const opts = getProductColorOptions(product, categories);
     let defaultColor = '';
-    if (!isCosmeticsCategory(product.categoryId, categories) && opts.length > 0) {
+    if (opts.length > 0) {
       const requested = initialColor
         ? opts.find((o) => o.name.toLowerCase() === initialColor.trim().toLowerCase())
         : undefined;
@@ -118,14 +114,20 @@ export function ProductDetailModal({
 
   if (!product) return null;
 
-  const effectivePrice = product.priceBDT + (variant?.priceDeltaBDT || 0);
+  const hasPromoOverride =
+    typeof promoOfferPriceBDT === 'number' &&
+    Number.isFinite(promoOfferPriceBDT) &&
+    promoOfferPriceBDT > 0;
+  const basePrice = hasPromoOverride ? promoOfferPriceBDT : product.priceBDT;
+  const effectivePrice = basePrice + (variant?.priceDeltaBDT || 0);
+  const compareAtBase = hasPromoOverride
+    ? Math.max(product.priceBDT + (variant?.priceDeltaBDT || 0), product.compareAtPriceBDT || 0)
+    : product.compareAtPriceBDT || 0;
   const stockCount = visibleVariants.length === 0 ? 0 : (variant?.stock ?? 0);
-  const hasDiscount = Boolean(
-    product.compareAtPriceBDT && product.compareAtPriceBDT > effectivePrice
-  );
+  const hasDiscount = Boolean(compareAtBase > effectivePrice);
   const discountPercent =
-    hasDiscount && product.compareAtPriceBDT
-      ? Math.round(((product.compareAtPriceBDT - effectivePrice) / product.compareAtPriceBDT) * 100)
+    hasDiscount && compareAtBase > 0
+      ? Math.round(((compareAtBase - effectivePrice) / compareAtBase) * 100)
       : 0;
 
   const selectedColorMeta = colorOptions.find(
@@ -169,7 +171,8 @@ export function ProductDetailModal({
                 key={currentImg}
                 src={currentImg}
                 alt={lang === 'bn' ? product.titleBn : product.titleEn}
-                aspectClass="aspect-[4/3] sm:aspect-[4/5]"
+                aspectClass="aspect-[3/4]"
+                imgClassName="object-top"
                 surface="ivory"
                 className="rounded-xl"
               />
@@ -254,10 +257,10 @@ export function ProductDetailModal({
                 <span className="text-[11px] uppercase tracking-[0.14em] text-dp-accent-deep font-semibold">
                   {lang === 'bn' ? 'রিটেইল মূল্য' : 'Factory Direct Retail'}
                 </span>
-                {hasDiscount && product.compareAtPriceBDT && (
+                {hasDiscount && compareAtBase > 0 && (
                   <>
                     <span className="font-mono-num text-sm text-dp-ink-muted line-through">
-                      {formatBDT(product.compareAtPriceBDT, lang)}
+                      {formatBDT(compareAtBase, lang)}
                     </span>
                     <span className="font-mono-num text-xs font-semibold text-dp-accent-deep">
                       -{discountPercent}%
@@ -304,7 +307,7 @@ export function ProductDetailModal({
               </p>
 
               {/* Color Swatches */}
-              {!isCosmetics && colorOptions.length > 0 && (
+              {colorOptions.length > 0 && (
                 <div className="space-y-2.5 pt-1">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-dp-ink-soft">{t(lang, 'selectColor')}</span>
@@ -369,7 +372,7 @@ export function ProductDetailModal({
               {/* Variants */}
               <div className="space-y-2.5 pt-1">
                 <div className="text-xs font-medium text-dp-ink-soft">
-                  {!isCosmetics && visibleVariants.some((v) => Boolean(v.size))
+                  {visibleVariants.some((v) => Boolean(v.size))
                     ? t(lang, 'sizeOptionLabel')
                     : t(lang, 'selectVariant')}
                 </div>
@@ -474,7 +477,7 @@ export function ProductDetailModal({
                       variant.id,
                       quantity,
                       false,
-                      isCosmetics ? undefined : selectedColor || variant.color || undefined
+                      selectedColor || variant.color || undefined
                     );
                   }
                 }}
@@ -493,7 +496,7 @@ export function ProductDetailModal({
                       variant.id,
                       quantity,
                       true,
-                      isCosmetics ? undefined : selectedColor || variant.color || undefined
+                      selectedColor || variant.color || undefined
                     );
                   }
                 }}

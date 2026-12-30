@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -31,6 +31,7 @@ interface PublicAiSlot {
   authHeaderMode: AuthHeaderMode;
   customHeaderName: string;
   hasApiKey: boolean;
+  hasDbKey?: boolean;
   maskedApiKey: string;
   source: 'binding' | 'database' | 'env' | 'none';
   cooldownRemainingSec?: number;
@@ -51,11 +52,20 @@ interface SlotDraft {
   authHeaderMode: AuthHeaderMode;
   customHeaderName: string;
   apiKeyInput: string;
+  carryOverFromSlot?: number;
+  clearedKey?: boolean;
   showKey: boolean;
   testing: boolean;
   saving: boolean;
   status: string;
   error: string;
+}
+
+interface AiTestFeedback {
+  ok: boolean;
+  title: string;
+  detail: string;
+  latencyMs?: number;
 }
 
 function createDefaultDrafts(target: AiPipelineTarget): [SlotDraft, SlotDraft, SlotDraft] {
@@ -109,6 +119,20 @@ function createDefaultDrafts(target: AiPipelineTarget): [SlotDraft, SlotDraft, S
     {
       enabled: true,
       provider: 'workers_ai',
+      model: '@cf/meta/llama-3.1-8b-instruct-fast',
+      baseUrl: '',
+      authHeaderMode: 'bearer',
+      customHeaderName: 'X-API-Key',
+      apiKeyInput: '',
+      showKey: false,
+      testing: false,
+      saving: false,
+      status: '',
+      error: '',
+    },
+    {
+      enabled: true,
+      provider: 'workers_ai',
       model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
       baseUrl: '',
       authHeaderMode: 'bearer',
@@ -121,24 +145,10 @@ function createDefaultDrafts(target: AiPipelineTarget): [SlotDraft, SlotDraft, S
       error: '',
     },
     {
-      enabled: false,
+      enabled: true,
       provider: 'gemini',
       model: 'gemini-helium',
       baseUrl: '',
-      authHeaderMode: 'bearer',
-      customHeaderName: 'X-API-Key',
-      apiKeyInput: '',
-      showKey: false,
-      testing: false,
-      saving: false,
-      status: '',
-      error: '',
-    },
-    {
-      enabled: false,
-      provider: 'openai_compatible',
-      model: 'gpt-4o-mini',
-      baseUrl: 'https://api.openai.com/v1/chat/completions',
       authHeaderMode: 'bearer',
       customHeaderName: 'X-API-Key',
       apiKeyInput: '',
@@ -190,6 +200,9 @@ function SinglePipelineFailoverBar({
   const [presetBusy, setPresetBusy] = useState(false);
   const [chainStatus, setChainStatus] = useState('');
   const [chainError, setChainError] = useState('');
+  const [aiTestFeedback, setAiTestFeedback] = useState<AiTestFeedback | null>(null);
+  // Stashes unsaved typed keys per provider so switching provider back/forth never drops typed keys
+  const providerKeyStashRef = useRef<Partial<Record<ProviderType, string>>>({});
 
   // Voice dictation permission state strictly for Store Manager
   const [micStatus, setMicStatus] = useState<'unknown' | 'granted' | 'denied'>('unknown');
@@ -214,6 +227,8 @@ function SinglePipelineFailoverBar({
           authHeaderMode: s.authHeaderMode,
           customHeaderName: s.customHeaderName || 'X-API-Key',
           apiKeyInput: '',
+          carryOverFromSlot: undefined,
+          clearedKey: s.hasDbKey === false && s.source === 'none',
         };
       }
       return next;
@@ -256,9 +271,16 @@ function SinglePipelineFailoverBar({
     patchSlot(index, { saving: true, status: '', error: '' });
     setChainStatus('');
     setChainError('');
+    setAiTestFeedback(null);
     try {
       const token = await getActiveBearerToken();
       if (!token) throw new Error('Super Admin authentication required.');
+      const trimmedInput = draft.apiKeyInput.trim();
+      if (clearApiKey) {
+        delete providerKeyStashRef.current[draft.provider];
+      } else if (trimmedInput) {
+        providerKeyStashRef.current[draft.provider] = trimmedInput;
+      }
       const res = await fetch('/api/admin/ai-config', {
         method: 'POST',
         headers: {
@@ -275,10 +297,13 @@ function SinglePipelineFailoverBar({
           baseUrl: draft.baseUrl.trim(),
           authHeaderMode: draft.authHeaderMode,
           customHeaderName: draft.customHeaderName.trim() || 'X-API-Key',
+          ...(typeof draft.carryOverFromSlot === 'number'
+            ? { carryOverFromSlot: draft.carryOverFromSlot }
+            : {}),
           ...(clearApiKey
             ? { clearApiKey: true, apiKey: '' }
-            : draft.apiKeyInput.trim()
-              ? { apiKey: draft.apiKeyInput.trim() }
+            : trimmedInput
+              ? { apiKey: trimmedInput }
               : {}),
         }),
       });
@@ -293,12 +318,12 @@ function SinglePipelineFailoverBar({
       patchSlot(index, {
         saving: false,
         apiKeyInput: '',
-        status: clearApiKey ? 'Slot key cleared.' : 'Saved & cooldowns reset.',
+        carryOverFromSlot: undefined,
+        clearedKey: clearApiKey,
+        status: clearApiKey ? 'Slot DB key cleared.' : 'Saved & cooldowns reset.',
       });
-      // Auto-collapse slim bar cleanly on successful save
       if (!clearApiKey) {
         setChainStatus(`Saved ${SLOT_TITLES[index]} (${draft.provider}) — cooldowns reset.`);
-        setExpanded(false);
       }
     } catch (err) {
       patchSlot(index, {
@@ -311,6 +336,7 @@ function SinglePipelineFailoverBar({
   async function handleTestSlot(index: number) {
     const draft = slotDrafts[index];
     patchSlot(index, { testing: true, status: '', error: '' });
+    setAiTestFeedback(null);
     try {
       const token = await getActiveBearerToken();
       if (!token) throw new Error('Super Admin authentication required.');
@@ -330,6 +356,10 @@ function SinglePipelineFailoverBar({
             baseUrl: draft.baseUrl.trim(),
             authHeaderMode: draft.authHeaderMode,
             customHeaderName: draft.customHeaderName.trim() || 'X-API-Key',
+            ...(typeof draft.carryOverFromSlot === 'number'
+              ? { carryOverFromSlot: draft.carryOverFromSlot }
+              : {}),
+            ...(draft.clearedKey ? { clearApiKey: true } : {}),
             ...(draft.apiKeyInput.trim() ? { apiKey: draft.apiKeyInput.trim() } : {}),
           },
         }),
@@ -342,14 +372,28 @@ function SinglePipelineFailoverBar({
         error?: unknown;
       };
       if (!res.ok || !data.ok) throw new Error(toReadableErrorMessage(data, 'Slot test failed.'));
+      const latency = data.latencyMs ?? 0;
+      const modelUsed = data.model || draft.model;
       patchSlot(index, {
         testing: false,
-        status: `OK (${data.latencyMs ?? 0}ms · ${data.model || draft.model})`,
+        status: `OK (${latency}ms · ${modelUsed})`,
+      });
+      setAiTestFeedback({
+        ok: true,
+        title: `${SLOT_TITLES[index]} Connected`,
+        detail: `${draft.provider} · ${modelUsed}`,
+        latencyMs: latency,
       });
     } catch (err) {
+      const errMsg = toReadableErrorMessage(err, 'Slot connection test failed.');
       patchSlot(index, {
         testing: false,
-        error: toReadableErrorMessage(err, 'Slot connection test failed.'),
+        error: errMsg,
+      });
+      setAiTestFeedback({
+        ok: false,
+        title: `${SLOT_TITLES[index]} Test Failed`,
+        detail: errMsg,
       });
     }
   }
@@ -358,6 +402,7 @@ function SinglePipelineFailoverBar({
     setChainTesting(true);
     setChainStatus('');
     setChainError('');
+    setAiTestFeedback(null);
     try {
       const token = await getActiveBearerToken();
       if (!token) throw new Error('Super Admin authentication required.');
@@ -379,13 +424,25 @@ function SinglePipelineFailoverBar({
         error?: unknown;
       };
       if (!res.ok || !data.ok) throw new Error(toReadableErrorMessage(data, 'Failover chain test failed.'));
-      setChainStatus(
-        `OK via ${data.slotLabel || 'Primary'} (${data.provider} · ${data.model}) in ${data.latencyMs ?? 0}ms${
-          data.failoverUsed ? ' · Failover used' : ''
-        }`
-      );
+      const latency = data.latencyMs ?? 0;
+      const detail = `${data.slotLabel || 'Primary'} (${data.provider} · ${data.model})${
+        data.failoverUsed ? ' · Failover used' : ''
+      }`;
+      setChainStatus(`OK via ${detail} in ${latency}ms`);
+      setAiTestFeedback({
+        ok: true,
+        title: 'Failover Chain Verified',
+        detail,
+        latencyMs: latency,
+      });
     } catch (err) {
-      setChainError(toReadableErrorMessage(err, 'Failover chain test failed.'));
+      const errMsg = toReadableErrorMessage(err, 'Failover chain test failed.');
+      setChainError(errMsg);
+      setAiTestFeedback({
+        ok: false,
+        title: 'Failover Chain Test Failed',
+        detail: errMsg,
+      });
     } finally {
       setChainTesting(false);
     }
@@ -395,6 +452,7 @@ function SinglePipelineFailoverBar({
     setPresetBusy(true);
     setChainStatus('');
     setChainError('');
+    setAiTestFeedback(null);
     try {
       const token = await getActiveBearerToken();
       if (!token) throw new Error('Super Admin authentication required.');
@@ -417,7 +475,7 @@ function SinglePipelineFailoverBar({
       setChainStatus(
         isStoreManager
           ? 'Vision Preset saved: Gemini Primary (Workers AI excluded) — cooldowns reset.'
-          : 'Fastest Preset saved: Workers AI Primary → Gemini Failover 1 — cooldowns reset.'
+          : 'Fastest Preset saved: 8B → 70B → Gemini — cooldowns reset.'
       );
       setExpanded(false);
     } catch (err) {
@@ -552,13 +610,33 @@ function SinglePipelineFailoverBar({
         </div>
       </div>
 
-      {chainStatus && (
+      {aiTestFeedback && (
+        <div
+          className={`mx-4 my-2 p-2.5 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+            aiTestFeedback.ok
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-semibold">{aiTestFeedback.title}:</span>
+            <span className="truncate">{aiTestFeedback.detail}</span>
+          </div>
+          {typeof aiTestFeedback.latencyMs === 'number' && (
+            <span className="px-2 py-0.5 rounded bg-white/80 border border-emerald-300 font-mono-num text-[10px] font-semibold">
+              {aiTestFeedback.latencyMs}ms
+            </span>
+          )}
+        </div>
+      )}
+      {chainStatus && !aiTestFeedback && (
         <div className="mx-4 my-2 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 flex items-center gap-1.5">
           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           <span>{chainStatus}</span>
         </div>
       )}
-      {chainError && (
+      {chainError && !aiTestFeedback && (
         <div className="mx-4 my-2 p-2 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-700 break-words">
           {chainError}
         </div>
@@ -582,7 +660,7 @@ function SinglePipelineFailoverBar({
                   ? 'Applying...'
                   : isStoreManager
                     ? 'Vision Preset (Gemini)'
-                    : 'Fastest Preset'}
+                    : 'Fastest Preset (8B → 70B → Gemini)'}
               </span>
             </button>
           </div>
@@ -631,15 +709,37 @@ function SinglePipelineFailoverBar({
                       value={draft.provider}
                       onChange={(e) => {
                         const nextP = e.target.value as ProviderType;
+                        if (draft.apiKeyInput.trim()) {
+                          providerKeyStashRef.current[draft.provider] = draft.apiKeyInput.trim();
+                        }
                         const defaultModel =
                           nextP === 'workers_ai'
-                            ? '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+                            ? idx === 0
+                              ? '@cf/meta/llama-3.1-8b-instruct-fast'
+                              : '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
                             : nextP === 'gemini'
                               ? 'gemini-helium'
                               : nextP === 'openai_compatible'
                                 ? 'gpt-4o-mini'
                                 : '';
-                        patchSlot(idx, { provider: nextP, model: defaultModel });
+                        const matchingSummarySlot = slotSummaries.find(
+                          (s) => s.provider === nextP && (s.hasDbKey || s.source === 'database')
+                        );
+                        const stashedKey = providerKeyStashRef.current[nextP] || '';
+                        const nextBaseUrl =
+                          nextP === 'gemini' || nextP === 'workers_ai'
+                            ? ''
+                            : nextP === 'openai_compatible'
+                              ? draft.baseUrl.trim() || 'https://api.openai.com/v1/chat/completions'
+                              : draft.baseUrl.trim();
+                        patchSlot(idx, {
+                          provider: nextP,
+                          model: defaultModel,
+                          baseUrl: nextBaseUrl,
+                          apiKeyInput: stashedKey,
+                          carryOverFromSlot: matchingSummarySlot ? matchingSummarySlot.index : undefined,
+                          clearedKey: false,
+                        });
                       }}
                       className="atelier-input text-xs py-1.5"
                     >
@@ -660,7 +760,9 @@ function SinglePipelineFailoverBar({
                       onChange={(e) => patchSlot(idx, { model: e.target.value })}
                       placeholder={
                         draft.provider === 'workers_ai'
-                          ? '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+                          ? idx === 0
+                            ? '@cf/meta/llama-3.1-8b-instruct-fast'
+                            : '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
                           : 'gemini-helium'
                       }
                       className="atelier-input text-xs py-1.5 font-mono-num"
@@ -688,7 +790,7 @@ function SinglePipelineFailoverBar({
                               type="url"
                               value={draft.baseUrl}
                               onChange={(e) => patchSlot(idx, { baseUrl: e.target.value })}
-                              placeholder="https://openrouter.ai/api/v1"
+                              placeholder="https://api.openai.com/v1/chat/completions"
                               className="atelier-input text-xs py-1.5 font-mono-num"
                             />
                           </div>
@@ -719,23 +821,58 @@ function SinglePipelineFailoverBar({
                         <div className="flex items-center justify-between gap-1 text-[11px]">
                           <span className="text-dp-ink-soft">
                             API Key{' '}
-                            {summary?.hasApiKey && (
-                              <span className="text-emerald-700 font-mono-num">
-                                ({summary.maskedApiKey})
-                              </span>
-                            )}
+                            {(() => {
+                              const carriedSlot =
+                                typeof draft.carryOverFromSlot === 'number'
+                                  ? slotSummaries[draft.carryOverFromSlot]
+                                  : undefined;
+                              if (draft.clearedKey) {
+                                return (
+                                  <span className="text-amber-700 font-mono-num">
+                                    (DB key cleared)
+                                  </span>
+                                );
+                              }
+                              if (carriedSlot && carriedSlot.provider === draft.provider && carriedSlot.hasDbKey) {
+                                return (
+                                  <span className="text-emerald-700 font-mono-num">
+                                    (carried {carriedSlot.maskedApiKey})
+                                  </span>
+                                );
+                              }
+                              if (summary?.provider === draft.provider && summary.hasDbKey) {
+                                return (
+                                  <span className="text-emerald-700 font-mono-num">
+                                    (DB {summary.maskedApiKey})
+                                  </span>
+                                );
+                              }
+                              if (summary?.provider === draft.provider && summary.source === 'env') {
+                                return (
+                                  <span className="text-sky-700 font-mono-num">
+                                    (Env {summary.maskedApiKey})
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="text-dp-ink-soft/75 font-mono-num">
+                                  (No key)
+                                </span>
+                              );
+                            })()}
                           </span>
-                          {summary?.source === 'database' && summary.hasApiKey && (
-                            <button
-                              type="button"
-                              disabled={draft.saving}
-                              onClick={() => void handleSaveSlot(idx, true)}
-                              className="text-[10px] text-red-600 hover:underline inline-flex items-center gap-0.5"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              <span>Clear</span>
-                            </button>
-                          )}
+                          {summary?.provider === draft.provider &&
+                            (summary.hasDbKey || (summary.source === 'database' && summary.hasApiKey)) && (
+                              <button
+                                type="button"
+                                disabled={draft.saving}
+                                onClick={() => void handleSaveSlot(idx, true)}
+                                className="text-[10px] text-red-600 hover:underline inline-flex items-center gap-0.5"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Clear</span>
+                              </button>
+                            )}
                         </div>
                         <div className="relative">
                           <input
@@ -744,13 +881,20 @@ function SinglePipelineFailoverBar({
                             data-lpignore="true"
                             data-1p-ignore="true"
                             data-bwignore="true"
+                            data-form-type="other"
                             style={
                               draft.showKey
                                 ? undefined
                                 : ({ WebkitTextSecurity: 'disc' } as CSSProperties)
                             }
                             value={draft.apiKeyInput}
-                            onChange={(e) => patchSlot(idx, { apiKeyInput: e.target.value })}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val.trim()) {
+                                providerKeyStashRef.current[draft.provider] = val.trim();
+                              }
+                              patchSlot(idx, { apiKeyInput: val, clearedKey: false });
+                            }}
                             placeholder="Paste key (write-only)"
                             className="atelier-input text-xs py-1.5 pr-9 font-mono-num"
                           />
@@ -767,12 +911,12 @@ function SinglePipelineFailoverBar({
                     </>
                   )}
 
-                  <div className="flex items-center gap-1.5 pt-1">
+                  <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 pt-1">
                     <button
                       type="button"
                       disabled={draft.saving}
                       onClick={() => void handleSaveSlot(idx, false)}
-                      className="atelier-btn-primary px-3 py-1.5 text-[11px] inline-flex items-center gap-1 disabled:opacity-50"
+                      className="atelier-btn-primary px-3 py-1.5 text-[11px] inline-flex items-center justify-center gap-1 disabled:opacity-50"
                     >
                       <Save className="w-3 h-3" />
                       <span>{draft.saving ? 'Saving...' : 'Save'}</span>
@@ -781,10 +925,10 @@ function SinglePipelineFailoverBar({
                       type="button"
                       disabled={draft.testing}
                       onClick={() => void handleTestSlot(idx)}
-                      className="atelier-btn-secondary px-3 py-1.5 text-[11px] inline-flex items-center gap-1 disabled:opacity-50"
+                      className="atelier-btn-secondary px-3 py-1.5 text-[11px] inline-flex items-center justify-center gap-1 disabled:opacity-50"
                     >
                       <PlugZap className="w-3 h-3 text-dp-accent-deep" />
-                      <span>{draft.testing ? '...' : 'Test'}</span>
+                      <span>{draft.testing ? 'Testing...' : 'Test'}</span>
                     </button>
                   </div>
 
@@ -870,9 +1014,9 @@ export function AdminAiProviderCard({ lang, onDictateText }: AdminAiProviderCard
         target="customer_service"
         titleEn="Customer Service Agent Failover System"
         titleBn="কাস্টমার সার্ভিস এজেন্ট ফেইলওভার সিস্টেম"
-        subtitleEn="Text & numbers only. Workers AI primary (5m quota-429 bypass cooldown) → Gemini / custom failover. Cooldowns reset on Save."
-        subtitleBn="শুধুমাত্র টেক্সট ও সংখ্যা। Workers AI প্রাইমারি → Gemini/কাস্টম ফেইলওভার। সেভ করলে কুলডাউন রিসেট হয়।"
-        budgetLabel="12s budget"
+        subtitleEn="Text & numbers only. 8B → 70B → Gemini failover (5m quota-429 0ms bypass). Cooldowns reset on Save."
+        subtitleBn="শুধুমাত্র টেক্সট ও সংখ্যা। 8B → 70B → Gemini ফেইলওভার। সেভ করলে কুলডাউন রিসেট হয়।"
+        budgetLabel="22s budget"
         lang={lang}
         initialConfig={csConfig}
         workersAiBinding={workersAiBinding}

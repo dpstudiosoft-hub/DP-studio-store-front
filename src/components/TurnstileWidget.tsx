@@ -16,6 +16,7 @@ declare global {
           retry?: 'auto' | 'never';
           'retry-interval'?: number;
           'refresh-expired'?: 'auto' | 'manual' | 'never';
+          'refresh-timeout'?: 'auto' | 'manual' | 'never';
           callback?: (token: string) => void;
           'expired-callback'?: () => void;
           'error-callback'?: (code?: string) => boolean | void;
@@ -30,8 +31,9 @@ declare global {
 
 declare const __DP_TURNSTILE_SITE_KEY__: string | undefined;
 
-const MAX_AUTO_RETRIES = 2;
-const RENDER_TIMEOUT_MS = 10_000;
+const MAX_AUTO_RETRIES = 0;
+const SCRIPT_TIMEOUT_MS = 4500;
+const VERIFY_TIMEOUT_MS = 5000;
 
 let turnstileScriptPromise: Promise<void> | null = null;
 
@@ -59,7 +61,7 @@ function loadTurnstileScript(): Promise<void> {
         turnstileScriptPromise = null;
         existing.remove();
         reject(new Error('Turnstile script load timeout.'));
-      }, RENDER_TIMEOUT_MS);
+      }, SCRIPT_TIMEOUT_MS);
       existing.addEventListener(
         'load',
         () => {
@@ -89,7 +91,7 @@ function loadTurnstileScript(): Promise<void> {
       turnstileScriptPromise = null;
       script.remove();
       reject(new Error('Turnstile script timed out.'));
-    }, RENDER_TIMEOUT_MS);
+    }, SCRIPT_TIMEOUT_MS);
     script.onload = () => {
       window.clearTimeout(timeout);
       resolve();
@@ -104,6 +106,15 @@ function loadTurnstileScript(): Promise<void> {
   });
 
   return turnstileScriptPromise;
+}
+
+export function preloadTurnstileScript(): void {
+  if (typeof window === 'undefined') return;
+  const { siteKey } = getTurnstileClientConfig();
+  if (!siteKey) return;
+  void loadTurnstileScript().catch(() => {
+    // non-blocking preload; checkout handles fallback cleanly
+  });
 }
 
 export function getTurnstileClientConfig(): {
@@ -224,7 +235,7 @@ export function TurnstileWidget({
         onTokenChangeRef.current(undefined);
         scheduleAutoRetry();
       }
-    }, RENDER_TIMEOUT_MS);
+    }, VERIFY_TIMEOUT_MS);
 
     void loadTurnstileScript()
       .then(() => {
@@ -240,9 +251,9 @@ export function TurnstileWidget({
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
           sitekey: siteKey,
           theme: surface === 'dark' ? 'dark' : 'light',
-          retry: 'auto',
-          'retry-interval': 1500,
-          'refresh-expired': 'auto',
+          retry: 'never',
+          'refresh-expired': 'manual',
+          'refresh-timeout': 'manual',
           callback: (token: string) => {
             if (cancelled) return;
             clearTimers();

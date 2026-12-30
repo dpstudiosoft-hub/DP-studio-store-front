@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   AlertTriangle,
@@ -12,6 +13,8 @@ import {
   Search,
   Send,
   Server,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type {
   Language,
@@ -26,6 +29,7 @@ import { fetchAdminSystemLogs, getActiveBearerToken } from '../../lib/supabaseSe
 interface AdminSystemLogsSectionProps {
   lang: Language;
   onError?: (msg: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
 interface SmsLogItem {
@@ -69,7 +73,7 @@ function formatTimestamp(iso: string): string {
   });
 }
 
-export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSectionProps) {
+export function AdminSystemLogsSection({ lang, onError, onNotify }: AdminSystemLogsSectionProps) {
   const [data, setData] = useState<SystemLogsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -89,6 +93,20 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
   // SMS Logs summary
   const [smsLogs, setSmsLogs] = useState<SmsLogItem[]>([]);
   const [loadingSmsLogs, setLoadingSmsLogs] = useState(false);
+
+  // Stale-response guard + Clear Logs portal confirmation modal
+  const requestIdRef = useRef(0);
+  const [clearModalOpen, setClearModalOpen] = useState(false);
+  const [clearingLogs, setClearingLogs] = useState(false);
+
+  useEffect(() => {
+    if (!clearModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !clearingLogs) setClearModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [clearModalOpen, clearingLogs]);
 
   const loadSmsLogs = useCallback(async () => {
     setLoadingSmsLogs(true);
@@ -110,17 +128,20 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
 
   const loadLogs = useCallback(
     async (cat: SystemLogCategory | 'all') => {
+      const reqId = ++requestIdRef.current;
       setLoading(true);
       setError('');
       try {
         const res = await fetchAdminSystemLogs({ limit: 150, category: cat });
+        if (reqId !== requestIdRef.current) return;
         setData(res);
       } catch (err) {
+        if (reqId !== requestIdRef.current) return;
         const msg = toReadableErrorMessage(err, 'Unable to load system logs.');
         setError(msg);
         if (onError) onError(msg);
       } finally {
-        setLoading(false);
+        if (reqId === requestIdRef.current) setLoading(false);
       }
     },
     [onError]
@@ -201,6 +222,74 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
       `dp-fashion-system-logs-${new Date().toISOString().slice(0, 10)}.csv`,
       buildSystemLogsCsv(filteredLogs)
     );
+    if (onNotify) {
+      onNotify(
+        lang === 'bn'
+          ? `${filteredLogs.length}টি লগ CSV হিসেবে ডাউনলোড হয়েছে।`
+          : `Exported ${filteredLogs.length} system log entries as CSV.`
+      );
+    }
+  };
+
+  const handleExportJson = () => {
+    if (!filteredLogs.length) return;
+    const payload = JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        category,
+        level: levelFilter,
+        count: filteredLogs.length,
+        entries: filteredLogs,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dp-fashion-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    if (onNotify) {
+      onNotify(
+        lang === 'bn'
+          ? `${filteredLogs.length}টি ডায়াগনস্টিক লগ JSON হিসেবে ডাউনলোড হয়েছে।`
+          : `Exported ${filteredLogs.length} diagnostic entries as JSON.`
+      );
+    }
+  };
+
+  const handleConfirmClearLogs = async () => {
+    setClearingLogs(true);
+    try {
+      const token = await getActiveBearerToken();
+      if (!token) throw new Error('Super Admin authentication required.');
+      const res = await fetch('/api/admin/system-logs', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(payload.error || 'Clear logs endpoint is not available for historical audit records.');
+      }
+      setClearModalOpen(false);
+      setExpandedIds({});
+      await loadLogs(category);
+      if (onNotify) {
+        onNotify(lang === 'bn' ? 'সিস্টেম লগ পরিষ্কার করা হয়েছে।' : 'System logs cleared.');
+      }
+    } catch (err) {
+      const msg = toReadableErrorMessage(err, 'Unable to clear system logs.');
+      setError(msg);
+      if (onError) onError(msg);
+      setClearModalOpen(false);
+    } finally {
+      setClearingLogs(false);
+    }
   };
 
   return (
@@ -311,8 +400,16 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
           </div>
 
           {dispatchError && (
-            <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700">
-              {dispatchError}
+            <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700 flex items-start justify-between gap-2">
+              <span>{dispatchError}</span>
+              <button
+                type="button"
+                onClick={() => setDispatchError('')}
+                aria-label="Dismiss dispatch error"
+                className="p-0.5 text-red-600 hover:text-red-900 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
@@ -471,6 +568,26 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
               <Download className="w-3.5 h-3.5 text-dp-accent-deep" />
               <span>Export CSV</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleExportJson}
+              disabled={!filteredLogs.length}
+              className="atelier-btn-secondary px-2.5 py-1.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5 text-dp-ink-soft" />
+              <span>Diagnostic JSON</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setClearModalOpen(true)}
+              disabled={loading}
+              className="px-2.5 py-1.5 rounded-full border border-red-200 bg-white text-xs font-medium text-red-700 hover:bg-red-50 inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'লগ মুছুন' : 'Clear Logs'}</span>
+            </button>
           </div>
         </div>
 
@@ -495,8 +612,16 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
         </div>
 
         {error && (
-          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-            {error}
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start justify-between gap-2">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setError('')}
+              aria-label="Dismiss error"
+              className="p-0.5 text-red-600 hover:text-red-900 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
@@ -522,11 +647,18 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
                   key={entry.id}
                   className="rounded-md border border-dp-ink/10 bg-white overflow-hidden"
                 >
-                  <button
-                    type="button"
+                  <div
+                    role="button"
+                    tabIndex={0}
                     onClick={() => toggleExpand(entry.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleExpand(entry.id);
+                      }
+                    }}
                     aria-expanded={isExpanded}
-                    className="w-full text-left px-3 py-2 flex flex-wrap items-center gap-2.5 text-xs hover:bg-dp-paper-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dp-accent/50"
+                    className="w-full text-left px-3 py-2 flex flex-wrap items-center gap-2.5 text-xs hover:bg-dp-paper-muted/60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dp-accent/50"
                   >
                     <span className="text-dp-ink-soft shrink-0">
                       {isExpanded ? (
@@ -576,7 +708,18 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
                     <span className="text-dp-ink-soft truncate flex-1 min-w-[160px]">
                       {entry.message}
                     </span>
-                  </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleExpand(entry.id);
+                      }}
+                      className="px-2 py-0.5 rounded border border-dp-ink/15 bg-dp-paper-muted text-[10px] font-semibold text-dp-ink hover:border-dp-accent shrink-0"
+                    >
+                      {isExpanded ? (lang === 'bn' ? 'লুকান' : 'Hide') : lang === 'bn' ? 'দেখুন' : 'View'}
+                    </button>
+                  </div>
 
                   {isExpanded && (
                     <div className="border-t border-dp-ink/10 bg-dp-paper-muted/50 px-4 py-3 space-y-2 text-[11px]">
@@ -607,6 +750,75 @@ export function AdminSystemLogsSection({ lang, onError }: AdminSystemLogsSection
           </div>
         )}
       </div>
+
+      {clearModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="clear-logs-modal-title"
+            onClick={() => {
+              if (!clearingLogs) setClearModalOpen(false);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-xl bg-dp-paper border border-dp-ink/20 shadow-2xl p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3
+                    id="clear-logs-modal-title"
+                    className="font-display text-lg font-semibold text-dp-ink"
+                  >
+                    {lang === 'bn' ? 'সিস্টেম লগ পরিষ্কার করবেন?' : 'Clear System Logs?'}
+                  </h3>
+                  <p className="text-xs text-dp-ink-soft mt-1 leading-relaxed">
+                    {lang === 'bn'
+                      ? 'এটি শুধুমাত্র ডিসপ্লে ও মুছে ফেলাযোগ্য লগ পরিষ্কার করবে। অর্ডার ও পেমেন্টের মূল রেকর্ড কখনো মুছবে না।'
+                      : 'This attempts to clear purgeable system log entries. Historical order, payment, and compliance records are never hard-deleted.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={clearingLogs}
+                  onClick={() => setClearModalOpen(false)}
+                  aria-label="Close modal"
+                  className="p-1 text-dp-ink-soft hover:text-dp-ink"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-dp-ink/10">
+                <button
+                  type="button"
+                  disabled={clearingLogs}
+                  onClick={() => setClearModalOpen(false)}
+                  className="atelier-btn-secondary px-4 py-2 text-xs"
+                >
+                  {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={clearingLogs}
+                  onClick={() => void handleConfirmClearLogs()}
+                  className="px-4 py-2 rounded-full bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50"
+                >
+                  {clearingLogs
+                    ? lang === 'bn'
+                      ? 'পরিষ্কার হচ্ছে...'
+                      : 'Clearing...'
+                    : lang === 'bn'
+                      ? 'নিশ্চিত মুছুন'
+                      : 'Confirm Clear'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

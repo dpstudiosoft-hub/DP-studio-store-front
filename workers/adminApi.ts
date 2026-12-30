@@ -1,5 +1,7 @@
 import {
-  isCosmeticsCategory,
+  ALLOWED_ORDER_TRANSITIONS,
+  canTransitionOrderStatus,
+  isColorNotApplicable,
   type AgentPlatformConfig,
   type Category,
   type Order,
@@ -22,6 +24,7 @@ import {
   buildStoreManagerPresetConfig,
   executeWithAiFailover,
   getBudgetMsForTarget,
+  invalidateAiConfigCache,
   isProviderAllowedForTarget,
   loadStoredDualAiConfigs,
   normalizeAiConfigSlots,
@@ -31,6 +34,7 @@ import {
   sanitizeCustomHeaderName,
   sanitizePipelineTarget,
   sanitizeProviderType,
+  setMockPreviewDualAiConfig,
   testAiProviderConnection,
   validateAiEndpointUrl,
   type AiPipelineTarget,
@@ -48,7 +52,9 @@ import { buildOrderInvoicePdfBytes } from './pdfInvoice';
 import {
   hasSupabaseServiceRole,
   isMockAuthUser,
+  isMockFallbackAllowed,
   logWorkerEvent,
+  resolveCachedAdminAuth,
   resolveRequestMockHostname,
   supabaseRestDelete,
   supabaseRestGetOne,
@@ -56,7 +62,6 @@ import {
   supabaseRestUpdate,
   supabaseRestUpsert,
   supabaseServiceRpc,
-  verifyAdminRoleDetailed,
   verifySupabaseToken,
   type VerifiedAdminRole,
   type VerifiedSupabaseUser,
@@ -67,11 +72,13 @@ const NO_STORE_HEADERS = {
   'Cache-Control': 'private, no-store',
 };
 
-const VALID_ORDER_STATUSES = new Set<OrderStatus>([
+const VALID_ORDER_STATUSES = new Set<string>([
   'pending',
   'confirmed',
   'shipped',
   'delivered',
+  'settled',
+  'returned_to_sender',
   'cancelled',
 ]);
 
@@ -91,29 +98,58 @@ async function requireAuthenticatedAdmin(request: Request, env: WorkerEnv): Prom
   | { ok: true; user: VerifiedSupabaseUser; role: VerifiedAdminRole }
   | { ok: false; res: Response }
 > {
-  const reqHost = resolveRequestMockHostname(request, env);
-  const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
-  if (!authUser) {
-    return {
-      ok: false,
-      res: Response.json({ error: 'Authentication required.' }, { status: 401, headers: NO_STORE_HEADERS }),
-    };
-  }
-  const check = await verifyAdminRoleDetailed(authUser, env, reqHost);
-  if (!check.ok || !check.role) {
+  const cachedAuth = await resolveCachedAdminAuth(request, env);
+  if (!cachedAuth.ok) {
     return {
       ok: false,
       res: Response.json(
         {
-          error: check.error || 'Admin role required.',
-          reason: check.reason,
-          ...(check.pgCode ? { pgCode: check.pgCode } : {}),
+          error: cachedAuth.error,
+          reason: cachedAuth.reason,
+          ...(cachedAuth.pgCode ? { pgCode: cachedAuth.pgCode } : {}),
         },
-        { status: check.httpStatus, headers: NO_STORE_HEADERS }
+        { status: cachedAuth.httpStatus, headers: NO_STORE_HEADERS }
       ),
     };
   }
-  return { ok: true, user: authUser, role: check.role };
+  return { ok: true, user: cachedAuth.user, role: cachedAuth.role };
+}
+
+function sanitizeCmsSocialUrl(raw: unknown): string {
+  const val = String(raw ?? '').trim().slice(0, 400);
+  if (!val) return '';
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function sanitizeCmsSocialLinks(
+  links: Record<string, unknown> | undefined
+): Record<string, string> {
+  if (!links || typeof links !== 'object') return {};
+  const result: Record<string, string> = {};
+  if ('facebookUrl' in links) result.facebookUrl = sanitizeCmsSocialUrl(links.facebookUrl);
+  if ('instagramUrl' in links) result.instagramUrl = sanitizeCmsSocialUrl(links.instagramUrl);
+  if ('tiktokUrl' in links) result.tiktokUrl = sanitizeCmsSocialUrl(links.tiktokUrl);
+  if ('whatsappNumber' in links) {
+    result.whatsappNumber = String(links.whatsappNumber ?? '')
+      .replace(/[^0-9+\-\s]/g, '')
+      .trim()
+      .slice(0, 30);
+  }
+  if ('messengerUsername' in links) {
+    result.messengerUsername = String(links.messengerUsername ?? '')
+      .replace(/[^a-zA-Z0-9._-]/g, '')
+      .trim()
+      .slice(0, 80);
+  }
+  return result;
 }
 
 function buildSlug(raw: string | undefined, fallback: string): string {
@@ -298,55 +334,36 @@ async function handleAdminVerifyRoute(request: Request, env: WorkerEnv): Promise
     return Response.json({ error: 'Method not allowed.' }, { status: 405, headers: NO_STORE_HEADERS });
   }
 
-  const reqHost = resolveRequestMockHostname(request, env);
-  const authUser = await verifySupabaseToken(request.headers.get('Authorization'), env, reqHost);
-  if (!authUser) {
+  const cachedAuth = await resolveCachedAdminAuth(request, env);
+  if (!cachedAuth.ok) {
     return Response.json(
       {
         ok: false,
-        authenticated: false,
+        authenticated: cachedAuth.httpStatus !== 401,
         isAdmin: false,
         role: null,
         permissions: [],
-        error: 'Authentication required.',
+        reason: cachedAuth.reason,
+        ...(cachedAuth.pgCode ? { pgCode: cachedAuth.pgCode } : {}),
+        error: cachedAuth.error,
       },
-      { status: 401, headers: NO_STORE_HEADERS }
+      { status: cachedAuth.httpStatus, headers: NO_STORE_HEADERS }
     );
   }
-
-  const check = await verifyAdminRoleDetailed(authUser, env, reqHost);
-  if (!check.ok || !check.role) {
-    return Response.json(
-      {
-        ok: false,
-        authenticated: true,
-        isAdmin: false,
-        role: null,
-        permissions: [],
-        uid: authUser.uid,
-        email: authUser.email || null,
-        emailVerified: Boolean(authUser.emailVerified),
-        source: check.source,
-        reason: check.reason,
-        ...(check.pgCode ? { pgCode: check.pgCode } : {}),
-        error: check.error || 'Admin role required.',
-      },
-      { status: check.httpStatus, headers: NO_STORE_HEADERS }
-    );
-  }
+  const authUser = cachedAuth.user;
 
   return Response.json(
     {
       ok: true,
       authenticated: true,
       isAdmin: true,
-      role: check.role,
-      permissions: check.role === 'super_admin' ? ['*'] : [...ADMIN_SCOPED_PERMISSIONS],
+      role: cachedAuth.role,
+      permissions: cachedAuth.role === 'super_admin' ? ['*'] : [...ADMIN_SCOPED_PERMISSIONS],
       uid: authUser.uid,
       email: authUser.email || null,
       emailVerified: Boolean(authUser.emailVerified),
-      source: check.source,
-      reason: check.reason,
+      source: cachedAuth.source,
+      reason: cachedAuth.reason,
     },
     { status: 200, headers: NO_STORE_HEADERS }
   );
@@ -523,6 +540,7 @@ export async function handleAdminMutationOrQuery(
     pathname === '/api/admin/email-logs' ||
     pathname === '/api/admin/sms-logs' ||
     pathname === '/api/admin/notifications/test' ||
+    pathname === '/api/admin/risk-flags' ||
     pathname === '/api/admin/customers/risk-flag' ||
     (pathname.startsWith('/api/admin/orders/') &&
       (pathname.endsWith('/invoice') || pathname.endsWith('/payment-proof')));
@@ -532,7 +550,13 @@ export async function handleAdminMutationOrQuery(
   const auth = await requireAuthenticatedAdmin(request, env);
   if (!auth.ok) return auth.res;
 
-  if (!hasSupabaseServiceRole(env)) {
+  const reqHost = resolveRequestMockHostname(request, env);
+  const allowMockPreviewAiConfig =
+    pathname === '/api/admin/ai-config' &&
+    !hasSupabaseServiceRole(env) &&
+    isMockFallbackAllowed(env, reqHost);
+
+  if (!hasSupabaseServiceRole(env) && !allowMockPreviewAiConfig) {
     return Response.json(
       { error: 'Live Admin API routes require SUPABASE_SERVICE_ROLE_KEY configured on the server.' },
       { status: 503, headers: NO_STORE_HEADERS }
@@ -547,25 +571,32 @@ export async function handleAdminMutationOrQuery(
   // 2. Admin Email Delivery Logs
   if (pathname === '/api/admin/email-logs' && request.method === 'GET') {
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
-    const rows = await supabaseRestSelect(
-      'email_logs',
-      `select=*&order=created_at.desc&limit=${limit}`,
-      env
-    );
-    const logs = rows.map((r) => ({
-      id: String(r.id || ''),
-      orderNumber: typeof r.order_number === 'string' ? r.order_number : undefined,
-      template: String(r.template || ''),
-      recipient: String(r.recipient || ''),
-      provider: String(r.provider || 'unconfigured'),
-      status: String(r.status || 'not_configured'),
-      providerMessageId:
-        typeof r.provider_message_id === 'string' ? r.provider_message_id : undefined,
-      attempts: Number(r.attempts || 1),
-      lastError: typeof r.last_error === 'string' ? r.last_error : undefined,
-      createdAt: String(r.created_at || ''),
-    }));
-    return Response.json({ ok: true, logs }, { status: 200, headers: NO_STORE_HEADERS });
+    try {
+      const rows = await supabaseRestSelect(
+        'email_logs',
+        `select=*&order=created_at.desc&limit=${limit}`,
+        env
+      );
+      const logs = rows.map((r) => ({
+        id: String(r.id || ''),
+        orderNumber: typeof r.order_number === 'string' ? r.order_number : undefined,
+        template: String(r.template || ''),
+        recipient: String(r.recipient || ''),
+        provider: String(r.provider || 'unconfigured'),
+        status: String(r.status || 'not_configured'),
+        providerMessageId:
+          typeof r.provider_message_id === 'string' ? r.provider_message_id : undefined,
+        attempts: Number(r.attempts || 1),
+        lastError: typeof r.last_error === 'string' ? r.last_error : undefined,
+        createdAt: String(r.created_at || ''),
+      }));
+      return Response.json({ ok: true, logs }, { status: 200, headers: NO_STORE_HEADERS });
+    } catch {
+      return Response.json(
+        { ok: true, logs: [], migrationPending: true },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
+    }
   }
 
   // 3. Admin Commercial PDF Invoice Download
@@ -714,13 +745,25 @@ export async function handleAdminMutationOrQuery(
       ? (prevVal.cmsVersions as Array<Record<string, unknown>>)
       : [];
 
+    const sanitizedCms: SiteCMSConfig = {
+      ...body.cms,
+      ...(body.cms.socialLinks && typeof body.cms.socialLinks === 'object'
+        ? {
+            socialLinks: {
+              ...body.cms.socialLinks,
+              ...sanitizeCmsSocialLinks(body.cms.socialLinks as unknown as Record<string, unknown>),
+            },
+          }
+        : {}),
+    };
+
     const entry = {
       id: makeId('ver'),
       label:
         (body.versionMeta?.label || `Published Snapshot (${new Date().toLocaleTimeString()})`).slice(0, 140),
       savedAt: new Date().toISOString(),
       savedBy: (body.versionMeta?.savedBy || auth.user.email || 'DP Fashion Admin').slice(0, 120),
-      cms: body.cms,
+      cms: sanitizedCms,
     };
     const nextHistory = [entry, ...prevHistory].slice(0, 15);
 
@@ -730,7 +773,7 @@ export async function handleAdminMutationOrQuery(
         key: 'public',
         value: {
           ...prevVal,
-          cms: body.cms,
+          cms: sanitizedCms,
           tracking: nextTracking,
           cmsVersions: nextHistory,
         },
@@ -824,6 +867,7 @@ export async function handleAdminMutationOrQuery(
       );
     }
 
+    invalidateAiConfigCache();
     resetAiCircuitBreakers();
     await purgeStorefrontCaches(ctx);
     logWorkerEvent('info', 'admin_mutation_audit', {
@@ -878,6 +922,7 @@ export async function handleAdminMutationOrQuery(
       customHeaderName?: string;
       apiKey?: string;
       clearApiKey?: boolean;
+      carryOverFromSlot?: number;
       slots?: Array<{
         enabled?: boolean;
         provider?: string;
@@ -887,6 +932,7 @@ export async function handleAdminMutationOrQuery(
         customHeaderName?: string;
         apiKey?: string;
         clearApiKey?: boolean;
+        carryOverFromSlot?: number;
       }>;
       testConfig?: {
         slotIndex?: number;
@@ -896,6 +942,8 @@ export async function handleAdminMutationOrQuery(
         authHeaderMode?: string;
         customHeaderName?: string;
         apiKey?: string;
+        clearApiKey?: boolean;
+        carryOverFromSlot?: number;
       };
     };
 
@@ -904,7 +952,68 @@ export async function handleAdminMutationOrQuery(
     const storedForTarget = target === 'store_manager' ? dual.storeManager : dual.customerService;
     const currentSlots = normalizeAiConfigSlots(storedForTarget, env, target);
 
+    const resolveCarriedSlotApiKey = (params: {
+      provider: string;
+      incomingKey: string;
+      clearApiKey?: boolean;
+      prevSlot?: AiSlotConfig;
+      carryOverFromSlot?: number;
+    }): string => {
+      if (params.provider === 'workers_ai') return '';
+      if (params.clearApiKey === true) return '';
+      if (params.incomingKey) return params.incomingKey;
+      if (
+        params.prevSlot &&
+        params.prevSlot.provider === params.provider &&
+        typeof params.prevSlot.apiKey === 'string' &&
+        params.prevSlot.apiKey.trim()
+      ) {
+        return params.prevSlot.apiKey.trim();
+      }
+      if (
+        typeof params.carryOverFromSlot === 'number' &&
+        params.carryOverFromSlot >= 0 &&
+        params.carryOverFromSlot <= 2
+      ) {
+        const donor = currentSlots[Math.floor(params.carryOverFromSlot)];
+        if (
+          donor &&
+          donor.provider === params.provider &&
+          typeof donor.apiKey === 'string' &&
+          donor.apiKey.trim()
+        ) {
+          return donor.apiKey.trim();
+        }
+      }
+      const sameProviderSlot = currentSlots.find(
+        (s) =>
+          s.provider === params.provider &&
+          typeof s.apiKey === 'string' &&
+          s.apiKey.trim().length > 0
+      );
+      return sameProviderSlot ? sameProviderSlot.apiKey.trim() : '';
+    };
+
     const persistAiConfig = async (nextAiConfig: StoredAiProviderConfig, actionName: string) => {
+      if (!hasSupabaseServiceRole(env) && isMockFallbackAllowed(env, reqHost)) {
+        setMockPreviewDualAiConfig(target, nextAiConfig);
+        resetAiCircuitBreakers(target);
+        const nextCs = target === 'customer_service' ? nextAiConfig : dual.customerService;
+        const nextSm = target === 'store_manager' ? nextAiConfig : dual.storeManager;
+        const csSummary = buildPublicAiSummary(nextCs, env, 'customer_service');
+        const smSummary = buildPublicAiSummary(nextSm, env, 'store_manager');
+        return Response.json(
+          {
+            ok: true,
+            mock: true,
+            target,
+            config: target === 'store_manager' ? smSummary : csSummary,
+            customerService: csSummary,
+            storeManager: smSummary,
+          },
+          { status: 200, headers: NO_STORE_HEADERS }
+        );
+      }
       const existingIntRow = await supabaseRestGetOne('site_settings', 'key=eq.admin_integrations', env);
       const prevIntVal = (existingIntRow?.value as Record<string, unknown> | undefined) || {};
       const nextIntVal: Record<string, unknown> = {
@@ -928,6 +1037,7 @@ export async function handleAdminMutationOrQuery(
           { status: 500, headers: NO_STORE_HEADERS }
         );
       }
+      invalidateAiConfigCache();
       resetAiCircuitBreakers(target);
       const nextCs = target === 'customer_service' ? nextAiConfig : dual.customerService;
       const nextSm = target === 'store_manager' ? nextAiConfig : dual.storeManager;
@@ -1012,6 +1122,14 @@ export async function handleAdminMutationOrQuery(
         typeof tc.baseUrl === 'string' && tc.baseUrl.trim()
           ? tc.baseUrl.trim()
           : prevSlot?.baseUrl || '';
+      const incomingTestKey = typeof tc.apiKey === 'string' ? tc.apiKey.trim() : '';
+      const resolvedTestKey = resolveCarriedSlotApiKey({
+        provider,
+        incomingKey: incomingTestKey,
+        clearApiKey: tc.clearApiKey,
+        prevSlot,
+        carryOverFromSlot: tc.carryOverFromSlot,
+      });
       const candidate: AiSlotConfig = {
         enabled: true,
         provider,
@@ -1025,10 +1143,7 @@ export async function handleAdminMutationOrQuery(
             : rawBase,
         authHeaderMode: sanitizeAuthHeaderMode(tc.authHeaderMode ?? prevSlot?.authHeaderMode),
         customHeaderName: sanitizeCustomHeaderName(tc.customHeaderName ?? prevSlot?.customHeaderName),
-        apiKey:
-          typeof tc.apiKey === 'string' && tc.apiKey.trim()
-            ? tc.apiKey.trim()
-            : prevSlot?.apiKey || '',
+        apiKey: resolvedTestKey,
       };
 
       if (provider !== 'gemini' && provider !== 'workers_ai') {
@@ -1080,7 +1195,13 @@ export async function handleAdminMutationOrQuery(
         }
       }
       const incomingKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-      const nextKey = body.clearApiKey ? '' : incomingKey ? incomingKey : prev.apiKey || '';
+      const nextKey = resolveCarriedSlotApiKey({
+        provider,
+        incomingKey,
+        clearApiKey: body.clearApiKey,
+        prevSlot: prev,
+        carryOverFromSlot: body.carryOverFromSlot,
+      });
 
       const updatedSlot: AiSlotConfig = {
         enabled: slotIdx === 0 ? true : typeof body.enabled === 'boolean' ? body.enabled : prev.enabled,
@@ -1141,6 +1262,13 @@ export async function handleAdminMutationOrQuery(
           }
         }
         const incomingKey = typeof inc.apiKey === 'string' ? inc.apiKey.trim() : '';
+        const carriedKey = resolveCarriedSlotApiKey({
+          provider,
+          incomingKey,
+          clearApiKey: inc.clearApiKey,
+          prevSlot: prev,
+          carryOverFromSlot: inc.carryOverFromSlot,
+        });
         nextSlots[i] = {
           enabled,
           provider,
@@ -1148,7 +1276,7 @@ export async function handleAdminMutationOrQuery(
           baseUrl: normalizedBaseUrl.slice(0, 400),
           authHeaderMode: sanitizeAuthHeaderMode(inc.authHeaderMode ?? prev.authHeaderMode),
           customHeaderName: sanitizeCustomHeaderName(inc.customHeaderName ?? prev.customHeaderName),
-          apiKey: inc.clearApiKey ? '' : incomingKey ? incomingKey : prev.apiKey || '',
+          apiKey: carriedKey,
         };
       }
       const nextAiConfig: StoredAiProviderConfig = {
@@ -1203,8 +1331,11 @@ export async function handleAdminMutationOrQuery(
     return persistAiConfig(nextAiConfig, 'save_ai_config');
   }
 
-  // 5c. Customer Risk Flags (green / yellow / red)
-  if (pathname === '/api/admin/customers/risk-flag' && request.method === 'GET') {
+  // 5c. Server-Authoritative Customer Risk Flags (none / green / yellow / red)
+  //     Supports both /api/admin/risk-flags and legacy /api/admin/customers/risk-flag
+  const isRiskFlagRoute =
+    pathname === '/api/admin/risk-flags' || pathname === '/api/admin/customers/risk-flag';
+  if (isRiskFlagRoute && request.method === 'GET') {
     try {
       const rows = await supabaseRestSelect(
         'customer_risk_flags',
@@ -1216,11 +1347,13 @@ export async function handleAdminMutationOrQuery(
           ok: true,
           flags: rows.map((r) => ({
             customerKey: String(r.customer_key || ''),
-            flag: (r.flag === 'red' || r.flag === 'yellow' ? r.flag : 'green') as
-              | 'green'
-              | 'yellow'
-              | 'red',
+            flag: (r.flag === 'red' || r.flag === 'yellow' || r.flag === 'green' || r.flag === 'none'
+              ? r.flag
+              : 'none') as 'none' | 'green' | 'yellow' | 'red',
             note: String(r.note || ''),
+            returnCount: Number(r.return_count ?? 0),
+            lastReturnAt: typeof r.last_return_at === 'string' ? r.last_return_at : null,
+            accountId: typeof r.account_id === 'string' ? r.account_id : null,
             updatedBy: typeof r.updated_by === 'string' ? r.updated_by : null,
             updatedAt: String(r.updated_at || ''),
           })),
@@ -1235,7 +1368,7 @@ export async function handleAdminMutationOrQuery(
     }
   }
 
-  if (pathname === '/api/admin/customers/risk-flag' && request.method === 'POST') {
+  if (isRiskFlagRoute && request.method === 'POST') {
     const body = (await request.json().catch(() => ({}))) as {
       customerKey?: string;
       flag?: string;
@@ -1253,15 +1386,27 @@ export async function handleAdminMutationOrQuery(
       );
     }
     const now = new Date().toISOString();
+    // Preserve return_count, last_return_at, and account_id on manual override
+    const existingFlagRow = await supabaseRestGetOne(
+      'customer_risk_flags',
+      `customer_key=eq.${encodeURIComponent(customerKey)}`,
+      env
+    ).catch(() => null);
+    const rowPayload: Record<string, unknown> = {
+      customer_key: customerKey,
+      flag,
+      note: String(body.note || '').trim().slice(0, 400),
+      updated_by: (auth.user.email || auth.user.uid).slice(0, 160),
+      updated_at: now,
+    };
+    if (existingFlagRow) {
+      if (existingFlagRow.return_count !== undefined) rowPayload.return_count = existingFlagRow.return_count;
+      if (existingFlagRow.last_return_at !== undefined) rowPayload.last_return_at = existingFlagRow.last_return_at;
+      if (existingFlagRow.account_id !== undefined) rowPayload.account_id = existingFlagRow.account_id;
+    }
     const res = await supabaseRestUpsert({
       table: 'customer_risk_flags',
-      row: {
-        customer_key: customerKey,
-        flag,
-        note: String(body.note || '').trim().slice(0, 400),
-        updated_by: (auth.user.email || auth.user.uid).slice(0, 160),
-        updated_at: now,
-      },
+      row: rowPayload,
       onConflict: 'customer_key',
       env,
     });
@@ -1272,7 +1417,15 @@ export async function handleAdminMutationOrQuery(
       );
     }
     return Response.json(
-      { ok: true, customerKey, flag, updatedAt: now },
+      {
+        ok: true,
+        customerKey,
+        flag,
+        returnCount: Number(existingFlagRow?.return_count ?? 0),
+        lastReturnAt: typeof existingFlagRow?.last_return_at === 'string' ? existingFlagRow.last_return_at : null,
+        accountId: typeof existingFlagRow?.account_id === 'string' ? existingFlagRow.account_id : null,
+        updatedAt: now,
+      },
       { status: 200, headers: NO_STORE_HEADERS }
     );
   }
@@ -1558,15 +1711,44 @@ export async function handleAdminMutationOrQuery(
       return Response.json({ error: 'Category ID is required.' }, { status: 400 });
     }
 
-    const id = prod.id || makeId('prod', prod.titleEn || prod.titleBn);
+    const isCreatingNew = !prod.id?.trim();
+    const id = prod.id?.trim() || makeId('prod', prod.titleEn || prod.titleBn);
     const slug = buildSlug(prod.slug || prod.titleEn, id);
+    const cleanTitleEn = (prod.titleEn || prod.titleBn || '').trim().slice(0, 200);
+    const cleanTitleBn = (prod.titleBn || prod.titleEn || '').trim().slice(0, 200);
+    const cleanCategoryId = prod.categoryId.trim();
 
-    const catRows = await supabaseRestSelect('categories', 'select=id,parent_id&limit=100', env);
-    const cats = catRows.map((c) => ({
-      id: String(c.id || ''),
-      parentId: typeof c.parent_id === 'string' ? c.parent_id : null,
-    })) as Category[];
-    const isCosmetics = isCosmeticsCategory(prod.categoryId, cats);
+    if (isCreatingNew) {
+      const existingInCat = await supabaseRestSelect(
+        'products',
+        `select=id,slug,title_en,title_bn&category_id=eq.${encodeURIComponent(cleanCategoryId)}&limit=500`,
+        env
+      ).catch(() => [] as Array<Record<string, unknown>>);
+      const normSlug = slug.trim().toLowerCase();
+      const normEn = cleanTitleEn.toLowerCase();
+      const normBn = cleanTitleBn.toLowerCase();
+      const duplicate = existingInCat.find((row) => {
+        const rSlug = String(row.slug || '').trim().toLowerCase();
+        const rEn = String(row.title_en || '').trim().toLowerCase();
+        const rBn = String(row.title_bn || '').trim().toLowerCase();
+        return (
+          (normSlug && rSlug === normSlug) ||
+          (normEn && rEn === normEn) ||
+          (normBn && rBn === normBn)
+        );
+      });
+      if (duplicate) {
+        return Response.json(
+          {
+            error: `Duplicate product detected in this category ("${String(
+              duplicate.title_en || duplicate.title_bn || duplicate.slug || duplicate.id
+            )}"). Edit the existing item instead of creating a duplicate.`,
+            duplicateProductId: String(duplicate.id || ''),
+          },
+          { status: 409, headers: NO_STORE_HEADERS }
+        );
+      }
+    }
 
     const rawVariants =
       Array.isArray(prod.variants) && prod.variants.length > 0
@@ -1586,7 +1768,7 @@ export async function handleAdminMutationOrQuery(
         ...v,
         stock: Math.max(0, Math.floor(Number(v.stock) || 0)),
       };
-      if (isCosmetics) {
+      if (next.color && isColorNotApplicable(next.color)) {
         delete next.color;
         delete next.colorBn;
         delete next.colorHex;
@@ -1594,26 +1776,24 @@ export async function handleAdminMutationOrQuery(
       return next;
     });
 
-    const colorOptions = isCosmetics
-      ? []
-      : (Array.isArray(prod.colorOptions) ? prod.colorOptions : [])
-          .map((c) => ({
-            name: (c.name || '').trim().slice(0, 60),
-            ...(c.nameBn?.trim() ? { nameBn: c.nameBn.trim().slice(0, 80) } : {}),
-            ...(c.hex?.trim() ? { hex: c.hex.trim().slice(0, 16) } : {}),
-            images: Array.isArray(c.images) ? c.images.filter(Boolean).slice(0, 8) : [],
-          }))
-          .filter((c) => Boolean(c.name))
-          .slice(0, 20);
+    const colorOptions = (Array.isArray(prod.colorOptions) ? prod.colorOptions : [])
+      .map((c) => ({
+        name: (c.name || '').trim().slice(0, 60),
+        ...(c.nameBn?.trim() ? { nameBn: c.nameBn.trim().slice(0, 80) } : {}),
+        ...(c.hex?.trim() ? { hex: c.hex.trim().slice(0, 16) } : {}),
+        images: Array.isArray(c.images) ? c.images.filter(Boolean).slice(0, 8) : [],
+      }))
+      .filter((c) => !isColorNotApplicable(c.name))
+      .slice(0, 20);
 
-    const mergedColors = isCosmetics
-      ? []
-      : Array.from(
-          new Set([
-            ...colorOptions.map((c) => c.name),
-            ...(Array.isArray(prod.colors) ? prod.colors.map((c) => c.trim()).filter(Boolean) : []),
-          ])
-        ).slice(0, 20);
+    const mergedColors = Array.from(
+      new Set([
+        ...colorOptions.map((c) => c.name),
+        ...(Array.isArray(prod.colors)
+          ? prod.colors.map((c) => c.trim()).filter((c) => !isColorNotApplicable(c))
+          : []),
+      ])
+    ).slice(0, 20);
 
     const row = {
       id,
@@ -1950,8 +2130,21 @@ export async function handleAdminMutationOrQuery(
       return Response.json({ error: 'Order not found.' }, { status: 404 });
     }
 
+    const prevStatus = String(existingRow.status || 'pending') as OrderStatus;
+    if (body.status && !canTransitionOrderStatus(prevStatus, body.status)) {
+      const allowedList = ALLOWED_ORDER_TRANSITIONS[prevStatus] || [];
+      return Response.json(
+        {
+          error: `Invalid order transition: ${prevStatus} -> ${body.status}. Allowed: ${allowedList.join(', ')}.`,
+        },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+
     const effectiveVerificationStatus = (body.paymentVerificationStatus ||
-      String(existingRow.payment_verification_status || 'pending_cod')) as PaymentVerificationStatus;
+      (body.status === 'settled' && existingRow.payment_verification_status === 'pending_cod'
+        ? 'verified'
+        : String(existingRow.payment_verification_status || 'pending_cod'))) as PaymentVerificationStatus;
 
     const dispatchCheck = canDispatchOrderWithPayment({
       paymentMethod: String(existingRow.payment_method || 'cod'),
@@ -1968,12 +2161,120 @@ export async function handleAdminMutationOrQuery(
       typeof body.paymentRejectionReason === 'string'
         ? body.paymentRejectionReason.trim().slice(0, 300)
         : undefined;
+    const ordNum = String(existingRow.order_number || body.orderNumber || '');
+
+    let rpcApplied = false;
+    let restoredUnits = 0;
+    let resolvedDeliveredAt =
+      typeof existingRow.delivered_at === 'string' ? existingRow.delivered_at : undefined;
+    let resolvedSettledAt =
+      typeof existingRow.settled_at === 'string' ? existingRow.settled_at : undefined;
+    let resolvedReturnedAt =
+      typeof existingRow.returned_at === 'string' ? existingRow.returned_at : undefined;
+    let resolvedStockRestoredAt =
+      typeof existingRow.stock_restored_at === 'string' ? existingRow.stock_restored_at : undefined;
+    let finalVerificationStatus = effectiveVerificationStatus;
+
+    if (body.status && body.status !== prevStatus) {
+      const atomicRes = await supabaseServiceRpc<Record<string, unknown>>(
+        'update_order_status_atomic',
+        {
+          p_order_id: String(existingRow.id || ordNum),
+          p_new_status: body.status,
+          p_note:
+            body.status === 'settled'
+              ? `Payment received by ${verifierLabel}`
+              : body.status === 'returned_to_sender'
+                ? `Return to sender by ${verifierLabel}`
+                : null,
+        },
+        env,
+        10000
+      ).catch(() => ({ ok: false as const, status: 500, error: 'rpc_unavailable' }));
+
+      if (atomicRes.ok && atomicRes.data) {
+        rpcApplied = true;
+        restoredUnits = Number(atomicRes.data.restoredUnits ?? 0);
+        if (typeof atomicRes.data.deliveredAt === 'string') {
+          resolvedDeliveredAt = atomicRes.data.deliveredAt;
+        }
+        if (typeof atomicRes.data.settledAt === 'string') {
+          resolvedSettledAt = atomicRes.data.settledAt;
+        }
+        if (typeof atomicRes.data.returnedAt === 'string') {
+          resolvedReturnedAt = atomicRes.data.returnedAt;
+        }
+        if (typeof atomicRes.data.stockRestoredAt === 'string') {
+          resolvedStockRestoredAt = atomicRes.data.stockRestoredAt;
+        }
+        if (typeof atomicRes.data.paymentVerificationStatus === 'string') {
+          finalVerificationStatus = atomicRes.data
+            .paymentVerificationStatus as PaymentVerificationStatus;
+        }
+      }
+    }
 
     const basePatch: Record<string, unknown> = { updated_at: now };
     const auditPatch: Record<string, unknown> = {};
-    if (body.status) basePatch.status = body.status;
+    if (body.status && !rpcApplied) {
+      basePatch.status = body.status;
+      if (body.status === 'delivered') {
+        resolvedDeliveredAt = resolvedDeliveredAt || now;
+        auditPatch.delivered_at = resolvedDeliveredAt;
+      } else if (body.status === 'settled') {
+        resolvedDeliveredAt = resolvedDeliveredAt || now;
+        resolvedSettledAt = resolvedSettledAt || now;
+        auditPatch.delivered_at = resolvedDeliveredAt;
+        auditPatch.settled_at = resolvedSettledAt;
+        if (existingRow.payment_verification_status === 'pending_cod' && !body.paymentVerificationStatus) {
+          finalVerificationStatus = 'verified';
+          basePatch.payment_verification_status = 'verified';
+          if (!existingRow.paid_at) basePatch.paid_at = now;
+          auditPatch.payment_verified_by = verifierLabel;
+          auditPatch.payment_verified_at = now;
+        }
+      } else if (body.status === 'returned_to_sender') {
+        resolvedReturnedAt = resolvedReturnedAt || now;
+        auditPatch.returned_at = resolvedReturnedAt;
+      }
+      if (
+        !resolvedStockRestoredAt &&
+        ((body.status === 'cancelled' && prevStatus !== 'cancelled') ||
+          (body.status === 'returned_to_sender' &&
+            (prevStatus === 'confirmed' || prevStatus === 'shipped' || prevStatus === 'delivered')))
+      ) {
+        const rawItems = Array.isArray(existingRow.items)
+          ? (existingRow.items as Array<{ productId?: string; variantId?: string; quantity?: number }>)
+          : [];
+        for (const it of rawItems) {
+          const pid = String(it.productId || '').trim();
+          const vid = String(it.variantId || '').trim();
+          const qty = Math.max(0, Math.floor(Number(it.quantity || 0)));
+          if (pid && vid && qty > 0) {
+            const stockRow = await supabaseRestGetOne(
+              'product_stock',
+              `id=eq.${encodeURIComponent(`${pid}_${vid}`)}`,
+              env
+            ).catch(() => null);
+            if (stockRow) {
+              await supabaseRestUpdate({
+                table: 'product_stock',
+                filterQuery: `id=eq.${encodeURIComponent(`${pid}_${vid}`)}`,
+                patch: { stock: Number(stockRow.stock || 0) + qty, updated_at: now },
+                env,
+              }).catch(() => undefined);
+              restoredUnits += qty;
+            }
+          }
+        }
+        resolvedStockRestoredAt = now;
+        auditPatch.stock_restored_at = now;
+      }
+    }
+
     if (body.paymentVerificationStatus) {
       basePatch.payment_verification_status = body.paymentVerificationStatus;
+      finalVerificationStatus = body.paymentVerificationStatus;
       if (body.paymentVerificationStatus === 'verified') {
         if (!existingRow.paid_at) basePatch.paid_at = now;
         auditPatch.payment_verified_by = verifierLabel;
@@ -1998,38 +2299,58 @@ export async function handleAdminMutationOrQuery(
       auditPatch.review_action = body.reviewAction.trim().slice(0, 120) || null;
     }
 
-    let ordUpdate = await supabaseRestUpdate({
-      table: 'orders',
-      filterQuery: filter,
-      patch: { ...basePatch, ...auditPatch },
-      env,
-    });
-    // Graceful fallback if Migration 010 columns have not been applied to live DB yet
-    if (
-      !ordUpdate.ok &&
-      Object.keys(auditPatch).length > 0 &&
-      (ordUpdate.error || '').toLowerCase().includes('payment_')
-    ) {
-      logWorkerEvent('warn', 'orders_audit_columns_pending_010', {
-        orderId: existingRow.id,
-        error: ordUpdate.error,
-      });
-      ordUpdate = await supabaseRestUpdate({
+    if (!rpcApplied || Object.keys(auditPatch).length > 0 || body.paymentVerificationStatus) {
+      let ordUpdate = await supabaseRestUpdate({
         table: 'orders',
         filterQuery: filter,
-        patch: basePatch,
+        patch: { ...basePatch, ...auditPatch },
         env,
       });
-    }
-    if (!ordUpdate.ok) {
-      return Response.json({ error: ordUpdate.error || 'Failed to update order.' }, { status: 500 });
+      // Graceful fallback if Migration 010/022 columns have not been applied to live DB yet
+      if (
+        !ordUpdate.ok &&
+        Object.keys(auditPatch).length > 0 &&
+        /payment_|delivered_at|settled_at|returned_at|stock_restored_at/i.test(ordUpdate.error || '')
+      ) {
+        logWorkerEvent('warn', 'orders_audit_columns_pending', {
+          orderId: existingRow.id,
+          error: ordUpdate.error,
+        });
+        ordUpdate = await supabaseRestUpdate({
+          table: 'orders',
+          filterQuery: filter,
+          patch: basePatch,
+          env,
+        });
+      }
+      if (!ordUpdate.ok) {
+        return Response.json({ error: ordUpdate.error || 'Failed to update order.' }, { status: 500 });
+      }
     }
 
-    const ordNum = String(existingRow.order_number || body.orderNumber || '');
+    // Fallback return-risk tracking when atomic RPC was unavailable
+    if (
+      !rpcApplied &&
+      body.status === 'returned_to_sender' &&
+      prevStatus !== 'returned_to_sender'
+    ) {
+      const custKey = String(existingRow.customer_phone || existingRow.customer_email || '')
+        .replace(/\D+/g, '')
+        .slice(-11) || String(existingRow.customer_email || '').trim().toLowerCase();
+      if (custKey) {
+        await supabaseServiceRpc(
+          'record_customer_return_risk',
+          { p_customer_key: custKey, p_returned_at: resolvedReturnedAt || now },
+          env,
+          6000
+        ).catch(() => undefined);
+      }
+    }
+
     const trackingPatch: Record<string, unknown> = { updated_at: now };
     if (body.status) trackingPatch.status = body.status;
-    if (body.paymentVerificationStatus) {
-      trackingPatch.payment_verification_status = body.paymentVerificationStatus;
+    if (body.paymentVerificationStatus || finalVerificationStatus !== existingRow.payment_verification_status) {
+      trackingPatch.payment_verification_status = finalVerificationStatus;
     }
     await supabaseRestUpdate({
       table: 'order_tracking',
@@ -2038,9 +2359,66 @@ export async function handleAdminMutationOrQuery(
       env,
     }).catch(() => undefined);
 
+    // Emit durable system_logs audit event for post-delivery settlement & courier returns
+    const nextStatus = body.status || prevStatus;
+    if (body.status === 'settled' && prevStatus !== 'settled') {
+      const settleTask = supabaseRestUpsert({
+        table: 'system_logs',
+        row: {
+          category: 'orders',
+          level: 'info',
+          direction: 'internal',
+          event: 'order.settled',
+          method: 'POST',
+          path: '/api/admin/orders/status',
+          status_code: 200,
+          actor: verifierLabel,
+          message: `Order ${ordNum} settled (Payment Received · BDT ${Math.round(Number(existingRow.total_bdt || 0))}).`,
+          meta: {
+            orderNumber: ordNum,
+            previousStatus: prevStatus,
+            nextStatus: 'settled',
+            deliveredAt: resolvedDeliveredAt || null,
+            settledAt: resolvedSettledAt || now,
+            paymentVerificationStatus: finalVerificationStatus,
+            totalBDT: Number(existingRow.total_bdt || 0),
+          },
+          created_at: now,
+        },
+        env,
+      }).catch(() => undefined);
+      if (ctx?.waitUntil) ctx.waitUntil(settleTask);
+      else await settleTask;
+    } else if (body.status === 'returned_to_sender' && prevStatus !== 'returned_to_sender') {
+      const returnTask = supabaseRestUpsert({
+        table: 'system_logs',
+        row: {
+          category: 'orders',
+          level: 'warn',
+          direction: 'internal',
+          event: 'order.returned_to_sender',
+          method: 'POST',
+          path: '/api/admin/orders/status',
+          status_code: 200,
+          actor: verifierLabel,
+          message: `Order ${ordNum} marked returned_to_sender (restored ${restoredUnits} unit(s)).`,
+          meta: {
+            orderNumber: ordNum,
+            previousStatus: prevStatus,
+            nextStatus: 'returned_to_sender',
+            returnedAt: resolvedReturnedAt || now,
+            stockRestoredAt: resolvedStockRestoredAt || null,
+            restoredUnits,
+          },
+          created_at: now,
+        },
+        env,
+      }).catch(() => undefined);
+      if (ctx?.waitUntil) ctx.waitUntil(returnTask);
+      else await returnTask;
+    }
+
     // Dispatch transactional email on meaningful lifecycle transitions
-    const prevStatus = String(existingRow.status || 'pending');
-    const nextStatus = body.status || (prevStatus as OrderStatus);
     const templateMap: Partial<Record<OrderStatus, EmailTemplateKey>> = {
       confirmed: 'order_confirmed',
       shipped: 'order_shipped',
@@ -2073,8 +2451,7 @@ export async function handleAdminMutationOrQuery(
         deliveryFeeBDT: Number(existingRow.delivery_fee_bdt || 0),
         totalBDT: Number(existingRow.total_bdt || 0),
         paymentMethod: String(existingRow.payment_method || 'cod') as Order['paymentMethod'],
-        paymentVerificationStatus: (body.paymentVerificationStatus ||
-          String(existingRow.payment_verification_status || 'pending_cod')) as PaymentVerificationStatus,
+        paymentVerificationStatus: finalVerificationStatus,
         status: nextStatus,
         createdAt: String(existingRow.created_at || now),
       };
@@ -2088,15 +2465,38 @@ export async function handleAdminMutationOrQuery(
       else await emailTask;
     }
 
-    logWorkerEvent('info', 'admin_mutation_audit', {
-      uid: auth.user.uid,
-      action: 'update_order_status',
-      orderNumber: ordNum,
-      status: body.status,
-      paymentVerificationStatus: body.paymentVerificationStatus,
-    });
+    logWorkerEvent(
+      'info',
+      body.status === 'settled'
+        ? 'order.settled'
+        : body.status === 'returned_to_sender'
+          ? 'order.returned_to_sender'
+          : 'admin_mutation_audit',
+      {
+        uid: auth.user.uid,
+        action: 'update_order_status',
+        orderNumber: ordNum,
+        previousStatus: prevStatus,
+        status: nextStatus,
+        paymentVerificationStatus: finalVerificationStatus,
+        restoredUnits,
+      }
+    );
 
-    return Response.json({ ok: true }, { status: 200, headers: NO_STORE_HEADERS });
+    return Response.json(
+      {
+        ok: true,
+        orderNumber: ordNum,
+        status: nextStatus,
+        paymentVerificationStatus: finalVerificationStatus,
+        deliveredAt: resolvedDeliveredAt || null,
+        settledAt: resolvedSettledAt || null,
+        returnedAt: resolvedReturnedAt || null,
+        stockRestoredAt: resolvedStockRestoredAt || null,
+        restoredUnits,
+      },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
   }
 
   // 11. Support Ticket Status Update

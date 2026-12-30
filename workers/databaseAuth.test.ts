@@ -3,6 +3,7 @@ import test from 'node:test';
 import { handleWorkerRequest } from './index';
 import {
   isMockFallbackAllowed,
+  resetAdminAuthCacheForTests,
   verifyAdminRole,
   verifyAdminRoleDetailed,
   verifySupabaseToken,
@@ -327,6 +328,7 @@ test('Foundation Recovery: POST /api/db/reconcile is super_admin-only and strict
 });
 
 test('verifyAdminRoleDetailed & protected routes return 503 with safe reason on missing secret or DB error, 403 on unauthorized/mock', async () => {
+  resetAdminAuthCacheForTests();
   const originalFetch = globalThis.fetch;
   const prodNoServiceEnv = makeEnv({ SUPABASE_SERVICE_ROLE_KEY: '' });
   const prodEnv = makeEnv();

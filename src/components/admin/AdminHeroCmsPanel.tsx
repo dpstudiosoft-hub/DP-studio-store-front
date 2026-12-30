@@ -9,7 +9,9 @@ import {
   Upload,
 } from 'lucide-react';
 import type { Language, SiteCMSConfig } from '../../lib/commerce';
+import { toReadableErrorMessage } from '../../lib/readableError';
 import { HERO_SLIDE_DEFAULT_MS, HERO_SLIDE_MAX_MS, HERO_SLIDE_MIN_MS } from '../HeroMediaFrame';
+import { AdminUploadThumb } from './AdminUploadThumb';
 
 interface AdminHeroCmsPanelProps {
   lang: Language;
@@ -195,7 +197,7 @@ export function AdminHeroCmsPanel({
         'logo'
       );
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Background removal failed.');
+      onError(toReadableErrorMessage(err, 'Background removal failed.'));
     } finally {
       setRemovingBg(false);
     }
@@ -305,6 +307,12 @@ export function AdminHeroCmsPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <AdminUploadThumb
+              url={slides.length > 0 ? slides[slides.length - 1]?.imageUrl : ''}
+              alt={lang === 'bn' ? 'সর্বশেষ স্লাইড প্রিভিউ' : 'Latest hero slide preview'}
+              objectFit="cover"
+              size="sm"
+            />
             <label className="atelier-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer">
               <ImagePlus className="w-3.5 h-3.5 text-dp-accent-deep" />
               <span>{lang === 'bn' ? 'স্লাইড আপলোড' : 'Upload Slide'}</span>
@@ -572,11 +580,17 @@ export function AdminHeroCmsPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
+              <AdminUploadThumb
+                url={badge.imageUrl || ''}
+                alt={lang === 'bn' ? 'অফার ব্যাজ প্রিভিউ' : 'Hero offer badge preview'}
+                objectFit="contain"
+                size="sm"
+              />
               <input
                 value={badge.imageUrl || ''}
                 onChange={(e) => updateBadge({ imageUrl: e.target.value })}
                 placeholder="Optional badge image URL (PNG/WebP)"
-                className="atelier-input text-xs py-1.5 font-mono-num flex-1 min-w-[200px]"
+                className="atelier-input text-xs py-1.5 font-mono-num flex-1 min-w-[180px]"
               />
               <label className="atelier-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer">
                 <Upload className="w-3.5 h-3.5 text-dp-accent-deep" />

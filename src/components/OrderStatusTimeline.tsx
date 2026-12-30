@@ -1,8 +1,8 @@
-import { Check, Clock, PackageCheck, Truck, XCircle } from 'lucide-react';
+import { BadgeCheck, Check, Clock, PackageCheck, RotateCcw, Truck, XCircle } from 'lucide-react';
 import type { Language, OrderStatus } from '../lib/commerce';
 
 const STEPS: Array<{
-  key: Exclude<OrderStatus, 'cancelled'>;
+  key: Exclude<OrderStatus, 'cancelled' | 'returned_to_sender'>;
   labelEn: string;
   labelBn: string;
   Icon: typeof Clock;
@@ -11,6 +11,7 @@ const STEPS: Array<{
   { key: 'confirmed', labelEn: 'Confirmed', labelBn: 'নিশ্চিত', Icon: PackageCheck },
   { key: 'shipped', labelEn: 'Shipped', labelBn: 'পথে আছে', Icon: Truck },
   { key: 'delivered', labelEn: 'Delivered', labelBn: 'ডেলিভার্ড', Icon: Check },
+  { key: 'settled', labelEn: 'Settled', labelBn: 'পেমেন্ট সম্পন্ন', Icon: BadgeCheck },
 ];
 
 export function OrderStatusTimeline({
@@ -41,6 +42,23 @@ export function OrderStatusTimeline({
     );
   }
 
+  if (status === 'returned_to_sender') {
+    return (
+      <div
+        className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-xs ${
+          isDark
+            ? 'bg-amber-950/40 border-amber-400/30 text-amber-200'
+            : 'bg-amber-50 border-amber-300/80 text-amber-900'
+        }`}
+      >
+        <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <span className="font-medium">
+          {lang === 'bn' ? 'কুরিয়ার থেকে ফেরত এসেছে (Return to Sender)' : 'Returned to Sender (Stock Restored)'}
+        </span>
+      </div>
+    );
+  }
+
   const activeIdx = Math.max(
     0,
     STEPS.findIndex((s) => s.key === status)
@@ -48,7 +66,7 @@ export function OrderStatusTimeline({
 
   return (
     <div className="w-full pt-1">
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
         {STEPS.map((step, idx) => {
           const completed = idx <= activeIdx;
           const current = idx === activeIdx;
@@ -96,7 +114,7 @@ export function OrderStatusTimeline({
                 />
               </div>
               <span
-                className={`text-[11px] font-medium leading-tight ${
+                className={`text-[10px] sm:text-[11px] font-medium leading-tight ${
                   current
                     ? isDark
                       ? 'text-dp-accent-dark'

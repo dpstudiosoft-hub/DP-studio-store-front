@@ -1,14 +1,15 @@
-import type {
-  ClientHistoryOrder,
-  ClientHistoryOrderItem,
-  ClientHistoryRecord,
-  ClientsHistoryResponse,
-  CustomerPublic,
-  Order,
-  OrderItem,
-  OrderStatus,
-  PaymentMethod,
-  PaymentVerificationStatus,
+import {
+  isOrderRealizedPaidAndDelivered,
+  type ClientHistoryOrder,
+  type ClientHistoryOrderItem,
+  type ClientHistoryRecord,
+  type ClientsHistoryResponse,
+  type CustomerPublic,
+  type Order,
+  type OrderItem,
+  type OrderStatus,
+  type PaymentMethod,
+  type PaymentVerificationStatus,
 } from './commerce';
 import { getBdPhoneDedupeKey, normalizeBdPhone } from './phone';
 
@@ -279,7 +280,7 @@ export function buildClientsHistoryFromRecords(params: {
     bucket.orders.push(order);
     bucket.orderCount += 1;
 
-    if (order.status !== 'cancelled') {
+    if (order.status !== 'cancelled' && order.status !== 'returned_to_sender') {
       bucket.totalSpentBDT += Number(order.totalBDT || 0);
       bucket.totalUnits += order.items.reduce((sum, it) => sum + Math.max(0, it.quantity), 0);
     }
@@ -295,15 +296,30 @@ export function buildClientsHistoryFromRecords(params: {
   }
 
   let clients = Array.from(buckets.values()).map((client) => {
+    const returnedCount = client.orders.filter(
+      (o) => o.status === 'returned_to_sender'
+    ).length;
     const cancelledCount = client.orders.filter(
       (o) =>
-        o.status === 'cancelled' || o.paymentVerificationStatus === 'failed'
+        o.status === 'cancelled' ||
+        o.status === 'returned_to_sender' ||
+        o.paymentVerificationStatus === 'failed'
     ).length;
+    const realizedSpentBDT = Math.round(
+      client.orders.reduce(
+        (sum, o) => (isOrderRealizedPaidAndDelivered(o) ? sum + Number(o.totalBDT || 0) : sum),
+        0
+      )
+    );
     return {
       ...client,
       cancelledCount,
-      autoRiskFlag: (cancelledCount >= 2 ? 'yellow' : 'green') as 'green' | 'yellow',
+      returnedCount,
+      autoRiskFlag: (cancelledCount >= 2 || returnedCount >= 2 ? 'yellow' : 'green') as
+        | 'green'
+        | 'yellow',
       totalSpentBDT: Math.round(client.totalSpentBDT),
+      realizedSpentBDT,
       orders: [...client.orders].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
     };
   });

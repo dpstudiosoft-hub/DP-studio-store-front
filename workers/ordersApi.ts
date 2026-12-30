@@ -30,12 +30,15 @@ import {
 } from './supabaseAuth';
 import {
   calculateShippingFee,
+  computeOrderDiscounts,
   evaluatePromoCode,
   getProductColorOptions,
-  isCosmeticsCategory,
+  isColorNotApplicable,
   resolveColorHex,
   type Category,
+  type DiscountSettings,
   type Order,
+  type OrderDiscountItemInput,
   type PaymentMethod,
   type ProductColorOption,
   type ProductVariant,
@@ -159,7 +162,9 @@ export async function handlePromoValidate(request: Request, env: WorkerEnv): Pro
 function generateOrderNumber(): string {
   const now = new Date();
   const yr = now.getUTCFullYear();
-  const rand = Math.floor(10000 + Math.random() * 89999);
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  const rand = 10000 + (buf[0] % 90000);
   return `DP-${yr}-${rand}`;
 }
 
@@ -495,11 +500,12 @@ export async function handleOrderPlace(
   let dbSettings: Record<string, unknown> | null = null;
   let dbPromoPages: Array<Record<string, unknown>> = [];
   let dbPromoRows: Array<Record<string, unknown>> = [];
+  let dbCustomerRow: Record<string, unknown> | null = null;
   try {
-    [dbProducts, dbCategoryRows, dbSettings, dbPromoPages, dbPromoRows] = await Promise.all([
+    [dbProducts, dbCategoryRows, dbSettings, dbPromoPages, dbPromoRows, dbCustomerRow] = await Promise.all([
       supabaseRestSelect(
         'products',
-        `select=id,category_id,title_en,price_bdt,colors,color_options,variants,is_active&id=in.(${encodeURIComponent(productInFilter)})`,
+        `select=id,category_id,subcategory_id,title_en,price_bdt,colors,color_options,variants,is_active&id=in.(${encodeURIComponent(productInFilter)})`,
         env
       ),
       supabaseRestSelect('categories', 'select=id,parent_id&limit=100', env).catch(() => []),
@@ -516,6 +522,9 @@ export async function handleOrderPlace(
       cleanPromoCode
         ? supabaseRestSelect('promo_codes', `select=*&code=eq.${encodeURIComponent(cleanPromoCode)}&limit=1`, env)
         : Promise.resolve([]),
+      verifiedUid
+        ? supabaseRestGetOne('customers', `uid=eq.${encodeURIComponent(verifiedUid)}`, env).catch(() => null)
+        : Promise.resolve(null),
     ]);
   } catch (err) {
     logWorkerEvent('error', 'checkout_supabase_unavailable', {
@@ -543,8 +552,11 @@ export async function handleOrderPlace(
 
   const prodMap = new Map(dbProducts.map((p) => [String(p.id), p]));
   const promoPageMap = new Map(dbPromoPages.map((pp) => [String(pp.id), pp]));
+  const stalePromoPagesStripped: string[] = [];
+  let pricingUpdatedNotice: string | null = null;
 
   let authoritativeSubtotal = 0;
+  const discountItems: OrderDiscountItemInput[] = [];
   for (const item of normalizedItems) {
     const prod = prodMap.get(item.productId);
     if (!prod || prod.is_active === false) {
@@ -565,20 +577,22 @@ export async function handleOrderPlace(
     }
 
     const categoryId = String(prod.category_id || '');
-    const isCosmetics = isCosmeticsCategory(categoryId, categoryNodes);
-    if (isCosmetics && item.color) {
-      return Response.json(
-        { error: `Color selection is not supported for cosmetics product ${String(prod.title_en || item.productId)}.` },
-        { status: 400, headers: NO_STORE_HEADERS }
-      );
+    const selectedColor = item.color && !isColorNotApplicable(item.color) ? item.color.trim() : undefined;
+    if (selectedColor) {
+      item.color = selectedColor;
+    } else {
+      delete item.color;
     }
 
-    if (!isCosmetics && item.color) {
-      const varColor = typeof matchedVariant.color === 'string' ? matchedVariant.color.trim() : '';
+    if (selectedColor) {
+      const varColor =
+        typeof matchedVariant.color === 'string' && !isColorNotApplicable(matchedVariant.color)
+          ? matchedVariant.color.trim()
+          : '';
       if (varColor) {
-        if (varColor.toLowerCase() !== item.color.toLowerCase()) {
+        if (varColor.toLowerCase() !== selectedColor.toLowerCase()) {
           return Response.json(
-            { error: `Selected color "${item.color}" does not match variation "${varColor}".` },
+            { error: `Selected color "${selectedColor}" does not match variation "${varColor}".` },
             { status: 400, headers: NO_STORE_HEADERS }
           );
         }
@@ -595,9 +609,9 @@ export async function handleOrderPlace(
           },
           categoryNodes
         );
-        if (!allowedOptions.some((o) => o.name.toLowerCase() === item.color!.toLowerCase())) {
+        if (!allowedOptions.some((o) => o.name.toLowerCase() === selectedColor.toLowerCase())) {
           return Response.json(
-            { error: `Invalid color "${item.color}" selected for ${String(prod.title_en || item.productId)}.` },
+            { error: `Invalid color "${selectedColor}" selected for ${String(prod.title_en || item.productId)}.` },
             { status: 400, headers: NO_STORE_HEADERS }
           );
         }
@@ -605,22 +619,29 @@ export async function handleOrderPlace(
     }
 
     let basePrice = Number(prod.price_bdt || 0);
+    let itemPromoStripped = false;
     if (item.promoPageId) {
       const pp = promoPageMap.get(item.promoPageId);
       if (!pp || String(pp.product_id) !== item.productId || pp.is_published !== true) {
-        return Response.json(
-          { error: 'Referenced promotional offer is no longer active.' },
-          { status: 400, headers: NO_STORE_HEADERS }
-        );
+        logWorkerEvent('info', 'checkout_stale_promo_page_ignored', {
+          ip,
+          productId: item.productId,
+          promoPageId: item.promoPageId,
+        });
+        item.promoPageId = undefined;
+        itemPromoStripped = true;
+        stalePromoPagesStripped.push(item.productId);
+      } else {
+        const offerPrice = Number(pp.offer_price_bdt || 0);
+        if (offerPrice > 0) basePrice = offerPrice;
       }
-      const offerPrice = Number(pp.offer_price_bdt || 0);
-      if (offerPrice > 0) basePrice = offerPrice;
     }
 
     const delta = Number(matchedVariant.priceDeltaBDT || 0);
     const authoritativeUnitPrice = Math.max(1, Math.round(basePrice + delta));
 
     if (
+      !itemPromoStripped &&
       item.clientUnitPriceBDT !== undefined &&
       Math.abs(item.clientUnitPriceBDT - authoritativeUnitPrice) > 1
     ) {
@@ -636,28 +657,57 @@ export async function handleOrderPlace(
       );
     }
 
+    if (
+      itemPromoStripped &&
+      item.clientUnitPriceBDT !== undefined &&
+      Math.abs(item.clientUnitPriceBDT - authoritativeUnitPrice) > 1
+    ) {
+      pricingUpdatedNotice =
+        'One or more expired campaign offers were removed and updated to regular catalog pricing.';
+    }
+
     authoritativeSubtotal += authoritativeUnitPrice * item.quantity;
+    discountItems.push({
+      productId: item.productId,
+      categoryId,
+      subcategoryId: typeof prod.subcategory_id === 'string' ? prod.subcategory_id : null,
+      unitPriceBDT: authoritativeUnitPrice,
+      quantity: item.quantity,
+      isOfferItem: Boolean(item.promoPageId || prod.in_offer_page === true),
+    });
   }
 
-  let authoritativeDiscount = 0;
+  let matchedPromoRecord: PromoCode | null = null;
   if (cleanPromoCode) {
-    const promoEval = evaluatePromoCode(
-      dbPromoRows[0] ? mapSupabasePromoRow(dbPromoRows[0]) : null,
-      authoritativeSubtotal
-    );
+    matchedPromoRecord = dbPromoRows[0] ? mapSupabasePromoRow(dbPromoRows[0]) : null;
+    const promoEval = evaluatePromoCode(matchedPromoRecord, authoritativeSubtotal);
     if (!promoEval.valid) {
       return Response.json(
         { error: promoEval.messageEn },
         { status: 400, headers: NO_STORE_HEADERS }
       );
     }
-    authoritativeDiscount = promoEval.discountBDT;
   }
 
   const cmsVal = ((dbSettings?.value as Record<string, unknown> | undefined)?.cms || {}) as Record<
     string,
     unknown
   >;
+  const discountSettings =
+    cmsVal.discountSettings && typeof cmsVal.discountSettings === 'object'
+      ? (cmsVal.discountSettings as DiscountSettings)
+      : null;
+  const activeLoyaltyPercent = Math.max(
+    0,
+    Math.min(100, Number(dbCustomerRow?.active_loyalty_discount_percent ?? 0))
+  );
+  const discountBreakdown = computeOrderDiscounts({
+    items: discountItems,
+    discountSettings,
+    promo: matchedPromoRecord,
+    loyaltyDiscountPercent: activeLoyaltyPercent,
+  });
+  const authoritativeDiscount = discountBreakdown.totalDiscountBDT;
   const cmsPaymentValidation = validatePaymentSubmission({
     paymentMethod,
     paymentReference: body.paymentReference,
@@ -690,10 +740,11 @@ export async function handleOrderPlace(
     Math.max(0, authoritativeSubtotal - authoritativeDiscount) + authoritativeDeliveryFee;
 
   if (
-    (typeof body.subtotalBDT === 'number' && Math.abs(body.subtotalBDT - authoritativeSubtotal) > 1) ||
-    (typeof body.deliveryFeeBDT === 'number' &&
-      Math.abs(body.deliveryFeeBDT - authoritativeDeliveryFee) > 1) ||
-    (typeof body.totalBDT === 'number' && Math.abs(body.totalBDT - authoritativeTotal) > 1)
+    stalePromoPagesStripped.length === 0 &&
+    ((typeof body.subtotalBDT === 'number' && Math.abs(body.subtotalBDT - authoritativeSubtotal) > 1) ||
+      (typeof body.deliveryFeeBDT === 'number' &&
+        Math.abs(body.deliveryFeeBDT - authoritativeDeliveryFee) > 1) ||
+      (typeof body.totalBDT === 'number' && Math.abs(body.totalBDT - authoritativeTotal) > 1))
   ) {
     logWorkerEvent('warn', 'checkout_totals_tamper_rejected', {
       ip,
@@ -762,6 +813,21 @@ export async function handleOrderPlace(
   const placedOrder = rpcRes.data as unknown as Order;
   if (!placedOrder.invoiceNumber && placedOrder.orderNumber) {
     placedOrder.invoiceNumber = `INV-${placedOrder.orderNumber}`;
+  }
+  if (placedOrder.categoryDiscountBDT === undefined) {
+    placedOrder.categoryDiscountBDT = discountBreakdown.categoryDiscountBDT;
+  }
+  if (placedOrder.promoDiscountBDT === undefined) {
+    placedOrder.promoDiscountBDT = discountBreakdown.promoDiscountBDT;
+  }
+  if (placedOrder.loyaltyDiscountBDT === undefined) {
+    placedOrder.loyaltyDiscountBDT = discountBreakdown.loyaltyDiscountBDT;
+  }
+  if (placedOrder.loyaltyDiscountPercent === undefined && discountBreakdown.loyaltyDiscountPercent > 0) {
+    placedOrder.loyaltyDiscountPercent = discountBreakdown.loyaltyDiscountPercent;
+  }
+  if (placedOrder.discountCapApplied === undefined) {
+    placedOrder.discountCapApplied = discountBreakdown.discountCapApplied;
   }
 
   let paymentProofWarning: string | undefined;
@@ -850,6 +916,8 @@ export async function handleOrderPlace(
         gatewayUrl: sessionRes.gatewayUrl,
         paymentGateway: sessionRes.paymentGateway || 'sslcommerz',
         tranId: sessionRes.tranId,
+        ...(pricingUpdatedNotice ? { pricingUpdatedNotice } : {}),
+        ...(stalePromoPagesStripped.length > 0 ? { stalePromoPagesStripped } : {}),
       },
       { status: rpcRes.data.duplicate ? 200 : 201, headers: NO_STORE_HEADERS }
     );
@@ -860,6 +928,8 @@ export async function handleOrderPlace(
       ok: true,
       order: placedOrder,
       ...(paymentProofWarning ? { paymentProofWarning } : {}),
+      ...(pricingUpdatedNotice ? { pricingUpdatedNotice } : {}),
+      ...(stalePromoPagesStripped.length > 0 ? { stalePromoPagesStripped } : {}),
     },
     { status: rpcRes.data.duplicate ? 200 : 201, headers: NO_STORE_HEADERS }
   );

@@ -9,9 +9,34 @@ import {
   buildPublicAiSummary,
   normalizeOpenAiEndpoint,
   validateAiEndpointUrl,
+  validateWorkersAiModelId,
 } from './aiProvider';
-import { detectFontSignature } from './mediaPipeline';
-import { dispatchSmsAlert, dispatchTelegramAlert, dispatchWhatsAppAlert } from './notificationService';
+import {
+  detectFontSignature,
+  detectImageSignatureAndDimensions,
+  detectVideoSignature,
+} from './mediaPipeline';
+import {
+  dispatchSmsAlert,
+  dispatchTelegramAlert,
+  dispatchWhatsAppAlert,
+  fetchWithBoundedRetry,
+} from './notificationService';
+import {
+  buildStorefrontCacheUrl,
+  computeWeakStorefrontEtag,
+  matchesIfNoneMatch,
+} from './cacheHelper';
+import { sanitizeCmsSocialLinks } from './adminApi';
+import {
+  handleWorkerRequest,
+  resolveSlowLatencyThresholdMs,
+  shouldSkipDbConfigResolve,
+} from './index';
+import {
+  resetAdminAuthCacheForTests,
+  resolveCachedAdminAuth,
+} from './supabaseAuth';
 
 test('T02: toReadableErrorMessage recursively unwraps nested JSON and object errors without React #31', () => {
   const nested = JSON.stringify({
@@ -171,23 +196,24 @@ test('T12: AdminPortal matches exact AppX v2.0 13-tab order, headings, *Super Ad
     "'cms'",
     "'catalog'",
     "'promo'",
+    "'clients'",
     "'payments'",
     "'tracking'",
     "'seo'",
     "'admins'",
     "'ai'",
-    "'clients'",
     "'logs'",
   ];
   const tabsBlockStart = adminSrc.indexOf('const tabs:');
   const tabsBlockEnd = adminSrc.indexOf('const visibleTabs =', tabsBlockStart);
   assert.ok(tabsBlockStart > -1 && tabsBlockEnd > tabsBlockStart);
   const tabsBlock = adminSrc.slice(tabsBlockStart, tabsBlockEnd);
+  assert.ok(!/\bnum\s*:/.test(tabsBlock), 'Admin tab definitions must not contain 01-13 num prefixes');
 
   let lastIdx = -1;
   for (const idToken of expectedOrder) {
     const pos = tabsBlock.indexOf(`id: ${idToken}`);
-    assert.ok(pos > lastIdx, `Expected tab ${idToken} in exact AppX v2.0 order`);
+    assert.ok(pos > lastIdx, `Expected tab ${idToken} in exact Phase 4 13-tab order`);
     lastIdx = pos;
   }
 
@@ -198,12 +224,12 @@ test('T12: AdminPortal matches exact AppX v2.0 13-tab order, headings, *Super Ad
     'Site, Logo & CMS',
     'Categories & Products',
     'Promo Codes & Funnels',
+    'Clients & Purchase History',
     'Payment Config',
     'Tracking, GA4 & CAPI',
     'SEO & Search Console',
     'Admin Roles & RBAC',
     'AI & Agents',
-    'Clients & Purchase History',
     'System Logs & Traffic',
   ]) {
     assert.ok(tabsBlock.includes(label), `Expected exact tab heading "${label}"`);
@@ -214,8 +240,8 @@ test('T12: AdminPortal matches exact AppX v2.0 13-tab order, headings, *Super Ad
     assert.ok(adminSrc.includes(summaryLabel), `Expected Daily Summary label "${summaryLabel}"`);
   }
   assert.ok(adminSrc.includes('subDhakaDeliveryFee'), 'Expected Sub-Dhaka fee editor in Tab 04');
-  assert.ok(adminSrc.includes('01 Global') && adminSrc.includes('07 Typography & Fonts'));
-  assert.ok(adminSrc.includes('01 · Main Category Box') && adminSrc.includes('03 · Scoped Product Editor'));
+  assert.ok(adminSrc.includes("'Global'") && adminSrc.includes("'Typography & Fonts'"));
+  assert.ok(adminSrc.includes('Main Category Box') && adminSrc.includes('Scoped Product Editor'));
   assert.ok(adminSrc.includes('Compare Price / Regular (Optional)'));
   assert.ok(adminSrc.includes('Cascade Permanent Delete'));
   assert.ok(!adminSrc.includes('window.confirm('));
@@ -342,9 +368,9 @@ test('T18: Review tab has 5 exact operator actions, Hero supports static/slidesh
   assert.ok(heroPanel.includes('heroShowLogoBadge') && heroPanel.includes('glow_blur'));
 
   const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminPortal.tsx'), 'utf8');
-  assert.ok(adminSrc.includes('All (01–07)'));
+  assert.ok(adminSrc.includes('All Sections'));
   assert.ok(adminSrc.includes('sticky top-[72px] z-20'));
-  assert.ok(adminSrc.includes('3A · Vision') && adminSrc.includes('3B · Group Photo') && adminSrc.includes('3C · Showroom'));
+  assert.ok(adminSrc.includes('Vision &amp; Passion') && adminSrc.includes('Group Photo Gallery') && adminSrc.includes('Showroom Left &amp; Right'));
   assert.ok(adminSrc.includes('Delete Subcategory & All'));
 });
 
@@ -364,8 +390,8 @@ test('T19: Workers AI binding, /api/health workersAiBinding, 3-slot failover, <1
     normalizeAiConfigSlots,
   } = await import('./aiProvider');
 
-  assert.equal(DEFAULT_WORKERS_AI_PRIMARY_MODEL, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
-  assert.equal(DEFAULT_WORKERS_AI_FALLBACK_MODEL, '@cf/meta/llama-3.1-8b-instruct-fast');
+  assert.equal(DEFAULT_WORKERS_AI_PRIMARY_MODEL, '@cf/meta/llama-3.1-8b-instruct-fast');
+  assert.equal(DEFAULT_WORKERS_AI_FALLBACK_MODEL, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
   assert.ok(GEMINI_CASCADE_MODELS.includes('gemini-3.5-flash-lite'));
   assert.ok(GEMINI_CASCADE_MODELS.includes('gemini-helium'));
 
@@ -373,7 +399,8 @@ test('T19: Workers AI binding, /api/health workersAiBinding, 3-slot failover, <1
   const slots = normalizeAiConfigSlots(preset, {});
   assert.equal(slots.length, 3);
   assert.equal(slots[0].provider, 'workers_ai');
-  assert.equal(slots[1].provider, 'gemini');
+  assert.equal(slots[1].provider, 'workers_ai');
+  assert.equal(slots[2].provider, 'gemini');
 
   // Verify Workers AI skips immediately (<100ms, marked skipped) when hasImage=true
   let workersAiCalled = false;
@@ -415,9 +442,10 @@ test('T19: Workers AI binding, /api/health workersAiBinding, 3-slot failover, <1
   assert.ok(aiCard.includes('Failover 1') && aiCard.includes('Failover 2'));
 });
 
-test('T20: Agent A supports 12 commands, high-risk guard, fuzzy/Bangla resolver, pronoun fallback, and atomic order RPC', async () => {
+test('T20: Agent A supports 13 commands (incl. prepare_product_draft), high-risk guard, fuzzy/Bangla resolver, pronoun fallback, and atomic order RPC', async () => {
   const { ALLOWED_AGENT_COMMANDS, HIGH_RISK_AGENT_TOOLS, resolveFuzzyProductTarget } = await import('./agentA');
-  assert.equal(ALLOWED_AGENT_COMMANDS.size, 12);
+  assert.equal(ALLOWED_AGENT_COMMANDS.size, 13);
+  assert.ok(ALLOWED_AGENT_COMMANDS.has('prepare_product_draft'));
   assert.ok(ALLOWED_AGENT_COMMANDS.has('update_order_status'));
   assert.ok(ALLOWED_AGENT_COMMANDS.has('store_analytics_summary'));
   assert.ok(HIGH_RISK_AGENT_TOOLS.has('delete_product'));
@@ -482,7 +510,8 @@ test('T22: AdminAgentSection exposes order_management toggle, persisted chat mem
     'utf8'
   );
   assert.ok(sectionSrc.includes("key: 'order_management'"));
-  assert.ok(sectionSrc.includes('dp_agent_a_chat_v1'));
+  assert.ok(sectionSrc.includes('dpfashion_agent_a_memory_v2'));
+  assert.ok(sectionSrc.includes('dpfashion_agent_b_memory_v1'));
   assert.ok(sectionSrc.includes('New Chat / Reset Memory'));
   assert.ok(sectionSrc.includes('lastAffectedProductId'));
   assert.ok(sectionSrc.includes('compressVisionImageToWebp768'));
@@ -509,7 +538,7 @@ test('T25: Dual-pipeline AI separation excludes workers_ai on Store Manager, enf
     resetAiCircuitBreakers,
   } = await import('./aiProvider');
 
-  assert.equal(AI_BUDGET_MS_CUSTOMER_SERVICE, 12_000);
+  assert.equal(AI_BUDGET_MS_CUSTOMER_SERVICE, 22_000);
   assert.equal(AI_BUDGET_MS_STORE_MANAGER, 22_000);
   assert.equal(isProviderAllowedForTarget('workers_ai', 'customer_service'), true);
   assert.equal(isProviderAllowedForTarget('workers_ai', 'store_manager'), false);
@@ -878,3 +907,648 @@ test('Post-audit invariants: single-underscore product_stock IDs, valid onConfli
   assert.ok(agentBSrc.includes('nowMs > expMs'));
   assert.ok(agentBSrc.includes('usageLimit > 0 && usedCount >= usageLimit'));
 });
+
+test('Phase 1 DB & Migrations: 20 canonical tables, v_admin_directory, 24 migrations, Migrations 021–024 contracts, zero other brands in 021–024, private-by-default bucket creation', () => {
+  const migrationsDir = path.join(process.cwd(), 'supabase', 'migrations');
+  const files = fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
+  assert.equal(files.length, 24, 'Expected 24 SQL migrations (001–024)');
+
+  const allSql = files
+    .map((f) => fs.readFileSync(path.join(migrationsDir, f), 'utf8'))
+    .join('\n');
+
+  const expectedTables = [
+    'categories',
+    'products',
+    'product_stock',
+    'media_assets',
+    'promo_codes',
+    'promo_pages',
+    'site_settings',
+    'orders',
+    'order_tracking',
+    'payment_transactions',
+    'customers',
+    'wishlists',
+    'support_tickets',
+    'customer_risk_flags',
+    'admins',
+    'client_access_control',
+    'site_analytics_events',
+    'email_logs',
+    'sms_logs',
+    'system_logs',
+  ];
+
+  const createdTables = new Set<string>();
+  for (const match of allSql.matchAll(/create\s+table\s+if\s+not\s+exists\s+public\.([a-z0-9_]+)/gi)) {
+    createdTables.add(match[1].toLowerCase());
+  }
+  assert.equal(createdTables.size, 20, `Expected exactly 20 canonical public tables, got ${createdTables.size}`);
+  for (const tbl of expectedTables) {
+    assert.ok(createdTables.has(tbl), `Missing canonical table public.${tbl}`);
+    assert.ok(!/_\d+$/.test(tbl), `Table name must not contain numeric suffix: ${tbl}`);
+  }
+  assert.ok(allSql.toLowerCase().includes('public.v_admin_directory'));
+  assert.ok(!/\bvalid_until\b/i.test(allSql), 'promo_codes must use starts_at/expires_at, never valid_until');
+
+  // Migration 021
+  const m021 = fs.readFileSync(
+    path.join(migrationsDir, '20261227010000_order_status_counts.sql'),
+    'utf8'
+  );
+  assert.ok(m021.includes('idx_orders_status_created_at'));
+  assert.ok(m021.includes('public.get_order_status_counts()'));
+  assert.ok(m021.includes('group by status'));
+  assert.ok(m021.includes('from public, anon, authenticated;'));
+  assert.ok(m021.includes('to service_role;'));
+  assert.ok(!/\b(appx|brandx|fuglu)\b/i.test(m021), 'Migration 021 must not mention other brand names');
+
+  // Migration 022
+  const m022 = fs.readFileSync(
+    path.join(migrationsDir, '20261227020000_post_delivery_settlement_and_returns.sql'),
+    'utf8'
+  );
+  for (const token of [
+    'delivered_at timestamptz',
+    'settled_at timestamptz',
+    'returned_at timestamptz',
+    'archived_at timestamptz',
+    'stock_restored_at timestamptz',
+    'orders_status_check',
+    "'returned_to_sender'",
+    "'settled'",
+    'idx_orders_settled_at',
+    'idx_orders_returned_at',
+    'idx_orders_active_queue',
+    'return_count integer not null default 0',
+    'last_return_at timestamptz',
+    'account_id text',
+    'public.record_customer_return_risk(',
+    'public.get_daily_settlement_summary(',
+    'public.update_order_status_atomic(',
+    'public.get_admin_order_analytics(',
+    'folder text not null default',
+    'alt_text text not null default',
+    'gateway_response_json jsonb',
+    'refund_ref_id text',
+    'amount_mismatch',
+    'currency_mismatch',
+    'stock_restored_at is null',
+    "when public.customer_risk_flags.flag in ('red', 'green') then public.customer_risk_flags.flag",
+    "notify pgrst, 'reload schema'",
+  ]) {
+    assert.ok(m022.includes(token), `Migration 022 missing required token: ${token}`);
+  }
+  assert.ok(!/\b(appx|brandx|fuglu)\b/i.test(m022), 'Migration 022 must not mention other brand names');
+
+  // Migration 023
+  const m023 = fs.readFileSync(
+    path.join(migrationsDir, '20261230010000_offers_discounts_and_strict_accounting.sql'),
+    'utf8'
+  );
+  for (const token of [
+    'in_offer_page boolean not null default false',
+    'idx_products_in_offer_page',
+    'category_discount_bdt numeric(12, 2) not null default 0',
+    'promo_discount_bdt numeric(12, 2) not null default 0',
+    'discount_cap_applied boolean not null default false',
+    'public.save_product_atomic(',
+    'public.place_order_atomic(',
+    'discountSettings',
+    'stackingMode',
+    "'stack_all'",
+    "'best_only'",
+    "'promo_only'",
+    "'category_only'",
+    'maxTotalDiscountBDT',
+    "('n/a', 'na', 'none')",
+    "status = 'settled' or (status = 'delivered' and payment_verification_status = 'verified')",
+    "notify pgrst, 'reload schema'",
+  ]) {
+    assert.ok(m023.includes(token), `Migration 023 missing required token: ${token}`);
+  }
+  assert.ok(!/\b(appx|brandx|fuglu)\b/i.test(m023), 'Migration 023 must not mention other brand names');
+
+  // Migration 024
+  const m024 = fs.readFileSync(
+    path.join(migrationsDir, '20261230020000_loyalty_redeem_and_cycle_reset.sql'),
+    'utf8'
+  );
+  for (const token of [
+    'loyalty_reset_at timestamptz',
+    'active_loyalty_discount_percent integer not null default 0',
+    'active_loyalty_tier_name text',
+    'loyalty_redeemed_at timestamptz',
+    'loyalty_discount_bdt numeric(12, 2) not null default 0',
+    'loyalty_discount_percent integer not null default 0',
+    'public.place_order_atomic(',
+    'from public.customers',
+    'for update',
+    'active_loyalty_discount_percent = 0',
+    'loyalty_redeemed_at = v_created_at',
+    "notify pgrst, 'reload schema'",
+  ]) {
+    assert.ok(m024.includes(token), `Migration 024 missing required token: ${token}`);
+  }
+  assert.ok(!/\b(appx|brandx|fuglu)\b/i.test(m024), 'Migration 024 must not mention other brand names');
+
+  // Ensure zero stray valid_until across workers/ and src/
+  const mediaSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'mediaPipeline.ts'), 'utf8');
+  assert.ok(
+    /async function ensureStorageBucketExists\(\s*bucketId:\s*string,\s*env:\s*WorkerEnv,\s*isPublic\s*=\s*false\s*\)/m.test(
+      mediaSrc
+    ),
+    'ensureStorageBucketExists must default isPublic = false'
+  );
+  assert.ok(mediaSrc.includes("ensureStorageBucketExists('fuglu-media', env, true)"));
+  assert.ok(mediaSrc.includes('ensureStorageBucketExists(PAYMENT_PROOF_BUCKET, params.env, false)'));
+});
+
+test('Phase 2: shouldSkipDbConfigResolve exact list and resolveSlowLatencyThresholdMs exact thresholds', () => {
+  // Exact skip list
+  assert.equal(shouldSkipDbConfigResolve('OPTIONS', '/api/orders/place'), true);
+  assert.equal(shouldSkipDbConfigResolve('GET', '/robots.txt'), true);
+  assert.equal(shouldSkipDbConfigResolve('GET', '/api/storefront'), true);
+  assert.equal(shouldSkipDbConfigResolve('POST', '/api/agent-b'), true);
+  assert.equal(shouldSkipDbConfigResolve('POST', '/api/analytics/track'), true);
+  assert.equal(shouldSkipDbConfigResolve('POST', '/api/telemetry/client-error'), true);
+  assert.equal(shouldSkipDbConfigResolve('GET', '/api/admin/verify'), true);
+  for (const p of [
+    '/api/admin/orders',
+    '/api/admin/customers',
+    '/api/admin/tickets',
+    '/api/admin/analytics-report',
+    '/api/analytics/summary',
+    '/api/admin/email-logs',
+    '/api/admin/sms-logs',
+    '/api/admin/system-logs',
+  ]) {
+    assert.equal(shouldSkipDbConfigResolve('GET', p), true, `Expected skip for GET ${p}`);
+    assert.equal(shouldSkipDbConfigResolve('POST', p), false, `Expected DB config resolve for POST ${p}`);
+  }
+  assert.equal(shouldSkipDbConfigResolve('GET', '/assets/app.js'), true);
+  assert.equal(shouldSkipDbConfigResolve('GET', '/fonts/brand.woff2'), true);
+  assert.equal(shouldSkipDbConfigResolve('POST', '/api/orders/place'), false);
+  assert.equal(shouldSkipDbConfigResolve('POST', '/api/admin/cms'), false);
+
+  // Exact latency thresholds
+  assert.equal(resolveSlowLatencyThresholdMs('/api/agent-b', 'POST', 200), 6000);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/agent-b', 'POST', 500), 2500);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/agent-a', 'POST', 200), 8500);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/agent-a', 'POST', 500), 2500);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/tracking/meta-capi', 'POST', 200), 5000);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/admin/media/upload', 'POST', 200), 4000);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/admin/products', 'POST', 201), 4000);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/admin/products/prod-1', 'POST', 200), 4000);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/orders/place', 'POST', 201), 4000);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/storefront', 'GET', 200), 2500);
+  assert.equal(resolveSlowLatencyThresholdMs('/api/admin/orders', 'GET', 200), 2500);
+});
+
+test('Phase 2: resolveCachedAdminAuth returns 401 on missing bearer and caches verified lookups for 30s (never mock tokens)', async () => {
+  resetAdminAuthCacheForTests();
+  const missingReq = new Request('https://example.com/api/admin/verify');
+  const missingRes = await resolveCachedAdminAuth(missingReq, {});
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.httpStatus, 401);
+
+  const originalFetch = globalThis.fetch;
+  let adminRestCalls = 0;
+  let authUserCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/auth/v1/user')) {
+      authUserCalls += 1;
+      return Response.json({
+        id: 'uid-phase2-admin',
+        email: 'admin@dpfashion.example',
+        email_confirmed_at: '2026-01-01T00:00:00Z',
+        user_metadata: { full_name: 'DP Admin' },
+      });
+    }
+    if (url.includes('/rest/v1/admins')) {
+      adminRestCalls += 1;
+      return Response.json([{ uid: 'uid-phase2-admin', email: 'admin@dpfashion.example', role: 'super_admin' }]);
+    }
+    return Response.json({}, { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const env = {
+      SUPABASE_URL: 'https://your-project-ref.supabase.co',
+      SUPABASE_ANON_KEY: 'anon-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+      ENVIRONMENT: 'production',
+      ENABLE_MOCK_FALLBACK: 'false',
+    };
+    const mkReq = () =>
+      new Request('https://example.com/api/admin/verify', {
+        headers: { Authorization: 'Bearer real-jwt-phase2-token' },
+      });
+
+    const first = await resolveCachedAdminAuth(mkReq(), env);
+    assert.equal(first.ok, true);
+    assert.equal(first.role, 'super_admin');
+    assert.equal(authUserCalls, 1);
+    assert.equal(adminRestCalls, 1);
+
+    const second = await resolveCachedAdminAuth(mkReq(), env);
+    assert.equal(second.ok, true);
+    assert.equal(second.role, 'super_admin');
+    assert.equal(authUserCalls, 1, 'Expected isolate cache hit without re-verifying JWT');
+    assert.equal(adminRestCalls, 1, 'Expected isolate cache hit without re-querying admins');
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetAdminAuthCacheForTests();
+  }
+});
+
+test('Phase 2: revision-scoped storefront cache URL, weak ETag ignores cachedAt, and If-None-Match matcher', () => {
+  const revUrlA = buildStorefrontCacheUrl('1-100');
+  const revUrlB = buildStorefrontCacheUrl('2-200');
+  assert.ok(revUrlA.includes('?rev=1-100'));
+  assert.notEqual(revUrlA, revUrlB);
+
+  const etag1 = computeWeakStorefrontEtag({ configured: true, categories: [{ id: 'c1' }], cachedAt: '2026-01-01T00:00:00Z' });
+  const etag2 = computeWeakStorefrontEtag({ configured: true, categories: [{ id: 'c1' }], cachedAt: '2026-12-31T23:59:59Z' });
+  assert.ok(etag1.startsWith('W/"sf-'));
+  assert.equal(etag1, etag2, 'Weak ETag must exclude cachedAt');
+  assert.equal(matchesIfNoneMatch(etag1, etag2), true);
+  assert.equal(matchesIfNoneMatch('*', etag1), true);
+  assert.equal(matchesIfNoneMatch('"other", ' + etag1, etag1), true);
+  assert.equal(matchesIfNoneMatch('W/"sf-mismatch"', etag1), false);
+});
+
+test('Phase 2: privacy guards (.assetsignore, Worker 404 on /docs/* and /assets/aistudio/*, microphone=(self), clean .env.example)', async () => {
+  const assetsIgnore = fs.readFileSync(path.join(process.cwd(), 'public', '.assetsignore'), 'utf8');
+  assert.ok(assetsIgnore.includes('assets/aistudio/'));
+  assert.ok(assetsIgnore.includes('docs/'));
+
+  const headersFile = fs.readFileSync(path.join(process.cwd(), 'public', '_headers'), 'utf8');
+  assert.ok(headersFile.includes('Permissions-Policy: camera=(), microphone=(self), geolocation=()'));
+
+  const workerSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'index.ts'), 'utf8');
+  assert.ok(workerSrc.includes("camera=(), microphone=(self), geolocation=()"));
+
+  const envExample = fs.readFileSync(path.join(process.cwd(), '.env.example'), 'utf8');
+  assert.ok(!envExample.includes('tyeebvrgypbjcuivyezz'), '.env.example must not contain concrete project refs');
+  assert.ok(envExample.includes('your-project-ref'));
+
+  for (const blockedPath of ['/docs', '/docs/internal.md', '/assets/aistudio/manual.pdf']) {
+    const res = await handleWorkerRequest(
+      new Request(`https://dpfashion.example${blockedPath}`),
+      {
+        ASSETS: {
+          fetch: async () => new Response('should never serve', { status: 200 }),
+        },
+      }
+    );
+    assert.equal(res.status, 404, `Expected 404 for ${blockedPath}`);
+    assert.ok((res.headers.get('Cache-Control') || '').includes('no-store'));
+  }
+});
+
+test('Phase 2: SSRF hex IPv4-mapped IPv6 & CGNAT blocking, model ID validation, sanitizeCmsSocialLinks, and crypto order numbers', () => {
+  assert.equal(validateAiEndpointUrl('https://[::ffff:7f00:1]/v1/chat').ok, false);
+  assert.equal(validateAiEndpointUrl('https://[::ffff:169.254.169.254]/v1/chat').ok, false);
+  assert.equal(validateAiEndpointUrl('https://100.64.0.1/v1/chat').ok, false);
+  assert.equal(validateAiEndpointUrl('https://[::]/v1/chat').ok, false);
+  assert.equal(validateAiEndpointUrl('https://api.example.com/v1/chat').ok, true);
+
+  assert.equal(validateWorkersAiModelId('@cf/meta/llama-3.3-70b-instruct-fp8-fast'), true);
+  assert.equal(validateWorkersAiModelId('../secret/model'), false);
+  assert.equal(validateWorkersAiModelId('@cf/meta/bad model?x=1'), false);
+
+  const sanitized = sanitizeCmsSocialLinks({
+    facebookUrl: 'javascript:alert(1)',
+    instagramUrl: 'https://instagram.com/dpfashion',
+    tiktokUrl: 'data:text/html,<script>alert(1)</script>',
+    whatsappNumber: '+8801700000000',
+    messengerUsername: 'dp.fashion',
+  });
+  assert.equal(sanitized.facebookUrl, '');
+  assert.equal(sanitized.tiktokUrl, '');
+  assert.equal(sanitized.instagramUrl, 'https://instagram.com/dpfashion');
+  assert.equal(sanitized.whatsappNumber, '+8801700000000');
+
+  const ordersApiSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'ordersApi.ts'), 'utf8');
+  assert.ok(ordersApiSrc.includes('crypto.getRandomValues'));
+  assert.ok(ordersApiSrc.includes('checkout_stale_promo_page_ignored'));
+  assert.ok(ordersApiSrc.includes('await purgeStorefrontCaches(ctx)'));
+});
+
+test('Phase 2: mediaPipeline magic-byte detection covers AVIF, GIF, WebM, and MP4 plus site/fonts allowlist', () => {
+  const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0]);
+  assert.equal(detectImageSignatureAndDimensions(gifBytes)?.mimeType, 'image/gif');
+
+  const avifBytes = new Uint8Array([
+    0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66,
+  ]);
+  assert.equal(detectImageSignatureAndDimensions(avifBytes)?.mimeType, 'image/avif');
+  assert.equal(detectVideoSignature(avifBytes), null, 'AVIF must not be misclassified as MP4 video');
+
+  const webmBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x00, 0x00, 0x00]);
+  assert.equal(detectVideoSignature(webmBytes)?.mimeType, 'video/webm');
+
+  const mp4Bytes = new Uint8Array([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d,
+  ]);
+  assert.equal(detectVideoSignature(mp4Bytes)?.mimeType, 'video/mp4');
+
+  const mediaSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'mediaPipeline.ts'), 'utf8');
+  assert.ok(mediaSrc.includes("'site'") && mediaSrc.includes("'fonts'"));
+});
+
+test('Phase 2: fetchWithBoundedRetry retries 429/5xx up to maxRetries = 2 and notificationService emits order_alert.outbox_failed', async () => {
+  const originalFetch = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = (async () => {
+    attempts += 1;
+    if (attempts < 3) {
+      return new Response('busy', { status: 429 });
+    }
+    return new Response('ok', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const res = await fetchWithBoundedRetry('https://example.com/hook', { method: 'POST' }, {
+      timeoutMs: 2000,
+      maxRetries: 2,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(attempts, 3, 'Expected initial attempt + 2 retries');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const notifSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'notificationService.ts'), 'utf8');
+  assert.ok(notifSrc.includes('order_alert.outbox_failed'));
+  assert.ok(notifSrc.includes('options?.maxRetries ?? 2'));
+});
+
+test('Phase 2: promo-pages exact allowlist, 42804 fallback, ?cascade=true category delete, and GET/POST /api/admin/risk-flags', () => {
+  const adminSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'adminApi.ts'), 'utf8');
+  assert.ok(adminSrc.includes("pathname === '/api/admin/promo-pages'"));
+  assert.ok(adminSrc.includes("pathname.startsWith('/api/admin/promo-pages/')"));
+  assert.ok(adminSrc.includes('42804'));
+  assert.ok(adminSrc.includes("searchParams.get('cascade') === 'true'"));
+  assert.ok(adminSrc.includes("pathname === '/api/admin/risk-flags'"));
+  assert.ok(adminSrc.includes('return_count'));
+  assert.ok(adminSrc.includes('last_return_at'));
+  assert.ok(adminSrc.includes('account_id'));
+});
+
+test('Phase 2: client auth-speed & storefront promo wipe contracts in supabaseService, App, and AdminPortal', () => {
+  const supaSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'supabaseService.ts'), 'utf8');
+  assert.ok(supaSrc.includes('AbortSignal.timeout(4500)'));
+  assert.ok(supaSrc.includes('checkedAdminSeedUids'));
+  assert.ok(supaSrc.includes("{ cache: 'no-store' }"));
+  assert.ok(!supaSrc.includes('if (payload.promoPages.length > 0)'));
+  assert.ok(
+    supaSrc.indexOf('fetchAdminRowsViaRest(') < supaSrc.indexOf("from('admins')"),
+    'checkAdminAccessDetailed must run direct REST /rest/v1/admins BEFORE supabase.from("admins")'
+  );
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('activeSyncKeyRef'));
+  assert.ok(appSrc.includes('lastVerifiedAdminUidRef'));
+  assert.ok(appSrc.includes("event === 'TOKEN_REFRESHED'"));
+  assert.ok(appSrc.includes('verifiedRole={verifiedAdminRole}'));
+  assert.ok(appSrc.includes('onAdminSignedIn='));
+
+  const portalSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminPortal.tsx'), 'utf8');
+  assert.ok(portalSrc.includes('verifiedRole'));
+  assert.ok(portalSrc.includes('Promise.resolve(verifiedRole)'));
+  assert.ok(portalSrc.includes('animate-spin'));
+});
+
+test('Phase 3: StorefrontProductCard fixed geometry and unified grid usage', () => {
+  const cardSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'StorefrontProductCard.tsx'),
+    'utf8'
+  );
+  assert.ok(cardSrc.includes('aspect-[3/4]'));
+  assert.ok(cardSrc.includes('object-top'));
+  assert.ok(cardSrc.includes('w-8 h-8 sm:w-9 sm:h-9 rounded-full'));
+  assert.ok(cardSrc.includes('h-4 flex items-center justify-between gap-2'));
+  assert.ok(cardSrc.includes('min-h-[2.25rem] sm:min-h-[3.05rem]'));
+  assert.ok(cardSrc.includes('hidden sm:block text-xs truncate h-4'));
+  assert.ok(cardSrc.includes('h-6 sm:h-7 flex items-center gap-1.5'));
+  assert.ok(cardSrc.includes('w-full h-9 sm:h-10 rounded-lg'));
+  assert.ok(cardSrc.includes('h-full flex flex-col justify-between'));
+
+  const wrapperSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'ProductCard.tsx'),
+    'utf8'
+  );
+  assert.ok(wrapperSrc.includes("from './StorefrontProductCard'"));
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf8');
+  assert.ok(!appSrc.includes('<ProductCard'), 'All grids in App.tsx must use StorefrontProductCard');
+  assert.ok(appSrc.includes('<StorefrontProductCard'));
+  assert.ok(!appSrc.includes('({filteredProducts.length})'), 'Shop heading must omit (count)');
+});
+
+test('Phase 3: zero sequential numbering prefixes in visible UI labels across src/', () => {
+  const filesToScan = [
+    'src/components/AdminPortal.tsx',
+    'src/components/admin/AdminAgentSection.tsx',
+    'src/components/admin/AdminPromoReelBuilder.tsx',
+    'src/components/CheckoutModal.tsx',
+    'src/App.tsx',
+  ];
+  const forbidden = [
+    /All \(01–07\)/,
+    /'01 Global'/,
+    /'02 Home'/,
+    /'03 About'/,
+    /'04 Contact/,
+    /'05 FAQ'/,
+    /'06 Layout/,
+    /'07 Typography/,
+    /0[1-7] · /,
+    /3[ABC] · /,
+    /sub\.level === 2 \?/,
+  ];
+  for (const rel of filesToScan) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    // Strip JSX/line comments so only visible code/copy is checked.
+    const stripped = src.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/^\s*\/\/.*$/gm, '');
+    for (const pattern of forbidden) {
+      assert.equal(pattern.test(stripped), false, `Found forbidden numbering ${pattern} in ${rel}`);
+    }
+  }
+});
+
+test('Phase 3: header, announcement bar, symmetrical FABs, mobile clearance, tables, and Hero Offer Badge', () => {
+  const headerSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HeaderNav.tsx'), 'utf8');
+  assert.ok(headerSrc.includes('whitespace-nowrap'));
+  assert.ok(headerSrc.includes('rounded-2xl sm:rounded-3xl'));
+  assert.ok(headerSrc.includes('h-14 md:h-16'));
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('pb-28 sm:pb-16'));
+  assert.ok(appSrc.includes("agentBEnabled && route !== 'admin'"));
+  assert.ok(appSrc.includes('h-11 px-4 rounded-full'));
+  assert.ok(appSrc.includes('storefrontRefreshTick'));
+  assert.ok(appSrc.includes('liveWithoutMock ? [] : DEFAULT_PRODUCTS'));
+  assert.ok(appSrc.includes('primaryCats.length === 1'));
+
+  const widgetSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AIConciergeWidget.tsx'), 'utf8');
+  assert.ok(widgetSrc.includes('h-11 px-4 rounded-full'));
+  assert.ok(widgetSrc.includes('formatBDT(prod.priceBDT, lang)'));
+
+  const heroSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'HeroMediaFrame.tsx'), 'utf8');
+  assert.ok(heroSrc.includes('max-w-[38%] max-h-[44%]'));
+
+  const tableFiles = [
+    'src/components/CheckoutModal.tsx',
+    'src/components/admin/AdminOrdersSection.tsx',
+    'src/components/admin/AdminAnalyticsSection.tsx',
+    'src/components/admin/AdminClientsSection.tsx',
+    'src/components/CommercialInvoiceCard.tsx',
+  ];
+  for (const rel of tableFiles) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.ok(src.includes('overflow-x-auto'), `${rel} must wrap table in overflow-x-auto`);
+    assert.ok(src.includes('tabular-nums'), `${rel} must use tabular-nums on numeric columns`);
+    assert.ok(src.includes('whitespace-nowrap'), `${rel} must use whitespace-nowrap`);
+  }
+});
+
+test('Phase 3: Bengali shaping, overscroll physics, GlobalErrorBanner, /about, /promo, Loyalty bar, and TikTok parity', () => {
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'index.css'), 'utf8');
+  assert.ok(cssSrc.includes('overscroll-behavior-y: none;'));
+  assert.ok(cssSrc.includes('html[lang="bn"] body,'));
+  assert.ok(cssSrc.includes('html[lang="bn"] h4,'));
+  assert.ok(cssSrc.includes('letter-spacing: 0 !important;'));
+  assert.ok(cssSrc.includes('line-height: 1.75;'));
+
+  const glowSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'OverscrollEdgeGlow.tsx'), 'utf8');
+  assert.ok(glowSrc.includes('prefers-reduced-motion'));
+  assert.ok(glowSrc.includes('var(--dp-accent)'));
+
+  const bannerSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'GlobalErrorBanner.tsx'), 'utf8');
+  assert.ok(bannerSrc.includes('z-[95]'));
+  assert.ok(bannerSrc.includes('resizeobserver loop'));
+  assert.ok(bannerSrc.includes('aborterror'));
+  assert.ok(bannerSrc.includes('the operation was aborted'));
+  assert.ok(bannerSrc.includes('websocket closed without opened'));
+  assert.ok(bannerSrc.includes('14000'));
+
+  const aboutSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AboutShowcasePage.tsx'), 'utf8');
+  assert.ok(aboutSrc.includes('ResilientPhoto'));
+  assert.ok(aboutSrc.includes('pb-28 sm:pb-16'));
+  assert.ok(aboutSrc.includes('tiktokUrl'));
+
+  const infoSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'InfoPages.tsx'), 'utf8');
+  assert.ok(infoSrc.includes('PromoCampaignCard'));
+  assert.ok(infoSrc.includes('onOpenPromoDetails'));
+  assert.ok(infoSrc.includes('tiktokUrl'));
+
+  const detailSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'ProductDetailModal.tsx'), 'utf8');
+  assert.ok(detailSrc.includes('promoOfferPriceBDT'));
+
+  const portalSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'CustomerPortal.tsx'), 'utf8');
+  assert.ok(portalSrc.includes('role="progressbar"'));
+
+  const footerSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'Footer.tsx'), 'utf8');
+  const conciergeSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AIConciergeWidget.tsx'), 'utf8');
+  const seoSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'seo.ts'), 'utf8');
+  const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminPortal.tsx'), 'utf8');
+  assert.ok(footerSrc.includes('tiktokUrl'));
+  assert.ok(conciergeSrc.includes('tiktokUrl'));
+  assert.ok(seoSrc.includes('tiktokUrl'));
+  assert.ok(adminSrc.includes('tiktokUrl'));
+});
+
+test('Phase 4: reusable AdminUploadThumb exists with safe URL guard and covers ALL 8 Admin photo upload controls', async () => {
+  const { isSafeMediaUrl } = await import('../src/components/admin/AdminUploadThumb');
+  assert.equal(isSafeMediaUrl('https://cdn.example.com/a.webp'), true);
+  assert.equal(isSafeMediaUrl('/assets/logo.png'), true);
+  assert.equal(isSafeMediaUrl('data:image/webp;base64,AAAA'), true);
+  assert.equal(isSafeMediaUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeMediaUrl('data:image/svg+xml;base64,AAAA'), false);
+  assert.equal(isSafeMediaUrl(''), false);
+
+  const thumbSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'admin', 'AdminUploadThumb.tsx'), 'utf8');
+  assert.ok(thumbSrc.includes('isSafeMediaUrl'));
+  assert.ok(thumbSrc.includes('onError'));
+  assert.ok(thumbSrc.includes('w-10 h-10') && thumbSrc.includes('w-9 h-9'));
+
+  const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminPortal.tsx'), 'utf8');
+  const colorMgrSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'admin', 'AdminColorPhotoManager.tsx'), 'utf8');
+  const heroSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'admin', 'AdminHeroCmsPanel.tsx'), 'utf8');
+  const promoSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'admin', 'AdminPromoSection.tsx'), 'utf8');
+  const agentSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'admin', 'AdminAgentSection.tsx'), 'utf8');
+
+  // 1. Brand Logo (contain), 2. Hero Image, 4. Product Image (via AdminColorPhotoManager), 6. Category/Subcategory Image
+  assert.ok(adminSrc.includes('url={cms.logoImageUrl}'));
+  assert.ok(adminSrc.includes('objectFit="contain"'));
+  assert.ok(adminSrc.includes('url={cms.heroImageUrl}'));
+  assert.ok(adminSrc.includes('<AdminColorPhotoManager'));
+  assert.ok(colorMgrSrc.includes('url={images[images.length - 1]'));
+  assert.ok(adminSrc.includes('url={editingCat ? editingCat.imageUrl : newCatImage}'));
+
+  // 3. Hero Slideshow, 7. Hero Offer Badge (contain)
+  assert.ok(heroSrc.includes('slides[slides.length - 1]?.imageUrl'));
+  assert.ok(heroSrc.includes('url={badge.imageUrl'));
+  assert.ok(heroSrc.includes('objectFit="contain"'));
+
+  // 5. Promo Hero Image (size="md")
+  assert.ok(promoSrc.includes('url={pp.heroImageUrl}'));
+  assert.ok(promoSrc.includes('size="md"'));
+
+  // 8. Store Manager Photo Draft
+  assert.ok(agentSrc.includes('url={draftImageBase64 || draftImageUrl}'));
+});
+
+test('Phase 4: floating toast z-[120], shell symmetry, lazy tabs, categoryFilter gating, Hidden badge & zero window.alert/confirm', () => {
+  const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'AdminPortal.tsx'), 'utf8');
+  const aiCardSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'admin', 'AdminAiProviderCard.tsx'), 'utf8');
+  const clientsSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'admin', 'AdminClientsSection.tsx'), 'utf8');
+  const reviewSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'admin', 'AdminReviewSection.tsx'), 'utf8');
+  const workerSrc = fs.readFileSync(path.join(process.cwd(), 'workers', 'index.ts'), 'utf8');
+
+  // Shell, toast, symmetry & zero native dialogs
+  assert.ok(adminSrc.includes('max-w-[1680px] mx-auto px-4 sm:px-6 py-6 space-y-6'));
+  assert.ok(adminSrc.includes('lg:grid-cols-[224px_1fr]'));
+  assert.ok(adminSrc.includes('sticky top-[72px] z-20'));
+  assert.ok(adminSrc.includes('z-[120]'));
+  assert.ok(adminSrc.includes('4500'));
+  assert.ok(adminSrc.includes('grid grid-cols-2 sm:flex'));
+  assert.ok(adminSrc.includes('loadedAdminTabsRef'));
+  assert.ok(adminSrc.includes('}, 250);'));
+  assert.ok(adminSrc.includes('Blank social URLs (including TikTok) stay hidden'));
+  assert.ok(adminSrc.includes("'Hidden'"));
+  assert.ok(adminSrc.includes('লুকানো'));
+  assert.ok(adminSrc.includes('onNotify={showNotice}'));
+  assert.ok(adminSrc.includes('onRestockProduct={'));
+  assert.ok(!adminSrc.includes('window.alert(') && !adminSrc.includes('window.confirm('));
+
+  // Password-popup-free API key input + mobile 2-col symmetry
+  assert.ok(aiCardSrc.includes('WebkitTextSecurity'));
+  assert.ok(aiCardSrc.includes('data-lpignore="true"'));
+  assert.ok(aiCardSrc.includes('data-1p-ignore="true"'));
+  assert.ok(aiCardSrc.includes('data-bwignore="true"'));
+  assert.ok(aiCardSrc.includes('data-form-type="other"'));
+  assert.ok(aiCardSrc.includes('grid grid-cols-2 sm:flex'));
+
+  // Clients Returns badge + Review Restock deep link
+  assert.ok(clientsSrc.includes('Returns: {unsuccessfulCount}'));
+  assert.ok(reviewSrc.includes('onRestockProduct'));
+
+  // Worker system-logs categoryFilter sub-query gating
+  assert.ok(workerSrc.includes('includeTraffic'));
+  assert.ok(workerSrc.includes('includeOrders'));
+  assert.ok(workerSrc.includes('includeComms'));
+
+  // React #310 hook discipline: no hook call after auth gate early return
+  const authGateMarker = adminSrc.indexOf('// ---------- ADMIN AUTH GATE ----------');
+  const authGateIdx = adminSrc.indexOf('if (!authUser || !isAdmin)', authGateMarker);
+  assert.ok(authGateMarker > 0 && authGateIdx > authGateMarker);
+  const afterAuthGate = adminSrc.slice(authGateIdx);
+  assert.ok(!/\buse(?:State|Effect|Memo|Callback|Ref)\s*\(/.test(afterAuthGate));
+});
+

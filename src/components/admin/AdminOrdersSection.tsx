@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Download, Eye, Mail, Printer, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { BadgeCheck, Download, Eye, Mail, Printer, RotateCcw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import {
+  ALLOWED_ORDER_TRANSITIONS,
   formatBDT,
   type CustomerPublic,
+  type DailySettlementSummary,
   type EmailLogRecord,
   type Language,
   type Order,
+  type OrderHistoryCounts,
   type OrderStatus,
+  type OrderStatusCounts,
   type PaymentVerificationStatus,
   type SiteCMSConfig,
   type SupportTicket,
@@ -32,6 +36,9 @@ interface AdminOrdersSectionProps {
   ordersPage: number;
   ordersTotal: number;
   ordersStatusFilter: string;
+  statusCounts?: OrderStatusCounts;
+  historyCounts?: OrderHistoryCounts;
+  dailySettlement?: DailySettlementSummary;
   setOrdersStatusFilter: (val: string) => void;
   ordersSearch: string;
   setOrdersSearch: (val: string) => void;
@@ -78,6 +85,9 @@ export function AdminOrdersSection({
   ordersPage,
   ordersTotal,
   ordersStatusFilter,
+  statusCounts,
+  historyCounts,
+  dailySettlement,
   setOrdersStatusFilter,
   ordersSearch,
   setOrdersSearch,
@@ -184,11 +194,98 @@ export function AdminOrdersSection({
         </div>
       </div>
 
+      {/* Today Settled / Return to Sender Daily Settlement Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 no-print">
+        <div className="atelier-panel border-emerald-300/70 bg-emerald-50/40 px-4 py-3 flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-emerald-800 font-semibold">
+              {lang === 'bn' ? 'আজকের সেটেল্ড অর্ডার' : 'Today Settled'}
+            </div>
+            <div className="font-mono-num text-lg font-bold text-emerald-900">
+              {dailySettlement?.settledCount ?? 0}
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-[10px] uppercase tracking-wider text-emerald-700">
+              {lang === 'bn' ? 'আদায়কৃত পরিমাণ' : 'Settled Amount'}
+            </div>
+            <div className="font-mono-num text-sm font-semibold text-emerald-800">
+              {formatBDT(dailySettlement?.settledAmountBDT ?? 0, lang)}
+            </div>
+          </div>
+        </div>
+        <div className="atelier-panel border-amber-300/80 bg-amber-50/45 px-4 py-3 flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-amber-900 font-semibold">
+              {lang === 'bn' ? 'আজকের রিটার্ন (RTS)' : 'Return to Sender Today'}
+            </div>
+            <div className="font-mono-num text-lg font-bold text-amber-900">
+              {dailySettlement?.returnedTodayCount ?? 0}
+            </div>
+          </div>
+          <div className="text-[11px] font-mono-num text-amber-800">
+            {lang === 'bn' ? 'মোট রিটার্ন:' : 'History:'} {historyCounts?.returned_to_sender ?? 0}
+          </div>
+        </div>
+        <div className="atelier-panel border-dp-ink/15 bg-dp-paper-muted/50 px-4 py-3 flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-dp-ink-soft font-semibold">
+              {lang === 'bn' ? 'বকেয়া ডেলিভারি (Carry-over)' : 'Unsettled Delivered'}
+            </div>
+            <div className="font-mono-num text-lg font-bold text-dp-ink">
+              {statusCounts?.delivered ?? orders.filter((o) => o.status === 'delivered').length}
+            </div>
+          </div>
+          <div className="text-[11px] font-mono-num text-dp-ink-soft">
+            {lang === 'bn' ? 'সেটেল্ড:' : 'Settled:'} {historyCounts?.settled ?? 0}
+          </div>
+        </div>
+      </div>
+
       <div className="space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <h2 className="font-display text-lg font-semibold text-dp-ink">
-            Order Fulfillment Queue ({ordersTotal})
-          </h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="font-display text-lg font-semibold text-dp-ink">
+              {ordersStatusFilter === 'history'
+                ? lang === 'bn'
+                  ? `হিস্ট্রি (সেটেল্ড ও রিটার্ন) (${ordersTotal})`
+                  : `History / Settled & Returned (${ordersTotal})`
+                : lang === 'bn'
+                  ? `সক্রিয় অর্ডার কিউ (${ordersTotal})`
+                  : `Order Fulfillment Queue (${ordersTotal})`}
+            </h2>
+            <div className="inline-flex rounded-lg border border-dp-ink/15 bg-dp-paper-muted p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setOrdersStatusFilter('all');
+                  void loadOrdersPage(1, 'all', ordersSearch);
+                }}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                  ordersStatusFilter !== 'history'
+                    ? 'bg-dp-ink text-dp-on-dark'
+                    : 'text-dp-ink-soft hover:text-dp-ink'
+                }`}
+              >
+                {lang === 'bn' ? 'সক্রিয় কিউ' : 'Active Queue'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOrdersStatusFilter('history');
+                  void loadOrdersPage(1, 'history', ordersSearch);
+                }}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                  ordersStatusFilter === 'history'
+                    ? 'bg-dp-ink text-dp-on-dark'
+                    : 'text-dp-ink-soft hover:text-dp-ink'
+                }`}
+              >
+                {lang === 'bn' ? 'হিস্ট্রি / সেটেল্ড ও রিটার্ন' : 'History / Settled & Returned'} (
+                {(historyCounts?.settled ?? 0) + (historyCounts?.returned_to_sender ?? 0)})
+              </button>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <input
               value={ordersSearch}
@@ -206,12 +303,15 @@ export function AdminOrdersSection({
               }}
               className="atelier-input text-xs py-1.5 px-2.5 w-auto"
             >
-              <option value="all">All Statuses</option>
+              <option value="all">Active Queue (All Days)</option>
               <option value="pending">Pending</option>
               <option value="confirmed">Confirmed</option>
               <option value="shipped">Shipped</option>
-              <option value="delivered">Delivered</option>
+              <option value="delivered">Delivered (Unsettled)</option>
               <option value="cancelled">Cancelled</option>
+              <option value="history">History / Settled &amp; Returned</option>
+              <option value="settled">Settled Only</option>
+              <option value="returned_to_sender">Returned to Sender Only</option>
             </select>
             <button
               type="button"
@@ -244,18 +344,18 @@ export function AdminOrdersSection({
           <table className="w-full text-xs">
             <thead className="bg-dp-paper-muted text-[10px] uppercase tracking-wider text-dp-ink-soft border-b border-dp-ink/10">
               <tr>
-                <th className="text-left px-3.5 py-2.5">Order #</th>
-                <th className="text-left px-3.5 py-2.5">Customer</th>
-                <th className="text-left px-3.5 py-2.5">Payment & Verification</th>
-                <th className="text-right px-3.5 py-2.5">Total</th>
-                <th className="text-left px-3.5 py-2.5">Order Status</th>
-                <th className="text-right px-3.5 py-2.5">Invoice</th>
+                <th className="text-left px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap">Order #</th>
+                <th className="text-left px-3 sm:px-4 py-2.5 sm:py-3 align-middle">Customer</th>
+                <th className="text-left px-3 sm:px-4 py-2.5 sm:py-3 align-middle">Payment & Verification</th>
+                <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap">Total</th>
+                <th className="text-left px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap">Order Status</th>
+                <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap">Invoice</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-dp-ink/10">
               {orders.map((ord) => (
                 <tr key={ord.id} className="hover:bg-dp-paper-muted/60 transition-colors">
-                  <td className="px-3.5 py-2.5 font-mono-num text-dp-accent-deep font-semibold whitespace-nowrap">
+                  <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-mono-num text-dp-accent-deep font-semibold whitespace-nowrap">
                     <div>{ord.orderNumber}</div>
                     {ord.promoCode && (
                       <div className="text-[10px] text-emerald-700 font-normal">
@@ -263,13 +363,13 @@ export function AdminOrdersSection({
                       </div>
                     )}
                   </td>
-                  <td className="px-3.5 py-2.5">
+                  <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle">
                     <div className="text-dp-ink font-medium">{ord.customerName}</div>
                     <div className="text-[11px] text-dp-ink-soft font-mono-num">
                       {ord.customerPhone} · {ord.city}
                     </div>
                   </td>
-                  <td className="px-3.5 py-2.5 text-xs space-y-1">
+                  <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-xs space-y-1">
                     <div className="uppercase text-dp-ink font-mono-num flex flex-wrap items-center gap-1.5">
                       <span>{ord.paymentMethod}</span>
                       {ord.paymentReference && (
@@ -291,7 +391,7 @@ export function AdminOrdersSection({
                         </button>
                       )}
                     </div>
-                    <div className="text-[10px] text-dp-ink-soft font-mono-num">
+                    <div className="text-[10px] text-dp-ink-soft font-mono-num whitespace-nowrap">
                       Submitted: {new Date(ord.createdAt).toLocaleString()}
                     </div>
                     <select
@@ -323,32 +423,95 @@ export function AdminOrdersSection({
                       </div>
                     )}
                   </td>
-                  <td className="px-3.5 py-2.5 text-right font-mono-num font-semibold text-dp-ink whitespace-nowrap">
+                  <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums font-semibold text-dp-ink whitespace-nowrap">
                     {formatBDT(ord.totalBDT, lang)}
                   </td>
-                  <td className="px-3.5 py-2.5">
+                  <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle whitespace-nowrap space-y-1.5">
                     <select
                       aria-label={`Order status for ${ord.orderNumber}`}
                       value={ord.status}
+                      disabled={
+                        ord.status === 'settled' ||
+                        ord.status === 'returned_to_sender' ||
+                        ord.status === 'cancelled'
+                      }
                       onChange={(e) =>
                         void handleOrderUpdate(ord, {
                           status: e.target.value as OrderStatus,
                         })
                       }
-                      className="atelier-input text-xs py-1 px-2 w-auto"
+                      className="atelier-input text-xs py-1 px-2 w-auto disabled:opacity-65"
                     >
-                      <option value="pending">Pending</option>
-                      <option value="confirmed">Confirmed</option>
-                      <option value="shipped">Shipped</option>
-                      <option value="delivered">Delivered</option>
-                      <option value="cancelled">Cancelled</option>
+                      {(ALLOWED_ORDER_TRANSITIONS[ord.status] || [ord.status]).map((st) => (
+                        <option key={st} value={st}>
+                          {st === 'returned_to_sender'
+                            ? 'Returned to Sender'
+                            : st === 'settled'
+                              ? 'Settled (Paid)'
+                              : st.charAt(0).toUpperCase() + st.slice(1)}
+                        </option>
+                      ))}
                     </select>
+                    {ord.status === 'delivered' && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleOrderUpdate(ord, {
+                              status: 'settled',
+                            })
+                          }
+                          className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                        >
+                          <BadgeCheck className="w-3 h-3" />
+                          <span>Payment Received</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleOrderUpdate(ord, {
+                              status: 'returned_to_sender',
+                            })
+                          }
+                          className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Return to Sender</span>
+                        </button>
+                      </div>
+                    )}
+                    {(ord.status === 'confirmed' || ord.status === 'shipped') && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleOrderUpdate(ord, {
+                              status: 'returned_to_sender',
+                            })
+                          }
+                          className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Return to Sender</span>
+                        </button>
+                      </div>
+                    )}
+                    {ord.status === 'settled' && ord.settledAt && (
+                      <div className="text-[10px] text-emerald-700 font-mono-num">
+                        Settled {new Date(ord.settledAt).toLocaleDateString()}
+                      </div>
+                    )}
+                    {ord.status === 'returned_to_sender' && ord.returnedAt && (
+                      <div className="text-[10px] text-amber-800 font-mono-num">
+                        Returned {new Date(ord.returnedAt).toLocaleDateString()}
+                      </div>
+                    )}
                   </td>
-                  <td className="px-3.5 py-2.5 text-right">
+                  <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => setInspectOrder(ord)}
-                      className="atelier-btn-secondary px-2.5 py-1.5 text-[11px] inline-flex items-center gap-1"
+                      className="atelier-btn-secondary px-2.5 py-1.5 text-[11px] inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       <Printer className="w-3.5 h-3.5 text-dp-accent-deep" />
                       <span>Inspect / Invoice</span>

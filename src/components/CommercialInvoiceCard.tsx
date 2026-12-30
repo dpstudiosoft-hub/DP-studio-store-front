@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import { formatBDT, type Language, type Order } from '../lib/commerce';
+import { formatDualCalendarTimestamp } from '../lib/banglaDate';
+import dpCrestLogo from '../assets/images/dp_fashion_crest_logo.jpg';
 
 interface CommercialInvoiceCardProps {
   order: Order;
@@ -66,93 +69,23 @@ function GoldCornerFiligree({ position }: { position: 'top-right' | 'bottom-left
   );
 }
 
-function CrestEmblem() {
+function CrestEmblem({ brandName }: { brandName: string }) {
+  const [logoFailed, setLogoFailed] = useState(false);
   return (
-    <svg
-      viewBox="0 0 180 124"
-      className="w-28 h-20 sm:w-32 sm:h-22 mx-auto"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="invGoldGrad" x1="20" y1="10" x2="160" y2="112" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#8E6C2A" />
-          <stop offset="50%" stopColor="#C8A559" />
-          <stop offset="100%" stopColor="#876626" />
-        </linearGradient>
-      </defs>
-
-      {/* Ornamental curved header banner */}
-      <text
-        x="90"
-        y="22"
-        textAnchor="middle"
-        fill="#8E6C2A"
-        fontSize="11"
-        fontWeight="700"
-        letterSpacing="2.4"
-        fontFamily="Georgia, 'Playfair Display', serif"
-      >
-        DP FASHION
-      </text>
-
-      {/* Delicate filigree side wings & dots */}
-      <path
-        d="M36 58C24 54 20 42 29 36C36 31 44 37 40 44"
-        stroke="url(#invGoldGrad)"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
-      <path
-        d="M144 58C156 54 160 42 151 36C144 31 136 37 140 44"
-        stroke="url(#invGoldGrad)"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
-      <circle cx="34" cy="68" r="1.8" fill="#B59149" />
-      <circle cx="146" cy="68" r="1.8" fill="#B59149" />
-
-      {/* Center DP faceted heritage mark */}
-      <path
-        d="M84 30C87.5 30 90 32.8 90 36.2V64C90 74.8 81.2 83.5 70.5 83.5C59.8 83.5 51 74.8 51 64C51 53.2 59.8 44.5 70.5 44.5C75.2 44.5 79.5 46.2 82.9 49V36.2C82.9 32.8 84 30 84 30Z"
-        fill="#B63D32"
-        stroke="#8E6C2A"
-        strokeWidth="1.2"
-      />
-      <polygon points="69,46 87,51 77,60" fill="#D49E3C" opacity="0.9" />
-      <polygon points="52,65 65,78 56,79" fill="#1F7A60" opacity="0.92" />
-      <circle cx="70.5" cy="64" r="8.2" fill="#FAF6EC" stroke="#8E6C2A" strokeWidth="1" />
-
-      <path
-        d="M90 59.5C90 48.7 98.8 40 109.5 40C120.2 40 129 48.7 129 59.5C129 70.3 120.2 79 109.5 79C104.8 79 100.5 77.3 97.1 74.5V86.5C97.1 90 94.2 92.8 90.8 92.8H90V59.5Z"
-        fill="#1E4B63"
-        stroke="#8E6C2A"
-        strokeWidth="1.2"
-      />
-      <polygon points="109,40.5 127,53 116,58.5" fill="#D49E3C" opacity="0.88" />
-      <polygon points="99,73 119,69 112,79" fill="#1F7A60" opacity="0.9" />
-      <circle cx="109.5" cy="59.5" r="8.2" fill="#FAF6EC" stroke="#8E6C2A" strokeWidth="1" />
-      <circle cx="109.5" cy="59.5" r="4" fill="#1E4B63" />
-
-      {/* Bottom ornate floral wreath */}
-      <path
-        d="M90 96C84 103 74 108 61 106C68 113 79 114 90 109C101 114 112 113 119 106C106 108 96 103 90 96Z"
-        fill="url(#invGoldGrad)"
-      />
-      <path
-        d="M54 102C44 101 38 95 43 89C47 85 55 88 53 94"
-        stroke="url(#invGoldGrad)"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-      />
-      <path
-        d="M126 102C136 101 142 95 137 89C133 85 125 88 127 94"
-        stroke="url(#invGoldGrad)"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-      />
-    </svg>
+    <div className="mx-auto w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-2 border-[#B2914F] bg-[#FAF6EC] shadow-sm flex items-center justify-center">
+      {logoFailed ? (
+        <span className="font-display text-xs font-bold tracking-wider text-[#6E5422] uppercase text-center px-2">
+          {brandName}
+        </span>
+      ) : (
+        <img
+          src={dpCrestLogo}
+          alt={`${brandName} Crest`}
+          onError={() => setLogoFailed(true)}
+          className="w-full h-full object-cover object-center"
+        />
+      )}
+    </div>
   );
 }
 
@@ -169,9 +102,7 @@ export function CommercialInvoiceCard({
   const brandName = brand?.brandName || 'DP FASHION';
   const tagline = brand?.tagline || 'New Digital Point';
   const invoiceNumber = order.invoiceNumber || `INV-${order.orderNumber}`;
-  const orderDate = order.createdAt
-    ? new Date(order.createdAt).toISOString().slice(0, 10)
-    : new Date().toISOString().slice(0, 10);
+  const dualCalendar = formatDualCalendarTimestamp(order.createdAt || new Date().toISOString());
   const contactPhone = brand?.contactPhone || '+880 1700-000000';
   const contactEmail = brand?.contactEmail || 'hello@dpfashion.example';
 
@@ -179,10 +110,16 @@ export function CommercialInvoiceCard({
     .replace(/_/g, ' ')
     .toUpperCase();
   const methodDisplay = METHOD_LABEL[order.paymentMethod] || String(order.paymentMethod).toUpperCase();
+  const categoryDiscount = Math.max(0, Number(order.categoryDiscountBDT || 0));
+  const promoDiscount = Math.max(0, Number(order.promoDiscountBDT || 0));
+  const loyaltyDiscount = Math.max(0, Number(order.loyaltyDiscountBDT || 0));
+  const totalDiscount = Math.max(0, Number(order.discountBDT || 0));
+  const hasSplitDiscounts = categoryDiscount > 0 || promoDiscount > 0 || loyaltyDiscount > 0;
+  const maxCapApplied = Boolean(order.discountCapApplied);
 
   return (
     <div
-      className={`dp-invoice-print-target relative bg-[#FAF6EC] text-[#23201B] p-3 sm:p-5 rounded-sm shadow-lg max-w-[790px] mx-auto font-serif ${className}`}
+      className={`dp-invoice-print-target relative bg-[#FAF6EC] text-[#23201B] p-3 sm:p-5 rounded-sm shadow-lg max-w-[210mm] mx-auto font-serif ${className}`}
     >
       {/* Outer Antique Gold Border */}
       <div className="relative border border-[#B2914F] p-1 sm:p-1.5 bg-[#FAF6EC] overflow-hidden">
@@ -193,7 +130,7 @@ export function CommercialInvoiceCard({
         <div className="relative border border-[#C7AB71]/80 px-4 py-6 sm:px-9 sm:py-8 space-y-6">
           {/* Top Centered Crest + Brand Wordmark */}
           <header className="text-center space-y-1.5 pt-1">
-            <CrestEmblem />
+            <CrestEmblem brandName={brandName} />
             <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-[0.12em] text-[#9D7B3B] uppercase">
               {brandName}
             </h2>
@@ -203,21 +140,30 @@ export function CommercialInvoiceCard({
           </header>
 
           {/* Centered Metadata Bar */}
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 py-2.5 text-[11px] sm:text-xs text-[#26221C] font-sans-ui">
-            <span>
-              <strong className="font-semibold tracking-wider">INVOICE #:</strong>{' '}
-              <span className="font-mono-num">{invoiceNumber}</span>
-            </span>
-            <span className="hidden sm:inline text-[#B2914F]">|</span>
-            <span>
-              <strong className="font-semibold tracking-wider">ORDER #:</strong>{' '}
-              <span className="font-mono-num">{order.orderNumber}</span>
-            </span>
-            <span className="hidden sm:inline text-[#B2914F]">|</span>
-            <span>
-              <strong className="font-semibold tracking-wider">DATE:</strong>{' '}
-              <span className="font-mono-num">{orderDate}</span>
-            </span>
+          <div className="space-y-1 py-2.5 text-[11px] sm:text-xs text-[#26221C] font-sans-ui text-center">
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+              <span>
+                <strong className="font-semibold tracking-wider">INVOICE #:</strong>{' '}
+                <span className="font-mono-num">{invoiceNumber}</span>
+              </span>
+              <span className="hidden sm:inline text-[#B2914F]">|</span>
+              <span>
+                <strong className="font-semibold tracking-wider">ORDER #:</strong>{' '}
+                <span className="font-mono-num">{order.orderNumber}</span>
+              </span>
+              <span className="hidden sm:inline text-[#B2914F]">|</span>
+              <span>
+                <strong className="font-semibold tracking-wider">TIME:</strong>{' '}
+                <span className="font-mono-num">{dualCalendar.dhakaTimeEn}</span>
+              </span>
+            </div>
+            <div className="text-[11px] text-[#4E463B]">
+              <span className="font-mono-num">{dualCalendar.gregorianDateEn}</span>
+              <span className="mx-2 text-[#B2914F]">|</span>
+              <span>
+                {lang === 'bn' ? dualCalendar.bangla.formattedBn : dualCalendar.bangla.formattedEn}
+              </span>
+            </div>
           </div>
 
           {/* 2-Column Bill & Ship + Payment & Fulfillment */}
@@ -233,7 +179,13 @@ export function CommercialInvoiceCard({
                 </div>
                 {order.customerEmail && <div>Email: {order.customerEmail}</div>}
                 <div>
-                  {order.address}, {order.city} ({order.shippingZone === 'dhaka' ? 'dhaka' : 'outside dhaka'})
+                  {order.address}, {order.city} (
+                  {order.shippingZone === 'dhaka'
+                    ? 'dhaka'
+                    : order.shippingZone === 'sub_dhaka'
+                      ? 'sub dhaka'
+                      : 'outside dhaka'}
+                  )
                 </div>
               </div>
             </div>
@@ -263,17 +215,17 @@ export function CommercialInvoiceCard({
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-[#EFE7D2] border-b border-[#B2914F]/85 font-sans-ui text-[11px] uppercase tracking-wider text-[#26221C] divide-x divide-[#C7AB71]/55">
-                  <th className="text-left px-3 py-2.5 font-semibold">ITEM &amp; VARIATION</th>
-                  <th className="text-left px-3 py-2.5 font-semibold">SKU</th>
-                  <th className="text-center px-3 py-2.5 font-semibold">QTY</th>
-                  <th className="text-right px-3 py-2.5 font-semibold">UNIT</th>
-                  <th className="text-right px-3 py-2.5 font-semibold">TOTAL</th>
+                  <th className="text-left px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-semibold">ITEM &amp; VARIATION</th>
+                  <th className="text-left px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-semibold whitespace-nowrap">SKU</th>
+                  <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-semibold whitespace-nowrap">QTY</th>
+                  <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-semibold whitespace-nowrap">UNIT</th>
+                  <th className="text-right px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-semibold whitespace-nowrap">TOTAL</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#C7AB71]/45">
                 {order.items.map((item, idx) => (
-                  <tr key={idx} className="divide-x divide-[#C7AB71]/55 align-top">
-                    <td className="px-3 py-3 text-[#23201B]">
+                  <tr key={idx} className="divide-x divide-[#C7AB71]/55 align-middle">
+                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-[#23201B]">
                       <div className="font-medium leading-snug">
                         {lang === 'bn' ? item.titleBn || item.titleEn : item.titleEn || item.titleBn}
                         {item.variantLabel ? ` (${item.variantLabel})` : ''}
@@ -285,14 +237,14 @@ export function CommercialInvoiceCard({
                         </div>
                       )}
                     </td>
-                    <td className="px-3 py-3 font-mono-num text-[11px] text-[#3B352C] whitespace-nowrap">
+                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle font-mono-num text-[11px] text-[#3B352C] whitespace-nowrap">
                       {item.sku || '—'}
                     </td>
-                    <td className="px-3 py-3 text-center font-mono-num">{item.quantity}</td>
-                    <td className="px-3 py-3 text-right font-mono-num whitespace-nowrap">
+                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap">{item.quantity}</td>
+                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums whitespace-nowrap">
                       {formatBDT(item.unitPriceBDT, 'en')}
                     </td>
-                    <td className="px-3 py-3 text-right font-mono-num font-semibold whitespace-nowrap">
+                    <td className="px-3 sm:px-4 py-2.5 sm:py-3 align-middle text-right font-mono-num tabular-nums font-semibold whitespace-nowrap">
                       {formatBDT(item.unitPriceBDT * item.quantity, 'en')}
                     </td>
                   </tr>
@@ -310,13 +262,58 @@ export function CommercialInvoiceCard({
                   {formatBDT(order.subtotalBDT, 'en')}
                 </span>
               </div>
-              {Boolean(order.discountBDT && order.discountBDT > 0) && (
-                <div className="flex items-center justify-between text-[#1F7A60]">
-                  <span>Discount{order.promoCode ? ` (${order.promoCode})` : ''}:</span>
-                  <span className="font-mono-num">
-                    -{formatBDT(order.discountBDT || 0, 'en')}
-                  </span>
-                </div>
+              {hasSplitDiscounts ? (
+                <>
+                  {categoryDiscount > 0 && (
+                    <div className="flex items-center justify-between text-[#1F7A60]">
+                      <span>Category Discount:</span>
+                      <span className="font-mono-num tabular-nums">
+                        -{formatBDT(categoryDiscount, 'en')}
+                      </span>
+                    </div>
+                  )}
+                  {promoDiscount > 0 && (
+                    <div className="flex items-center justify-between text-[#1F7A60]">
+                      <span>Promo Discount{order.promoCode ? ` (${order.promoCode})` : ''}:</span>
+                      <span className="font-mono-num tabular-nums">
+                        -{formatBDT(promoDiscount, 'en')}
+                      </span>
+                    </div>
+                  )}
+                  {loyaltyDiscount > 0 && (
+                    <div className="flex items-center justify-between text-[#1F7A60]">
+                      <span>
+                        Loyalty Reward
+                        {order.loyaltyDiscountPercent ? ` (${order.loyaltyDiscountPercent}%)` : ''}:
+                      </span>
+                      <span className="font-mono-num tabular-nums">
+                        -{formatBDT(loyaltyDiscount, 'en')}
+                      </span>
+                    </div>
+                  )}
+                  {totalDiscount > 0 && (
+                    <div className="flex items-center justify-between text-[#1F7A60] font-semibold">
+                      <span>
+                        Total Discount{maxCapApplied ? ' (Max Cap Applied)' : ''}:
+                      </span>
+                      <span className="font-mono-num tabular-nums">
+                        -{formatBDT(totalDiscount, 'en')}
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                totalDiscount > 0 && (
+                  <div className="flex items-center justify-between text-[#1F7A60]">
+                    <span>
+                      Discount{order.promoCode ? ` (${order.promoCode})` : ''}
+                      {maxCapApplied ? ' (Max Cap Applied)' : ''}:
+                    </span>
+                    <span className="font-mono-num tabular-nums">
+                      -{formatBDT(totalDiscount, 'en')}
+                    </span>
+                  </div>
+                )
               )}
               <div className="flex items-center justify-between text-[#3B352C]">
                 <span>Delivery Charge:</span>

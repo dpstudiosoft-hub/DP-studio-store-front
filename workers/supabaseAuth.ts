@@ -3,6 +3,7 @@ import {
   isProductionHostname,
   normalizeHostname,
 } from '../src/lib/mockAccess';
+import { hasCfEdgeCache } from './cacheHelper';
 
 export interface WorkerRateLimiterBinding {
   limit: (opts: { key: string; delta?: number }) => Promise<{ success: boolean }>;
@@ -791,3 +792,221 @@ export async function supabaseServiceRpc<T = Record<string, unknown>>(
     };
   }
 }
+
+// ============================================================================
+// Shared 30s Isolate + Edge Auth Cache (resolveCachedAdminAuth)
+// ============================================================================
+
+const ADMIN_AUTH_CACHE_TTL_MS = 30_000;
+const ADMIN_AUTH_CACHE_MAX_ENTRIES = 100;
+const ADMIN_AUTH_EDGE_PREFIX = 'https://cache.dpfashion.internal/v1/admin-auth/';
+
+export type CachedAdminAuthResult =
+  | {
+      ok: true;
+      user: VerifiedSupabaseUser;
+      role: VerifiedAdminRole;
+      source: 'admins' | 'mock';
+      reason: AdminVerificationReason;
+      cacheStatus: 'HIT' | 'MISS' | 'BYPASS';
+    }
+  | {
+      ok: false;
+      httpStatus: 401 | 403 | 503;
+      reason: AdminVerificationReason;
+      error: string;
+      pgCode?: string;
+    };
+
+interface AdminAuthCacheEntry {
+  expiresAt: number;
+  user: VerifiedSupabaseUser;
+  role: VerifiedAdminRole;
+  source: 'admins' | 'mock';
+  reason: AdminVerificationReason;
+}
+
+const adminAuthIsolateCache = new Map<string, AdminAuthCacheEntry>();
+
+export function resetAdminAuthCacheForTests(): void {
+  adminAuthIsolateCache.clear();
+}
+
+async function hashBearerTokenForCacheKey(material: string): Promise<string> {
+  const bytes = new TextEncoder().encode(material);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 40);
+}
+
+export async function resolveCachedAdminAuth(
+  request: Request,
+  env: WorkerEnv,
+  requestHost?: string
+): Promise<CachedAdminAuthResult> {
+  const reqHost = requestHost ?? resolveRequestMockHostname(request, env);
+  const rawAuth = (request.headers.get('Authorization') || '').trim();
+  if (!rawAuth.toLowerCase().startsWith('bearer ')) {
+    return {
+      ok: false,
+      httpStatus: 401,
+      reason: 'unauthenticated',
+      error: 'Authentication required.',
+    };
+  }
+  const token = rawAuth.slice(7).trim();
+  if (!token) {
+    return {
+      ok: false,
+      httpStatus: 401,
+      reason: 'unauthenticated',
+      error: 'Authentication required.',
+    };
+  }
+
+  const isMockToken = MOCK_AUTH_TOKENS.has(token);
+  const hasServiceRole = hasSupabaseServiceRole(env);
+  const cacheKey = isMockToken
+    ? ''
+    : await hashBearerTokenForCacheKey(
+        `${token}|${env.SUPABASE_URL || ''}|${hasServiceRole ? '1' : '0'}`
+      );
+  const now = Date.now();
+
+  // 1. Isolate Map check (never cache mock tokens or envs lacking service-role key)
+  if (!isMockToken && hasServiceRole && cacheKey) {
+    const hit = adminAuthIsolateCache.get(cacheKey);
+    if (hit && hit.expiresAt > now) {
+      return {
+        ok: true,
+        user: hit.user,
+        role: hit.role,
+        source: hit.source,
+        reason: hit.reason,
+        cacheStatus: 'HIT',
+      };
+    }
+    if (hit) {
+      adminAuthIsolateCache.delete(cacheKey);
+    }
+
+    // 2. Cloudflare Edge Cache check (gated on hasCfEdgeCache for Node test isolation)
+    if (hasCfEdgeCache()) {
+      try {
+        const edgeCache = (
+          globalThis as { caches?: { default?: { match: (k: string) => Promise<Response | undefined> } } }
+        ).caches?.default;
+        const edgeHit = await edgeCache?.match(`${ADMIN_AUTH_EDGE_PREFIX}${cacheKey}`);
+        if (edgeHit) {
+          const parsed = (await edgeHit.json()) as {
+            user?: VerifiedSupabaseUser;
+            role?: VerifiedAdminRole;
+            source?: 'admins' | 'mock';
+            reason?: AdminVerificationReason;
+          };
+          if (parsed.user?.uid && parsed.role && isRecognizedAdminRole(parsed.role)) {
+            const hydratedUser: VerifiedSupabaseUser = {
+              ...parsed.user,
+              accessToken: token,
+            };
+            const source: 'admins' | 'mock' = parsed.source === 'mock' ? 'mock' : 'admins';
+            const reason: AdminVerificationReason = parsed.reason || 'ok';
+            if (adminAuthIsolateCache.size >= ADMIN_AUTH_CACHE_MAX_ENTRIES) {
+              const oldestKey = adminAuthIsolateCache.keys().next().value;
+              if (oldestKey) adminAuthIsolateCache.delete(oldestKey);
+            }
+            adminAuthIsolateCache.set(cacheKey, {
+              expiresAt: now + ADMIN_AUTH_CACHE_TTL_MS,
+              user: hydratedUser,
+              role: parsed.role,
+              source,
+              reason,
+            });
+            return {
+              ok: true,
+              user: hydratedUser,
+              role: parsed.role,
+              source,
+              reason,
+              cacheStatus: 'HIT',
+            };
+          }
+        }
+      } catch {
+        // Proceed to live verification
+      }
+    }
+  }
+
+  // 3. Live JWT + DB role verification
+  const user = await verifySupabaseToken(rawAuth, env, reqHost);
+  if (!user) {
+    return {
+      ok: false,
+      httpStatus: 401,
+      reason: 'unauthenticated',
+      error: 'Authentication required.',
+    };
+  }
+  const check = await verifyAdminRoleDetailed(user, env, reqHost);
+  if (!check.ok || !check.role) {
+    return {
+      ok: false,
+      httpStatus: check.httpStatus === 200 ? 403 : check.httpStatus,
+      reason: check.reason,
+      error: check.error || 'Admin role required.',
+      ...(check.pgCode ? { pgCode: check.pgCode } : {}),
+    };
+  }
+
+  const resolvedSource: 'admins' | 'mock' =
+    check.source === 'mock' ? 'mock' : 'admins';
+
+  if (!isMockToken && hasServiceRole && !isMockAuthUser(user) && cacheKey) {
+    if (adminAuthIsolateCache.size >= ADMIN_AUTH_CACHE_MAX_ENTRIES) {
+      const oldestKey = adminAuthIsolateCache.keys().next().value;
+      if (oldestKey) adminAuthIsolateCache.delete(oldestKey);
+    }
+    adminAuthIsolateCache.set(cacheKey, {
+      expiresAt: now + ADMIN_AUTH_CACHE_TTL_MS,
+      user,
+      role: check.role,
+      source: resolvedSource,
+      reason: check.reason,
+    });
+
+    if (hasCfEdgeCache()) {
+      try {
+        const edgeCache = (
+          globalThis as { caches?: { default?: { put: (k: string, r: Response) => Promise<void> } } }
+        ).caches?.default;
+        await edgeCache?.put(
+          `${ADMIN_AUTH_EDGE_PREFIX}${cacheKey}`,
+          Response.json(
+            {
+              user: { uid: user.uid, email: user.email, emailVerified: user.emailVerified },
+              role: check.role,
+              source: resolvedSource,
+              reason: check.reason,
+            },
+            { headers: { 'Cache-Control': 'public, max-age=30' } }
+          )
+        );
+      } catch {
+        // Non-fatal edge cache write
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    user,
+    role: check.role,
+    source: resolvedSource,
+    reason: check.reason,
+    cacheStatus: isMockToken ? 'BYPASS' : 'MISS',
+  };
+}
+

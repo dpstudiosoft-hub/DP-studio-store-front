@@ -17,15 +17,18 @@ import {
   AGENT_B_CATALOG_CACHE_URL,
   buildAgentBReplyCacheUrl,
   readCachedJson,
+  resolveStorefrontCacheRevisionEdge,
   writeCachedJson,
 } from './cacheHelper';
 import {
   AI_BUDGET_MS_CUSTOMER_SERVICE,
   executeWithAiFailover,
-  extractJsonObject,
   hasWorkersAiBinding,
   loadStoredDualAiConfigs,
+  parseAgentJsonPayload,
 } from './aiProvider';
+import { toReadableErrorMessage } from '../src/lib/readableError';
+import { isColorNotApplicable } from '../src/lib/commerce';
 // TODO: REMOVE BEFORE PRODUCTION
 import { buildMockAgentBResponse } from './mockFallback';
 
@@ -35,6 +38,14 @@ const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 export const AGENT_B_MAX_MESSAGE_CHARS = 600;
 export const AGENT_B_REPLY_CACHE_TTL_SECONDS = 90;
 export const AGENT_B_TOP_PRODUCTS_LIMIT = 6;
+
+function isAgentBColorPlaceholder(raw: string): boolean {
+  const clean = String(raw || '').trim();
+  if (!clean) return true;
+  if (isColorNotApplicable(clean)) return true;
+  const upper = clean.toUpperCase();
+  return upper === 'N/A' || upper === 'NA' || upper === 'NONE' || clean === 'প্রযোজ্য নয়' || clean === 'প্রযোজ্য নয়';
+}
 
 const DISALLOWED_MEDIA_FIELDS = [
   'imageBase64',
@@ -148,6 +159,145 @@ export function selectTopRelevantProducts(
   }));
 }
 
+export const AGENT_B_MAX_MEMORY_MESSAGES = 15;
+export const AGENT_B_MAX_MEMORY_CHARS = 220;
+
+const CROSS_AGENT_A_MARKERS = [
+  'dpfashion_agent_a_memory_v2',
+  'dp_agent_a_chat_v1',
+  '[agent a]',
+  'store manager',
+  '[approval_required',
+  'pending_action',
+  'cms_command',
+  'store_analytics_summary',
+];
+
+export function selectRelevantProductsForQuery(
+  products: ReadonlyArray<AgentBProductSummary>,
+  rawQuery: string,
+  limit = AGENT_B_TOP_PRODUCTS_LIMIT
+) {
+  return selectTopRelevantProducts(products, rawQuery, limit);
+}
+
+export function formatCompactCatalogLines(
+  compactProducts: ReadonlyArray<{
+    id: unknown;
+    tEn: unknown;
+    tBn: unknown;
+    p: unknown;
+    c?: string[];
+    st: number;
+  }>
+): string {
+  if (!Array.isArray(compactProducts) || compactProducts.length === 0) {
+    return 'None matched';
+  }
+  return compactProducts
+    .map((p) => {
+      const validColors = Array.isArray(p.c)
+        ? p.c.map((c: string) => String(c || '').trim()).filter((c: string) => c && !isAgentBColorPlaceholder(c))
+        : [];
+      const colors = validColors.length > 0 ? validColors.join('/') : 'Standard';
+      return `${String(p.id || '')} | ${String(p.tEn || '')} | ${String(p.tBn || '')} | BDT ${String(p.p ?? 0)} | Colors: ${colors} | Stock: ${Number(p.st ?? 0)}`;
+    })
+    .join('\n');
+}
+
+/**
+ * Filters out cross-agent Agent A / Store Manager namespace tags BEFORE slicing to 15 messages
+ * and clamps each entry to 220 characters.
+ */
+export function formatAgentBConversationMemory(
+  messages: ReadonlyArray<{ role?: string; content?: unknown }> | undefined
+): string {
+  if (!Array.isArray(messages) || messages.length === 0) return '';
+  const filtered = messages.filter((m) => {
+    if (!m || typeof m.content !== 'string') return false;
+    if (m.role !== 'user' && m.role !== 'model' && m.role !== 'assistant') return false;
+    const lower = m.content.toLowerCase();
+    return !CROSS_AGENT_A_MARKERS.some((marker) => lower.includes(marker));
+  });
+  return filtered
+    .slice(-AGENT_B_MAX_MEMORY_MESSAGES)
+    .map((m) => `${m.role === 'user' ? 'Customer' : 'Agent B'}: ${String(m.content).trim().slice(0, AGENT_B_MAX_MEMORY_CHARS)}`)
+    .join('\n');
+}
+
+/**
+ * Normalizes leading-slash keys (`/reply`, `/recommendedProductIds`, `/needsSupportTicket`,
+ * `/ticketSummary`) and ensures raw JSON never leaks into customer chat.
+ */
+export function parseCustomerServiceAiOutput(rawText: string): {
+  reply: string;
+  recommendedProductIds: string[];
+  needsSupportTicket: boolean;
+  ticketSummary: string;
+} {
+  const trimmed = (rawText || '').trim();
+  const obj = parseAgentJsonPayload(trimmed);
+  if (obj) {
+    const normalized: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      const cleanKey = k.replace(/^\/+/, '').trim();
+      if (cleanKey) normalized[cleanKey] = v;
+    }
+    const rawReply = normalized.reply ?? normalized.message ?? normalized.answer ?? normalized.text;
+    const reply =
+      typeof rawReply === 'string' && rawReply.trim()
+        ? rawReply.trim()
+        : '';
+    const recRaw = normalized.recommendedProductIds ?? normalized.recommended_product_ids ?? normalized.productIds;
+    const recommendedProductIds = Array.isArray(recRaw)
+      ? recRaw.map((id) => String(id).trim()).filter(Boolean)
+      : [];
+    const needsSupportTicket = Boolean(
+      normalized.needsSupportTicket ?? normalized.needs_support_ticket
+    );
+    const ticketSummaryRaw = normalized.ticketSummary ?? normalized.ticket_summary;
+    const ticketSummary = typeof ticketSummaryRaw === 'string' ? ticketSummaryRaw.trim() : '';
+    if (reply) {
+      return { reply, recommendedProductIds, needsSupportTicket, ticketSummary };
+    }
+  }
+
+  // Strip accidental code fences or partial JSON fragments before prose fallback
+  const stripped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```+$/g, '')
+    .trim();
+  const extractedReplyMatch = /"\/?reply"\s*:\s*"((?:[^"\\]|\\.)*)/i.exec(stripped);
+  if (extractedReplyMatch?.[1]) {
+    const unescaped = extractedReplyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim();
+    if (unescaped) {
+      return {
+        reply: unescaped,
+        recommendedProductIds: [],
+        needsSupportTicket: false,
+        ticketSummary: '',
+      };
+    }
+  }
+
+  if (stripped.startsWith('{') || stripped.startsWith('[')) {
+    return {
+      reply:
+        'Thank you for messaging DP Fashion. Could you please rephrase your question about our unstitched three-piece collections, pricing, or order status?',
+      recommendedProductIds: [],
+      needsSupportTicket: false,
+      ticketSummary: '',
+    };
+  }
+
+  return {
+    reply: stripped,
+    recommendedProductIds: [],
+    needsSupportTicket: false,
+    ticketSummary: '',
+  };
+}
+
 export {
   normalizeBdPhone,
   normalizeBdPhoneDigits,
@@ -199,6 +349,18 @@ export function handleTier1PreCheck(
     addressEn?: string;
   }
 ): { handled: boolean; reply?: string; recommendedProductIds?: string[] } {
+  // Punctuation-only (e.g. "?", "??", "!") — zero-token clarifying reply
+  if (/^[?？!।.\s]+$/.test(normalizedMessage)) {
+    return {
+      handled: true,
+      reply:
+        lang === 'bn'
+          ? 'জি বলুন! DP Fashion-এর জর্জেট, সুইস লন বা কটন আনস্টিচড থ্রি-পিস, দাম, ডেলিভারি চার্জ অথবা অর্ডার স্ট্যাটাস সম্পর্কে কী জানতে চান?'
+          : 'How can I help you today? Ask me about DP Fashion Georgette, Swiss Lawn, or Cotton unstitched three-piece sets, delivery charges, or your order status.',
+      recommendedProductIds: [],
+    };
+  }
+
   // Skip Tier 1 and go to LLM whenever product search, stock check, pricing, or order status/confirmation is needed
   if (
     /(?:\b(?:search|dress|three[- ]?piece|georgette|lawn|cotton|kine|dekho|stock|available|koto|price|order|track|status)\b|embroid|dp-|fc-|দাম|স্টক|ডেলিভারি চার্জ বাদে|অর্ডার|ট্র্যাক)/.test(
@@ -400,17 +562,17 @@ async function getAgentBCatalogContext(
 
   const payload: CompactAgentBCatalog = {
     products: products.map((p) => {
-      const catId = String(p.category_id || '');
-      const isCosmetics = catId === 'cat-cosmetics' || catId.startsWith('cat-cos');
       const colorOpts = Array.isArray(p.color_options)
-        ? (p.color_options as Array<{ name?: string }>).map((c) => c.name || '').filter(Boolean)
+        ? (p.color_options as Array<{ name?: string }>)
+            .map((c) => String(c.name || '').trim())
+            .filter((c) => c && !isAgentBColorPlaceholder(c))
         : [];
       const legacyColors = Array.isArray(p.colors)
-        ? (p.colors as unknown[]).map((c) => String(c || '')).filter(Boolean)
+        ? (p.colors as unknown[])
+            .map((c) => String(c || '').trim())
+            .filter((c) => c && !isAgentBColorPlaceholder(c))
         : [];
-      const mergedColors = isCosmetics
-        ? []
-        : Array.from(new Set([...colorOpts, ...legacyColors]));
+      const mergedColors = Array.from(new Set([...colorOpts, ...legacyColors]));
 
       return {
         id: p.id,
@@ -420,12 +582,15 @@ async function getAgentBCatalogContext(
         priceBDT: p.price_bdt,
         ...(mergedColors.length > 0 ? { colors: mergedColors } : {}),
         variants: Array.isArray(p.variants)
-          ? (p.variants as Array<Record<string, unknown>>).map((v) => ({
-              labelBn: v.labelBn,
-              labelEn: v.labelEn,
-              ...(!isCosmetics && typeof v.color === 'string' && v.color ? { color: v.color } : {}),
-              stock: stockMap.get(`${String(p.id)}_${String(v.id)}`) ?? Number(v.stock ?? 0),
-            }))
+          ? (p.variants as Array<Record<string, unknown>>).map((v) => {
+              const rawColor = typeof v.color === 'string' ? v.color.trim() : '';
+              return {
+                labelBn: v.labelBn,
+                labelEn: v.labelEn,
+                ...(rawColor && !isAgentBColorPlaceholder(rawColor) ? { color: rawColor } : {}),
+                stock: stockMap.get(`${String(p.id)}_${String(v.id)}`) ?? Number(v.stock ?? 0),
+              };
+            })
           : [],
       };
     }),
@@ -621,12 +786,15 @@ export async function handleAgentB(
     });
   }
 
-  // 90s Edge Cache for normalized, non-order-specific CS replies
+  // 90s Edge Cache for normalized, non-order-specific CS replies keyed by revision + lang + message hash
   const isCacheableQuery =
     !body.orderNumber?.trim() &&
     !Array.isArray(body.messages?.length ? body.messages : null) &&
     !/(order|track|status|refund|complaint|damaged|অর্ডার|ট্র্যাক|অভিযোগ|রিফান্ড)/.test(normalized);
-  const replyCacheUrl = isCacheableQuery ? buildAgentBReplyCacheUrl(lang, normalized) : '';
+  const cacheRevision = isCacheableQuery && !allowMock
+    ? await resolveStorefrontCacheRevisionEdge().catch(() => '1-0')
+    : '1-0';
+  const replyCacheUrl = isCacheableQuery ? buildAgentBReplyCacheUrl(lang, normalized, cacheRevision) : '';
   if (replyCacheUrl && !allowMock) {
     const cachedReply = await readCachedJson<{
       reply: string;
@@ -751,12 +919,8 @@ export async function handleAgentB(
         ? JSON.stringify(verifiedTracking)
         : 'None';
 
-    // Tier 2: Lean history (keep only last 4 messages and clamp content length)
-    const recentHistory = Array.isArray(body.messages) ? body.messages.slice(-4) : [];
-    const historyFormatted = recentHistory
-      .filter((m) => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'model'))
-      .map((m) => `${m.role === 'user' ? 'Customer' : 'Agent B'}: ${m.content.slice(0, 600)}`)
-      .join('\n');
+    // Isolated 15-message memory (cross-agent tags filtered BEFORE slicing to 15, max 220 chars)
+    const historyFormatted = formatAgentBConversationMemory(body.messages);
 
     // Only instantiate direct Gemini SDK when falling back without storedAiConfig/Workers AI
 
@@ -773,12 +937,14 @@ export async function handleAgentB(
       (allowMock ? body.mockContext?.freeShippingThreshold : undefined) ??
       5000;
 
-    // Top-6 query-matched compact catalog (~70-85% token/Neuron reduction)
-    const top6Products = selectTopRelevantProducts(liveCatalog, userMessage, AGENT_B_TOP_PRODUCTS_LIMIT);
+    // Top-6 query-matched compact pipe-delimited catalog (~70-85% token/Neuron reduction)
+    const top6Products = selectRelevantProductsForQuery(liveCatalog, userMessage, AGENT_B_TOP_PRODUCTS_LIMIT);
+    const compactCatalogLines = formatCompactCatalogLines(top6Products);
 
     const promptText = `Recent Chat History:\n${historyFormatted}\n\nCurrent Customer Question (${lang === 'bn' ? 'Reply warmly in Bengali' : 'Reply warmly in English'}): "${userMessage}"
-Categories: ${JSON.stringify(effectiveCategories.slice(0, 12))}
-Top-6 Matching Products (tEn=titleEn,tBn=titleBn,p=BDT,c=colors,st=stock): ${JSON.stringify(top6Products)}
+Categories: ${effectiveCategories.slice(0, 12).map((c) => `${String(c.nameEn)} (${String(c.nameBn || '')})`).join(' | ')}
+Top-6 Matching Products (id | titleEn | titleBn | price | colors | stock):
+${compactCatalogLines}
 Delivery Rules (3 Zones): Inside Dhaka BDT ${promptDhakaFee}, Sub-Dhaka (Savar/Gazipur/Narayanganj/Keraniganj) BDT ${promptSubDhakaFee}, Outside Dhaka BDT ${promptOutsideFee}, Free over BDT ${promptFreeThreshold}
 Order Tracking Context: ${trackingNotice}`;
 
@@ -804,8 +970,8 @@ Order Tracking Context: ${trackingNotice}`;
         env,
         target: 'customer_service',
         budgetMs: AI_BUDGET_MS_CUSTOMER_SERVICE,
-        geminiTimeoutMs: 7000,
-        externalTimeoutMs: 8000,
+        geminiTimeoutMs: 9000,
+        externalTimeoutMs: 9000,
         maxOutputTokens: 700,
         responseFormatJson: true,
       });
@@ -816,25 +982,7 @@ Order Tracking Context: ${trackingNotice}`;
       slotLabel = chainRes.slotLabel;
       failoverUsed = chainRes.failoverUsed;
       latencyMs = chainRes.latencyMs;
-      const obj = extractJsonObject(chainRes.text);
-      if (obj && typeof obj.reply === 'string') {
-        parsed = {
-          reply: obj.reply,
-          recommendedProductIds: Array.isArray(obj.recommendedProductIds)
-            ? obj.recommendedProductIds.map(String)
-            : [],
-          needsSupportTicket: Boolean(obj.needsSupportTicket),
-          ticketSummary: typeof obj.ticketSummary === 'string' ? obj.ticketSummary : '',
-        };
-      } else {
-        // Plain-text fallback if a fast failover model returned plain prose
-        parsed = {
-          reply: chainRes.text.trim(),
-          recommendedProductIds: [],
-          needsSupportTicket: false,
-          ticketSummary: '',
-        };
-      }
+      parsed = parseCustomerServiceAiOutput(chainRes.text);
     } else {
       const ai = new GoogleGenAI({
         apiKey: env.GEMINI_API_KEY,
@@ -896,12 +1044,8 @@ Order Tracking Context: ${trackingNotice}`;
           throw err;
         }
       }
-      parsed = JSON.parse((resp.text || '{}').trim()) as {
-        reply: string;
-        recommendedProductIds: string[];
-        needsSupportTicket: boolean;
-        ticketSummary: string;
-      };
+      const rawDirectText = (resp.text || '{}').trim();
+      parsed = parseCustomerServiceAiOutput(rawDirectText);
     }
 
     let ticketId: string | null = null;
@@ -952,7 +1096,7 @@ Order Tracking Context: ${trackingNotice}`;
     if (allowMock) {
       return Response.json(buildMockAgentBResponse(body, { env, requestHost: reqHost }));
     }
-    const msg = error instanceof Error ? error.message : 'Customer concierge unavailable.';
+    const msg = toReadableErrorMessage(error, 'Customer concierge unavailable.');
     logWorkerEvent('error', 'agent_b_failed', { error: msg });
     return Response.json({ error: msg }, { status: 502 });
   }

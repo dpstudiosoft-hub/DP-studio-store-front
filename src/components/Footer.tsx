@@ -1,5 +1,5 @@
 import { ArrowUpRight, Mail, MessageCircle, Phone } from 'lucide-react';
-import type { SiteCMSConfig } from '../lib/commerce';
+import { isValidPublicHttpUrl, type SiteCMSConfig } from '../lib/commerce';
 import type { AppLang } from '../lib/i18n';
 import { LogoSlot } from './LogoSlot';
 
@@ -12,6 +12,15 @@ interface FooterProps {
 
 export function Footer({ lang, cms, onNavigate, isAdmin }: FooterProps) {
   const whatsappClean = (cms.socialLinks?.whatsappNumber || '').replace(/[^\d]/g, '');
+  const safeFacebookUrl = isValidPublicHttpUrl(cms.socialLinks?.facebookUrl)
+    ? cms.socialLinks.facebookUrl.trim()
+    : '';
+  const safeInstagramUrl = isValidPublicHttpUrl(cms.socialLinks?.instagramUrl)
+    ? cms.socialLinks.instagramUrl.trim()
+    : '';
+  const safeTiktokUrl = isValidPublicHttpUrl(cms.socialLinks?.tiktokUrl || '')
+    ? (cms.socialLinks.tiktokUrl || '').trim()
+    : '';
 
   return (
     <footer className="bg-dp-ink text-dp-on-dark border-t border-dp-accent/25">
@@ -47,9 +56,9 @@ export function Footer({ lang, cms, onNavigate, isAdmin }: FooterProps) {
                   <span>WhatsApp</span>
                 </a>
               )}
-              {cms.socialLinks?.facebookUrl && (
+              {safeFacebookUrl && (
                 <a
-                  href={cms.socialLinks.facebookUrl}
+                  href={safeFacebookUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-xs font-sans-ui uppercase tracking-wider text-dp-on-dark/75 hover:text-dp-accent-dark transition-colors"
@@ -58,14 +67,25 @@ export function Footer({ lang, cms, onNavigate, isAdmin }: FooterProps) {
                   <ArrowUpRight className="w-3 h-3" />
                 </a>
               )}
-              {cms.socialLinks?.instagramUrl && (
+              {safeInstagramUrl && (
                 <a
-                  href={cms.socialLinks.instagramUrl}
+                  href={safeInstagramUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-xs font-sans-ui uppercase tracking-wider text-dp-on-dark/75 hover:text-dp-accent-dark transition-colors"
                 >
                   <span>Instagram</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </a>
+              )}
+              {safeTiktokUrl && (
+                <a
+                  href={safeTiktokUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-sans-ui uppercase tracking-wider text-dp-on-dark/75 hover:text-dp-accent-dark transition-colors"
+                >
+                  <span>TikTok</span>
                   <ArrowUpRight className="w-3 h-3" />
                 </a>
               )}

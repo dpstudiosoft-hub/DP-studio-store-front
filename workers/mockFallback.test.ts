@@ -12,16 +12,26 @@ test('buildMockAgentAResponse supports test_connection, generate_seo, and price/
     topic: 'Royal Silk Three-Piece',
     categoryName: 'Georgette & Festive Wear',
     lang: 'en',
-  });
+  }) as { ok: boolean; seoPack?: { seoTitle: string; tags: string[] } };
   assert.equal(seo.ok, true);
   assert.ok(seo.seoPack?.seoTitle.includes('Royal Silk Three-Piece'));
   assert.ok(seo.seoPack?.tags.includes('dpfashion'));
 
-  const priceCmd = buildMockAgentAResponse({
+  const unconfirmedPriceCmd = buildMockAgentAResponse({
     action: 'cms_command',
     instruction: 'Update price of Zayra Botanical Printed Swiss Lawn to 2950',
     lang: 'en',
-  });
+  }) as { executed?: boolean; requiresApproval?: boolean; pending_action?: { actionType?: string } };
+  assert.equal(unconfirmedPriceCmd.executed, false);
+  assert.equal(unconfirmedPriceCmd.requiresApproval, true);
+  assert.equal(unconfirmedPriceCmd.pending_action?.actionType, 'update_price');
+
+  const priceCmd = buildMockAgentAResponse({
+    action: 'cms_command',
+    instruction: 'Update price of Zayra Botanical Printed Swiss Lawn to 2950',
+    confirmHighRisk: true,
+    lang: 'en',
+  }) as { executed?: boolean; commandType?: string; mockPlan?: unknown };
   assert.equal(priceCmd.executed, true);
   assert.equal(priceCmd.commandType, 'update_price');
   const pricePlan = priceCmd.mockPlan as { targetProductId?: string; priceBDT?: number } | undefined;
@@ -31,8 +41,9 @@ test('buildMockAgentAResponse supports test_connection, generate_seo, and price/
   const stockCmd = buildMockAgentAResponse({
     action: 'cms_command',
     instruction: 'Set stock of Noor-e-Zar Charcoal Embroidered Georgette to 20',
+    confirmHighRisk: true,
     lang: 'en',
-  });
+  }) as { executed?: boolean; commandType?: string; mockPlan?: unknown };
   assert.equal(stockCmd.executed, true);
   assert.equal(stockCmd.commandType, 'update_stock');
   const stockPlan = stockCmd.mockPlan as { stock?: number } | undefined;
